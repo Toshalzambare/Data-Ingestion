@@ -83,7 +83,9 @@ function App() {
     ".jpg", ".jpeg", ".png",
     // Code & Structured Data
     ".html", ".css", ".js", ".py", ".java", ".c", ".cpp",
-    ".json", ".xml", ".yaml", ".yml", ".sql"
+    ".json", ".xml", ".yaml", ".yml", ".sql",
+    //Zipp
+    ".zip", ".rar", ".7z", ".tar", ".gz"
     ].join(',');
 
   const handleFileUpload = (event) => {

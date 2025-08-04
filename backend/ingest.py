@@ -4,6 +4,8 @@ import tempfile
 import re
 from urllib.parse import urlparse, unquote
 import requests
+import patoolib
+import tempfile
 from bs4 import BeautifulSoup
 import whisper
 import torch
@@ -38,6 +40,11 @@ DOCUMENT_EXTENSIONS = {
     ".xls", ".xlsx", ".csv"
 }
 
+ARCHIVE_EXTENSIONS = {
+    ".zip", ".rar", ".7z", ".tar", ".gz"
+}
+
+
 # --- CLIENTS & MODELS ---
 TEXT_COLLECTION_NAME = "sources_text"
 MEDIA_COLLECTION_NAME = "sources_media"
@@ -49,6 +56,30 @@ clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
 minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
 qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
 
+
+def process_archive(file_path):
+    """
+    Extracts an archive and processes each file within it.
+    """
+    # Create a temporary directory that automatically cleans up after itself
+    with tempfile.TemporaryDirectory() as temp_dir:
+        print(f"--- Extracting archive: {os.path.basename(file_path)} to {temp_dir} ---")
+        try:
+            # Use patoolib to extract the archive
+            patoolib.extract_archive(file_path, outdir=temp_dir)
+            
+            # Walk through the extracted files and directories
+            for root, _, files in os.walk(temp_dir):
+                for name in files:
+                    extracted_file_path = os.path.join(root, name)
+                    print(f"--- Found extracted file: {name} ---")
+                    # Recursively call the main ingestion function for each file
+                    ingest_file(extracted_file_path)
+
+        except patoolib.util.PatoolError as e:
+            print(f"!!!!!! ERROR extracting archive {os.path.basename(file_path)}: {e} !!!!!!")
+            # This can happen if the underlying tool (like unrar) is not installed
+            # or if the archive is password-protected or corrupt.
 
 # --- EMBEDDING FUNCTIONS ---
 def get_image_embedding(pil_image):
@@ -165,49 +196,73 @@ def store_media_vectors(file_path, file_name, source_url, last_modified):
         print(f"Stored {len(frames)} video frame vectors for {file_name}")
 
 # --- MAIN INGESTION DISPATCHER ---
+# --- REPLACE your entire 'ingest_file' function with this ---
+
 def ingest_file(file_path):
-    file_name = os.path.basename(file_path)
-    bucket_name = "documents"
-    minio_client.fput_object(bucket_name, file_name, file_path)
-    source_url = f"http://localhost:9000/{bucket_name}/{file_name}"
+    """
+    The main dispatcher function. It identifies a file's type and sends it
+    to the appropriate processing function. The order of checks is critical.
+    """
+    try:
+        file_name = os.path.basename(file_path)
+        print(f"--- Starting ingestion for: {file_name} ---")
 
-    last_modified = os.path.getmtime(file_path)
+        # This check must happen before the file is uploaded to MinIO
+        # because we don't store the archive itself, only its contents.
+        file_ext = os.path.splitext(file_name.lower())[1]
 
-    for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
-        qdrant_client_instance.delete(collection_name=coll_name, points_selector=rest.FilterSelector(filter=rest.Filter(must=[rest.FieldCondition(key="metadata.file_name", match=rest.MatchValue(value=file_name))])))
+        # 1. Handle archives FIRST. This is the most important step.
+        # If it's an archive, we extract and recursively process its contents, then stop.
+        if file_ext in ARCHIVE_EXTENSIONS:
+            process_archive(file_path)
+            return # Stop further processing for the archive file itself
 
-    file_lower = file_name.lower()
-    file_ext = os.path.splitext(file_lower)[1]
+        # If it's not an archive, proceed with uploading to MinIO and processing.
+        bucket_name = "documents"
+        minio_client.fput_object(bucket_name, file_name, file_path)
+        source_url = f"http://localhost:9000/{bucket_name}/{file_name}"
+        last_modified = os.path.getmtime(file_path)
 
-    # Image files
-    if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp"}:
-        print(f"--- Processing image file: {file_name} ---")
-        store_media_vectors(file_path, file_name, source_url, last_modified)
+        # Clean up any previous versions of this file from Qdrant
+        for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
+            qdrant_client_instance.delete(
+                collection_name=coll_name,
+                points_selector=rest.FilterSelector(filter=rest.Filter(must=[
+                    rest.FieldCondition(key="metadata.file_name", match=rest.MatchValue(value=file_name))
+                ]))
+            )
 
-    # Video files
-    elif file_ext in {".mp4", ".mov", ".avi", ".mkv"}:
-        print(f"--- Processing video file: {file_name} ---")
-        store_media_vectors(file_path, file_name, source_url, last_modified)
-        documents = process_audio(file_path)
-        if documents:
-            store_text_vectors(documents, file_name, source_url, last_modified)
+        # 2. Handle specific media types
+        if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp"}:
+            print(f"--- Processing image file: {file_name} ---")
+            store_media_vectors(file_path, file_name, source_url, last_modified)
 
-    # Audio-only files
-    elif file_ext in {".mp3", ".wav", ".m4a"}:
-        print(f"--- Processing audio file: {file_name} ---")
-        documents = process_audio(file_path)
-        if documents:
-            store_text_vectors(documents, file_name, source_url, last_modified)
-    
-    # All text-based and document files
-    elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
-        print(f"--- Processing text/document file: {file_name} ---")
-        documents = process_text_based_file(file_path)
-        if documents:
-            store_text_vectors(documents, file_name, source_url, last_modified)
-    
-    else:
-        print(f"Unsupported file type: {file_ext}")
+        elif file_ext in {".mp4", ".mov", ".avi", ".mkv"}:
+            print(f"--- Processing video file: {file_name} ---")
+            store_media_vectors(file_path, file_name, source_url, last_modified)
+            documents = process_audio(file_path)
+            if documents:
+                store_text_vectors(documents, file_name, source_url, last_modified)
+
+        elif file_ext in {".mp3", ".wav", ".m4a"}:
+            print(f"--- Processing audio file: {file_name} ---")
+            documents = process_audio(file_path)
+            if documents:
+                store_text_vectors(documents, file_name, source_url, last_modified)
+        
+        # 3. Handle all text-based document types
+        elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
+            print(f"--- Processing text/document file: {file_name} ---")
+            documents = process_text_based_file(file_path)
+            if documents:
+                store_text_vectors(documents, file_name, source_url, last_modified)
+        
+        # 4. Catch any remaining unsupported types
+        else:
+            print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")
+
+    except Exception as e:
+        print(f"!!!!!! A CRITICAL ERROR occurred in ingest_file for {file_path}: {e} !!!!!!")
 
 
 
