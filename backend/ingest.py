@@ -18,12 +18,25 @@ from langchain_community.document_loaders import (
     Docx2txtLoader, 
     UnstructuredExcelLoader, 
     UnstructuredPowerPointLoader,
-    CSVLoader
+    CSVLoader,
+    UnstructuredFileLoader
 )
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from minio import Minio
 import qdrant_client
 from qdrant_client.http import models as rest
+
+PLAIN_TEXT_EXTENSIONS = {
+    ".txt", ".md", ".py", ".js", ".css", ".html", ".sh", ".bat", ".json", 
+    ".xml", ".yaml", ".yml", ".sql", ".log", ".ini", ".cfg", ".go", ".java",
+    ".c", ".cpp", ".cs", ".rb", ".php", ".swift", ".kt", ".ts", ".pl", ".lua", ".r"
+}
+
+# Complex documents that need specialized parsing
+DOCUMENT_EXTENSIONS = {
+    ".pdf", ".docx", ".doc", ".rtf", ".odt", ".epub", ".ppt", ".pptx", 
+    ".xls", ".xlsx", ".csv"
+}
 
 # --- CLIENTS & MODELS ---
 TEXT_COLLECTION_NAME = "sources_text"
@@ -61,28 +74,48 @@ def extract_key_frames(video_path, frame_interval=30):
 # --- PROCESSORS & STORAGE ---
 # --- REPLACE THE 'process_text_based_file' FUNCTION ---
 def process_text_based_file(file_path):
-    file_name = os.path.basename(file_path)
-    file_ext = file_name.lower().split('.')[-1]
-    
-    if file_ext == "pdf":
+    file_ext = os.path.splitext(os.path.basename(file_path).lower())[1]
+    if file_ext in PLAIN_TEXT_EXTENSIONS:
+        loader = TextLoader(file_path, encoding='utf-8')
+    elif file_ext == ".pdf":
         loader = PyPDFLoader(file_path)
-    elif file_ext == "docx":
+    elif file_ext in [".doc", ".docx"]:
         loader = Docx2txtLoader(file_path)
-    elif file_ext in ["xlsx", "xls"]:
-        loader = UnstructuredExcelLoader(file_path, mode="elements")
-    elif file_ext == "pptx":
-        loader = UnstructuredPowerPointLoader(file_path, mode="elements")
-    elif file_ext == "csv":
+    elif file_ext in [".ppt", ".pptx"]:
+        loader = UnstructuredPowerPointLoader(file_path)
+    elif file_ext in [".xls", ".xlsx"]:
+        loader = UnstructuredExcelLoader(file_path)
+    elif file_ext == ".csv":
         loader = CSVLoader(file_path)
-    else: # This will handle .txt and any other text-like files
-         loader = TextLoader(file_path, encoding='utf-8')
-        
+    else:
+        loader = UnstructuredFileLoader(file_path)
     return loader.load()
 
 def process_audio(file_path):
-    model = whisper.load_model("base")
-    result = model.transcribe(file_path, fp16=False)
-    return [Document(page_content=result["text"])] if result.get("text", "").strip() else []
+    print("--- 1. Inside process_audio function ---")
+    try:
+        model = whisper.load_model("base")
+        print("--- 2. Whisper model loaded. Starting transcription... ---")
+
+        result = model.transcribe(file_path, fp16=False)
+        
+        # This new log will show us the entire raw result from Whisper
+        print(f"--- 3. Whisper transcription result: {result} ---")
+
+        text = result.get("text", "").strip()
+        print(f"--- 4. Extracted text (before returning): '{text}' ---")
+
+        if text:
+            print("--- 5. Text found. Returning Document. ---")
+            return [Document(page_content=text)]
+        else:
+            print("--- 5. No text found. Returning empty list. ---")
+            return []
+
+    except Exception as e:
+        # This will catch any hidden errors during transcription
+        print(f"!!!!!! AN ERROR OCCURRED IN process_audio: {e} !!!!!!")
+        return []
 
 # --- CHANGE THE FUNCTION SIGNATURE ---
 def store_text_vectors(docs, source_name, source_url, last_modified):
@@ -143,16 +176,38 @@ def ingest_file(file_path):
     for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
         qdrant_client_instance.delete(collection_name=coll_name, points_selector=rest.FilterSelector(filter=rest.Filter(must=[rest.FieldCondition(key="metadata.file_name", match=rest.MatchValue(value=file_name))])))
 
-    if file_name.lower().endswith((".jpg", ".jpeg", ".png", ".mp4", ".mov", ".avi")):
+    file_lower = file_name.lower()
+    file_ext = os.path.splitext(file_lower)[1]
+
+    # Image files
+    if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp"}:
+        print(f"--- Processing image file: {file_name} ---")
         store_media_vectors(file_path, file_name, source_url, last_modified)
-    elif file_name.lower().endswith((".mp3", ".wav", ".m4a")):
+
+    # Video files
+    elif file_ext in {".mp4", ".mov", ".avi", ".mkv"}:
+        print(f"--- Processing video file: {file_name} ---")
+        store_media_vectors(file_path, file_name, source_url, last_modified)
         documents = process_audio(file_path)
-        if documents: store_text_vectors(documents, file_name, source_url, last_modified)
-    elif file_name.lower().endswith((".pdf", ".docx", ".txt", ".xlsx", ".xls", ".pptx", ".csv")):
+        if documents:
+            store_text_vectors(documents, file_name, source_url, last_modified)
+
+    # Audio-only files
+    elif file_ext in {".mp3", ".wav", ".m4a"}:
+        print(f"--- Processing audio file: {file_name} ---")
+        documents = process_audio(file_path)
+        if documents:
+            store_text_vectors(documents, file_name, source_url, last_modified)
+    
+    # All text-based and document files
+    elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
+        print(f"--- Processing text/document file: {file_name} ---")
         documents = process_text_based_file(file_path)
-        if documents: store_text_vectors(documents, file_name, source_url, last_modified)
+        if documents:
+            store_text_vectors(documents, file_name, source_url, last_modified)
+    
     else:
-        print(f"Unsupported file type: {file_name}")
+        print(f"Unsupported file type: {file_ext}")
 
 
 

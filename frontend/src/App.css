@@ -357,3 +357,17 @@ h2 {
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
 }
+.citation-chunk {
+  border-top: 1px solid var(--border-color);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+
+.chunk-detail {
+  font-size: 13px !important;
+  color: var(--text-color);
+  opacity: 0.8;
+  margin: 0 !important;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

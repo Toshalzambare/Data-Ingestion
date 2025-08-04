@@ -72,6 +72,20 @@ function App() {
     }
   };
 
+  const acceptedFiles = [
+    // Documents & Text
+    ".pdf", ".docx", ".doc", ".txt", ".rtf", ".md", ".odt",
+    ".xlsx", ".xls", ".csv",
+    ".pptx", ".ppt",
+    // Media
+    ".mp4", ".mov", ".avi",
+    ".mp3", ".wav", ".m4a",
+    ".jpg", ".jpeg", ".png",
+    // Code & Structured Data
+    ".html", ".css", ".js", ".py", ".java", ".c", ".cpp",
+    ".json", ".xml", ".yaml", ".yml", ".sql"
+    ].join(',');
+
   const handleFileUpload = (event) => {
     const file = event.target.files[0];
     uploadFile(file);
@@ -147,12 +161,33 @@ function App() {
       if (!response.ok) throw new Error('Network response was not ok');
       const data = await response.json();
 
+      // --- START: ADDED GROUPING LOGIC ---
+      // This groups all the individual results from the backend by their parent filename.
+      const groupedCitations = data.results.reduce((acc, doc) => {
+        const fileName = doc.metadata.file_name;
+        // If we haven't seen this file yet, create a new group for it.
+        if (!acc[fileName]) {
+          acc[fileName] = {
+            fileName: fileName,
+            sourceUrl: doc.metadata.source, 
+            lastModified: doc.metadata.last_modified,
+            chunks: [] // This will hold all the relevant chunks for this file.
+          };
+        }
+        // Add the current result (chunk) to its corresponding file group.
+        acc[fileName].chunks.push(doc);
+        return acc;
+      }, {});
+      
+      // Convert the grouped object into an array and set it as the new citations state.
+      setCitations(Object.values(groupedCitations));
+      // --- END: ADDED GROUPING LOGIC ---
+
+      // This part for the bot's chat message remains the same.
       const firstTextResult = data.results.find(doc => doc.metadata.content_type === 'text');
       const botResponseText = firstTextResult?.page_content || "Found relevant content. See citations.";
       const botMessage = { text: botResponseText, sender: 'bot' };
       setMessages(prev => [...prev, botMessage]);
-
-      setCitations(data.results || []);
 
     } catch (error) {
       console.error('Error fetching data:', error);
@@ -177,7 +212,7 @@ function App() {
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept=".pdf,.mp3,.wav,.m4a,.mp4,.docx,.jpg,.jpeg,.png,.txt,.xlsx,.xls,.pptx,.csv"/>
+          <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept={acceptedFiles}/>
           <button className="button-primary" onClick={() => fileInputRef.current.click()}>Upload File</button>
           <p>or drag and drop here</p>
         </div>
@@ -229,24 +264,34 @@ function App() {
 
         {/* This part remains unchanged */}
         <div className="citations-area">
-          {citations.map((source, index) => (
+          {citations.map((sourceGroup, index) => (
             <div key={index} className="source-card">
-              <h4>{source.metadata.file_name}</h4>
-
-              {source.metadata.content_type === 'image' && (
-                <img src={source.metadata.source} alt={source.metadata.file_name} className="citation-image" />
+              {/* Main file info */}
+              <h4>{sourceGroup.fileName}</h4>
+              <p><strong>Location:</strong> {sourceGroup.sourceUrl}</p>
+              {sourceGroup.lastModified && (
+                  <p><strong>Modified:</strong> {new Date(sourceGroup.lastModified * 1000).toLocaleString()}</p>
               )}
-              
-              <p><strong>Location:</strong> {source.metadata.source}</p>
-              <p><strong>Format:</strong> {source.metadata.content_type}</p>
+              <p><strong>Found {sourceGroup.chunks.length} relevant results in this file.</strong></p>
 
-              {source.metadata.last_modified && (
-                <p><strong>Modified:</strong> {new Date(source.metadata.last_modified * 1000).toLocaleString()}</p>
-              )}
+              {/* List of individual chunks/frames */}
+              {sourceGroup.chunks.map((chunk, chunkIndex) => (
+                <div key={chunkIndex} className="citation-chunk">
+                  {chunk.metadata.content_type === 'image' && (
+                    <img src={chunk.metadata.source} alt={chunk.metadata.file_name} className="citation-image" />
+                  )}
+                  {chunk.metadata.content_type === 'video' && (
+                    <p className="chunk-detail">↳ Found a matching video frame at number {chunk.metadata.frame}</p>
+                  )}
+                  {chunk.metadata.content_type === 'text' && (
+                     <p className="chunk-detail">↳ Found text: "{chunk.page_content}"</p>
+                  )}
+                </div>
+              ))}
 
               <div className="button-group">
-                <a href={source.metadata.source} target="_blank" rel="noopener noreferrer" className="button-secondary">Download</a>
-                <button onClick={() => handleDelete(source.metadata.file_name)} className="button-delete">Delete</button>
+                <a href={sourceGroup.sourceUrl} target="_blank" rel="noopener noreferrer" className="button-secondary">Download</a>
+                <button onClick={() => handleDelete(sourceGroup.fileName)} className="button-delete">Delete</button>
               </div>
             </div>
           ))}

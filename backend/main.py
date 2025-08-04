@@ -41,14 +41,40 @@ def get_clip_text_embedding(text):
 @app.get("/sources")
 def get_sources():
     try:
-        text_points, _ = qdrant_client_instance.scroll(collection_name=TEXT_COLLECTION_NAME, limit=10000, with_payload=True, with_vectors=False)
-        media_points, _ = qdrant_client_instance.scroll(collection_name=MEDIA_COLLECTION_NAME, limit=10000, with_payload=True, with_vectors=False)
-        text_files = { p.payload['metadata']['file_name'] for p in text_points if p.payload and 'metadata' in p.payload and 'file_name' in p.payload['metadata'] }
-        media_files = { p.payload['metadata']['file_name'] for p in media_points if p.payload and 'metadata' in p.payload and 'file_name' in p.payload['metadata'] }
+        # Scroll through all points in both collections to get their payloads
+        text_points, _ = qdrant_client_instance.scroll(
+            collection_name=TEXT_COLLECTION_NAME, 
+            limit=10000, 
+            with_payload=True, 
+            with_vectors=False
+        )
+        media_points, _ = qdrant_client_instance.scroll(
+            collection_name=MEDIA_COLLECTION_NAME, 
+            limit=10000, 
+            with_payload=True, 
+            with_vectors=False
+        )
+
+        # Use a set comprehension to efficiently find all unique filenames from text sources
+        text_files = { 
+            p.payload['metadata']['file_name'] 
+            for p in text_points 
+            if p.payload and p.payload.get('metadata') and p.payload['metadata'].get('file_name')
+        }
+        
+        # Do the same for media sources
+        media_files = { 
+            p.payload['metadata']['file_name'] 
+            for p in media_points 
+            if p.payload and p.payload.get('metadata') and p.payload['metadata'].get('file_name')
+        }
+        
+        # Combine the sets and return a sorted list
         unique_filenames = text_files.union(media_files)
         return {"sources": sorted(list(unique_filenames))}
+        
     except Exception as e:
-        print(f"Error getting sources: {e}")
+        print(f"ERROR in /sources endpoint: {e}")
         return {"sources": []}
 
 @app.post("/ingest_url", summary="Ingest content from a URL")
