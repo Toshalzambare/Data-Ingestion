@@ -12,7 +12,13 @@ from PIL import Image
 from transformers import CLIPProcessor, CLIPModel
 from sentence_transformers import SentenceTransformer
 from langchain.docstore.document import Document
-from langchain_community.document_loaders import PyPDFLoader, TextLoader, Docx2txtLoader
+from langchain_community.document_loaders import (
+    PyPDFLoader, 
+    TextLoader, 
+    Docx2txtLoader, 
+    UnstructuredExcelLoader, 
+    UnstructuredPowerPointLoader
+)
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from minio import Minio
 import qdrant_client
@@ -52,11 +58,22 @@ def extract_key_frames(video_path, frame_interval=30):
     return frames
 
 # --- PROCESSORS & STORAGE ---
+# --- REPLACE THE 'process_text_based_file' FUNCTION ---
 def process_text_based_file(file_path):
     file_name = os.path.basename(file_path)
-    if file_name.lower().endswith(".pdf"): loader = PyPDFLoader(file_path)
-    elif file_name.lower().endswith(".docx"): loader = Docx2txtLoader(file_path)
-    else: loader = TextLoader(file_path)
+    file_ext = file_name.lower().split('.')[-1]
+    
+    if file_ext == "pdf":
+        loader = PyPDFLoader(file_path)
+    elif file_ext == "docx":
+        loader = Docx2txtLoader(file_path)
+    elif file_ext in ["xlsx", "xls"]:
+        loader = UnstructuredExcelLoader(file_path, mode="elements")
+    elif file_ext == "pptx":
+        loader = UnstructuredPowerPointLoader(file_path, mode="elements")
+    else: # This will handle .txt and any other text-like files
+        loader = TextLoader(file_path)
+        
     return loader.load()
 
 def process_audio(file_path):
@@ -128,7 +145,7 @@ def ingest_file(file_path):
     elif file_name.lower().endswith((".mp3", ".wav", ".m4a")):
         documents = process_audio(file_path)
         if documents: store_text_vectors(documents, file_name, source_url, last_modified)
-    elif file_name.lower().endswith((".pdf", ".docx", ".txt")):
+    elif file_name.lower().endswith((".pdf", ".docx", ".txt", ".xlsx", ".xls", ".pptx")):
         documents = process_text_based_file(file_path)
         if documents: store_text_vectors(documents, file_name, source_url, last_modified)
     else:
