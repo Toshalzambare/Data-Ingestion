@@ -64,20 +64,38 @@ def process_audio(file_path):
     result = model.transcribe(file_path, fp16=False)
     return [Document(page_content=result["text"])] if result.get("text", "").strip() else []
 
-def store_text_vectors(docs, source_name, source_url):
+# --- CHANGE THE FUNCTION SIGNATURE ---
+def store_text_vectors(docs, source_name, source_url, last_modified):
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
     chunked_docs = text_splitter.split_documents(docs)
     if not chunked_docs: return
     vectors = text_embedder_model.encode([doc.page_content for doc in chunked_docs]).tolist()
-    payloads = [{"page_content": doc.page_content, "metadata": {"source": source_url, "file_name": source_name, "chunk_id": i}} for i, doc in enumerate(chunked_docs)]
+
+    # --- CHANGE THE PAYLOAD CREATION ---
+    payloads = [
+        {
+            "page_content": doc.page_content, 
+            "metadata": {
+                "source": source_url, 
+                "file_name": source_name, 
+                "chunk_id": i,
+                "content_type": "text", # Add this
+                "last_modified": last_modified # Add this
+            }
+        } 
+        for i, doc in enumerate(chunked_docs)
+    ]
+    
     qdrant_client_instance.upsert(collection_name=TEXT_COLLECTION_NAME, points=rest.Batch(ids=[str(uuid.uuid4()) for _ in payloads], vectors=vectors, payloads=payloads), wait=True)
     print(f"Stored {len(chunked_docs)} text vectors for {source_name}")
 
-def store_media_vectors(file_path, file_name, source_url):
+# --- CHANGE THE FUNCTION SIGNATURE ---
+def store_media_vectors(file_path, file_name, source_url, last_modified):
     if file_name.lower().endswith((".jpg", ".jpeg", ".png")):
         pil_image = Image.open(file_path)
         vector = get_image_embedding(pil_image)
-        payload = {"metadata": {"source": source_url, "file_name": file_name, "content_type": "image"}}
+        # --- CHANGE THE PAYLOAD CREATION ---
+        payload = {"metadata": {"source": source_url, "file_name": file_name, "content_type": "image", "last_modified": last_modified}}
         qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=[rest.PointStruct(id=str(uuid.uuid5(uuid.NAMESPACE_URL, file_name)), vector=vector, payload=payload)], wait=True)
         print(f"Stored image vector for {file_name}")
     
@@ -86,7 +104,8 @@ def store_media_vectors(file_path, file_name, source_url):
         points = []
         for frame_data in frames:
             vector = get_image_embedding(frame_data["image"])
-            payload = {"metadata": {"source": source_url, "file_name": file_name, "content_type": "video", "frame": frame_data["frame_number"]}}
+            # --- CHANGE THE PAYLOAD CREATION ---
+            payload = {"metadata": {"source": source_url, "file_name": file_name, "content_type": "video", "frame": frame_data["frame_number"], "last_modified": last_modified}}
             points.append(rest.PointStruct(id=str(uuid.uuid4()), vector=vector, payload=payload))
         if points:
             qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=points, wait=True)
@@ -99,23 +118,23 @@ def ingest_file(file_path):
     minio_client.fput_object(bucket_name, file_name, file_path)
     source_url = f"http://localhost:9000/{bucket_name}/{file_name}"
 
+    last_modified = os.path.getmtime(file_path)
+
     for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
         qdrant_client_instance.delete(collection_name=coll_name, points_selector=rest.FilterSelector(filter=rest.Filter(must=[rest.FieldCondition(key="metadata.file_name", match=rest.MatchValue(value=file_name))])))
 
     if file_name.lower().endswith((".jpg", ".jpeg", ".png", ".mp4", ".mov", ".avi")):
-        store_media_vectors(file_path, file_name, source_url)
+        store_media_vectors(file_path, file_name, source_url, last_modified)
     elif file_name.lower().endswith((".mp3", ".wav", ".m4a")):
         documents = process_audio(file_path)
-        if documents: store_text_vectors(documents, file_name, source_url)
+        if documents: store_text_vectors(documents, file_name, source_url, last_modified)
     elif file_name.lower().endswith((".pdf", ".docx", ".txt")):
         documents = process_text_based_file(file_path)
-        if documents: store_text_vectors(documents, file_name, source_url)
+        if documents: store_text_vectors(documents, file_name, source_url, last_modified)
     else:
         print(f"Unsupported file type: {file_name}")
 
-# In backend/ingest.py, replace the ingest_url function:
 
-# In backend/ingest.py
 
 def ingest_url(url):
     """

@@ -83,6 +83,7 @@ body {
   align-items: center;
   border-bottom: 1px solid var(--border-color);
   padding-bottom: 10px;
+  margin-bottom: 20px; /* Added margin for spacing */
 }
 
 h2 {
@@ -320,7 +321,7 @@ h2 {
 .button-clear {
   padding: 10px;
   font-size: 16px;
-  margin-right: 10px;
+  /* margin-right is removed from here */
   border: 1px solid var(--border-color);
   background-color: transparent;
   color: var(--text-color);
@@ -332,6 +333,11 @@ h2 {
   background-color: var(--danger-color);
   color: white;
   border-color: var(--danger-color);
+}
+
+/* This new rule adds margin ONLY to the clear button in the input area */
+.input-area .button-clear {
+  margin-right: 10px;
 }
 
 .citation-image {
