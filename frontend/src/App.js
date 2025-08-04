@@ -12,6 +12,7 @@ function App() {
   const [input, setInput] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [isDragging, setIsDragging] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false); // ADDED
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
 
@@ -28,6 +29,22 @@ function App() {
   useEffect(() => {
     localStorage.setItem('chatHistory', JSON.stringify(messages));
   }, [messages]);
+  
+  // ADDED: This hook handles the polling for auto-refresh
+  useEffect(() => {
+    if (isProcessing) {
+      const interval = setInterval(fetchSources, 3000);
+      const timeout = setTimeout(() => {
+        clearInterval(interval);
+        setIsProcessing(false);
+      }, 30000); // Stop polling after 30 seconds
+      return () => {
+        clearInterval(interval);
+        clearTimeout(timeout);
+      };
+    }
+  }, [isProcessing]);
+
 
   // --- HANDLER FUNCTIONS ---
   const fetchSources = async () => {
@@ -45,12 +62,14 @@ function App() {
     const formData = new FormData();
     formData.append('file', file);
     try {
+      setIsProcessing(true); // MODIFIED
       await fetch('http://localhost:8000/upload', { method: 'POST', body: formData });
       alert('File upload accepted!');
-      fetchSources();
+      // fetchSources() is removed from here as polling will handle it
     } catch (error) {
       console.error('Error uploading file:', error);
       alert('Error uploading file.');
+      setIsProcessing(false); // MODIFIED
     }
   };
 
@@ -79,6 +98,7 @@ function App() {
   const handleUrlIngest = async () => {
     if (!urlInput.trim()) return;
     try {
+      setIsProcessing(true);
       await fetch('http://localhost:8000/ingest_url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -86,10 +106,11 @@ function App() {
       });
       alert('URL accepted!');
       setUrlInput('');
-      fetchSources();
+      // fetchSources() is removed from here as polling will handle it
     } catch (error) {
       console.error('Error ingesting URL:', error);
       alert('Error ingesting URL.');
+      setIsProcessing(false); // MODIFIED
     }
   };
 
@@ -110,37 +131,33 @@ function App() {
     }
   };
 
-// In frontend/src/App.js
+  const handleSend = async () => {
+    if (!input.trim()) return;
+    const userMessage = { text: input, sender: 'user' };
+    setMessages(prev => [...prev, userMessage]);
+    setInput('');
+    try {
+      const response = await fetch('http://localhost:8000/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: input }),
+      });
+      if (!response.ok) throw new Error('Network response was not ok');
+      const data = await response.json();
+      
+      const firstTextResult = data.results.find(doc => doc.metadata.content_type === 'text');
+      const botResponseText = firstTextResult?.page_content || "Found relevant content. See citations.";
+      const botMessage = { text: botResponseText, sender: 'bot' };
+      setMessages(prev => [...prev, botMessage]);
+      
+      setCitations(data.results || []);
 
-const handleSend = async () => {
-  if (!input.trim()) return;
-  const userMessage = { text: input, sender: 'user' };
-  setMessages(prev => [...prev, userMessage]);
-  setInput('');
-  try {
-    const response = await fetch('http://localhost:8000/ask', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: input }),
-    });
-    if (!response.ok) throw new Error('Network response was not ok');
-    const data = await response.json();
-    
-    // The response is now a mix of text and media, let's find the best text answer
-    const firstTextResult = data.results.find(doc => doc.metadata.content_type === 'text');
-    const botResponseText = firstTextResult?.page_content || "Found relevant content. See citations.";
-    const botMessage = { text: botResponseText, sender: 'bot' };
-    setMessages(prev => [...prev, botMessage]);
-    
-    // The citation logic is now simpler as the backend provides a unified list
-    setCitations(data.results || []);
-
-  } catch (error) {
-    console.error('Error fetching data:', error);
-    const errorMessage = { text: "Sorry, something went wrong.", sender: 'bot' };
-    setMessages(prev => [...prev, errorMessage]);
-  }
-};
+    } catch (error) {
+      console.error('Error fetching data:', error);
+      const errorMessage = { text: "Sorry, something went wrong.", sender: 'bot' };
+      setMessages(prev => [...prev, errorMessage]);
+    }
+  };
 
   const handleClearChat = () => {
     setMessages([{ text: "Chat history cleared. Ask me a new question!", sender: 'bot' }]);
@@ -212,5 +229,4 @@ const handleSend = async () => {
     </div>
   );
 }
-
 export default App;

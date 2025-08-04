@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sentence_transformers import SentenceTransformer
 from transformers import CLIPProcessor, CLIPModel
 # THE FIX IS HERE: We only need to import one task
-from celery_worker import ingest_file_task
+from celery_worker import ingest_file_task, ingest_url_task
 
 load_dotenv()
 
@@ -28,6 +28,8 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allo
 
 class Query(BaseModel): question: str
 class FilenameRequest(BaseModel): filename: str
+class UrlRequest(BaseModel):
+    url: str
 
 def get_clip_text_embedding(text):
     inputs = clip_processor(text=text, return_tensors="pt", padding=True)
@@ -48,6 +50,12 @@ def get_sources():
     except Exception as e:
         print(f"Error getting sources: {e}")
         return {"sources": []}
+
+@app.post("/ingest_url", summary="Ingest content from a URL")
+def ingest_from_url(request: UrlRequest):
+    """Accepts a URL and hands it off to a background worker."""
+    ingest_url_task.delay(request.url)
+    return {"status": "success", "url": request.url, "message": "URL accepted for background processing."}
 
 @app.post("/upload")
 def upload_document(file: UploadFile = File(...)):

@@ -112,3 +112,55 @@ def ingest_file(file_path):
         if documents: store_text_vectors(documents, file_name, source_url)
     else:
         print(f"Unsupported file type: {file_name}")
+
+# In backend/ingest.py, replace the ingest_url function:
+
+# In backend/ingest.py
+
+def ingest_url(url):
+    """
+    Downloads content from a URL, intelligently handling HTML pages vs. direct file links,
+    and then processes the resulting file.
+    """
+    try:
+        headers = {'User-Agent': 'Mozilla/5.0'}
+        with requests.get(url, headers=headers, allow_redirects=True, timeout=30, stream=True) as response:
+            response.raise_for_status()
+            content_type = response.headers.get('Content-Type', '')
+
+            with tempfile.TemporaryDirectory() as temp_dir:
+                parsed_url = urlparse(url)
+                original_filename = os.path.basename(unquote(parsed_url.path))
+
+                # Handle HTML pages by creating a clean .txt filename
+                if 'text/html' in content_type:
+                    original_filename = re.sub(r'[\W_]+', '_', parsed_url.netloc + parsed_url.path) + ".txt"
+                
+                # THE FIX IS HERE: Force .pdf extension for PDF content types
+                elif 'application/pdf' in content_type and not original_filename.lower().endswith('.pdf'):
+                    original_filename += ".pdf"
+
+                # Fallback for URLs with no filename in the path
+                if not original_filename or original_filename == ".pdf":
+                    original_filename = "downloaded_file.pdf" if 'application/pdf' in content_type else "scraped_page.txt"
+
+                temp_file_path = os.path.join(temp_dir, original_filename)
+                print(f"Downloading content from '{url}' to temporary file '{temp_file_path}'")
+
+                # Save the content to the correctly named temporary file
+                with open(temp_file_path, 'wb') as f:
+                    # For HTML, we need to get the full content to scrape it
+                    if 'text/html' in content_type:
+                        full_response = requests.get(url, headers=headers, timeout=30)
+                        soup = BeautifulSoup(full_response.content, 'html.parser')
+                        text_content = soup.body.get_text(separator='\n', strip=True) if soup.body else ""
+                        f.write(text_content.encode('utf-8'))
+                    else: # For all other files, stream the raw content
+                        for chunk in response.iter_content(chunk_size=8192):
+                            f.write(chunk)
+                
+                # Now, ingest the correctly named temporary file
+                ingest_file(temp_file_path)
+            
+    except requests.RequestException as e:
+        print(f"Could not process URL {url}: {e}")
