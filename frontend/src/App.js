@@ -110,29 +110,37 @@ function App() {
     }
   };
 
-  const handleSend = async () => {
-    if (!input.trim()) return;
-    const userMessage = { text: input, sender: 'user' };
-    setMessages(prev => [...prev, userMessage]);
-    setInput('');
-    try {
-      const response = await fetch('http://localhost:8000/ask', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: input }),
-      });
-      if (!response.ok) throw new Error('Network response was not ok');
-      const data = await response.json();
-      const botResponseText = data.results[0]?.page_content || "Found relevant content. See citations.";
-      const botMessage = { text: botResponseText, sender: 'bot' };
-      setMessages(prev => [...prev, botMessage]);
-      setCitations(data.results || []);
-    } catch (error) {
-      console.error('Error fetching data:', error);
-      const errorMessage = { text: "Sorry, something went wrong.", sender: 'bot' };
-      setMessages(prev => [...prev, errorMessage]);
-    }
-  };
+// In frontend/src/App.js
+
+const handleSend = async () => {
+  if (!input.trim()) return;
+  const userMessage = { text: input, sender: 'user' };
+  setMessages(prev => [...prev, userMessage]);
+  setInput('');
+  try {
+    const response = await fetch('http://localhost:8000/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: input }),
+    });
+    if (!response.ok) throw new Error('Network response was not ok');
+    const data = await response.json();
+    
+    // The response is now a mix of text and media, let's find the best text answer
+    const firstTextResult = data.results.find(doc => doc.metadata.content_type === 'text');
+    const botResponseText = firstTextResult?.page_content || "Found relevant content. See citations.";
+    const botMessage = { text: botResponseText, sender: 'bot' };
+    setMessages(prev => [...prev, botMessage]);
+    
+    // The citation logic is now simpler as the backend provides a unified list
+    setCitations(data.results || []);
+
+  } catch (error) {
+    console.error('Error fetching data:', error);
+    const errorMessage = { text: "Sorry, something went wrong.", sender: 'bot' };
+    setMessages(prev => [...prev, errorMessage]);
+  }
+};
 
   const handleClearChat = () => {
     setMessages([{ text: "Chat history cleared. Ask me a new question!", sender: 'bot' }]);

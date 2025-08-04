@@ -4,18 +4,23 @@ from pydantic import BaseModel
 import qdrant_client
 import shutil
 import os
+import torch
 from minio import Minio
 from qdrant_client.http import models as rest
-from langchain_community.vectorstores import Qdrant
-from langchain_community.embeddings.sentence_transformer import SentenceTransformerEmbeddings
 from fastapi.middleware.cors import CORSMiddleware
-# Correctly import the new celery tasks
-from celery_worker import ingest_file_task, ingest_url_task
+from sentence_transformers import SentenceTransformer
+from transformers import CLIPProcessor, CLIPModel
+# THE FIX IS HERE: We only need to import one task
+from celery_worker import ingest_file_task
 
 load_dotenv()
 
-QDRANT_COLLECTION_NAME = "my_documents"
-embeddings = SentenceTransformerEmbeddings(model_name="all-MiniLM-L6-v2")
+# --- Define Constants and Models ---
+TEXT_COLLECTION_NAME = "sources_text"
+MEDIA_COLLECTION_NAME = "sources_media"
+text_embedder_model = SentenceTransformer('all-MiniLM-L6-v2')
+clip_model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
+clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
 qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
 
 app = FastAPI(title="Knowledge Hub API")
@@ -23,19 +28,30 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allo
 
 class Query(BaseModel): question: str
 class FilenameRequest(BaseModel): filename: str
-class UrlRequest(BaseModel): url: str # New model for URL requests
 
+def get_clip_text_embedding(text):
+    inputs = clip_processor(text=text, return_tensors="pt", padding=True)
+    with torch.no_grad():
+        outputs = clip_model.get_text_features(**inputs)
+    return outputs[0].numpy().tolist()
+
+# --- API Endpoints ---
 @app.get("/sources")
 def get_sources():
     try:
-        points, _ = qdrant_client_instance.scroll(collection_name=QDRANT_COLLECTION_NAME, limit=10000, with_payload=True, with_vectors=False)
-        unique_filenames = { p.payload['metadata']['file_name'] for p in points if p.payload and 'metadata' in p.payload and 'file_name' in p.payload['metadata'] }
-        return {"sources": list(unique_filenames)}
-    except Exception:
+        text_points, _ = qdrant_client_instance.scroll(collection_name=TEXT_COLLECTION_NAME, limit=10000, with_payload=True, with_vectors=False)
+        media_points, _ = qdrant_client_instance.scroll(collection_name=MEDIA_COLLECTION_NAME, limit=10000, with_payload=True, with_vectors=False)
+        text_files = { p.payload['metadata']['file_name'] for p in text_points if p.payload and 'metadata' in p.payload and 'file_name' in p.payload['metadata'] }
+        media_files = { p.payload['metadata']['file_name'] for p in media_points if p.payload and 'metadata' in p.payload and 'file_name' in p.payload['metadata'] }
+        unique_filenames = text_files.union(media_files)
+        return {"sources": sorted(list(unique_filenames))}
+    except Exception as e:
+        print(f"Error getting sources: {e}")
         return {"sources": []}
 
 @app.post("/upload")
 def upload_document(file: UploadFile = File(...)):
+    # This single endpoint handles all file and URL ingestions now
     temp_dir = "temp_files"
     os.makedirs(temp_dir, exist_ok=True)
     temp_file_path = os.path.join(temp_dir, file.filename)
@@ -44,51 +60,32 @@ def upload_document(file: UploadFile = File(...)):
     ingest_file_task.delay(temp_file_path)
     return {"status": "success", "filename": file.filename, "message": "File accepted for background processing."}
 
-@app.post("/ingest_url", summary="Ingest a web page from a URL")
-def ingest_from_url(request: UrlRequest):
-    """Accepts a URL and hands it off to a background worker."""
-    ingest_url_task.delay(request.url)
-    return {"status": "success", "url": request.url, "message": "URL accepted for background processing."}
-
-
 @app.post("/delete")
 def delete_document(request: FilenameRequest):
     filename_to_delete = request.filename
     try:
-        result = qdrant_client_instance.delete(
-            collection_name=QDRANT_COLLECTION_NAME,
-            points_selector=rest.FilterSelector(filter=rest.Filter(must=[rest.FieldCondition(key="metadata.file_name",match=rest.MatchValue(value=filename_to_delete))]))
-        )
-    except Exception as e:
-        print(f"Error during Qdrant operations: {e}")
-    try:
+        for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
+            qdrant_client_instance.delete(
+                collection_name=coll_name,
+                points_selector=rest.FilterSelector(filter=rest.Filter(must=[rest.FieldCondition(key="metadata.file_name",match=rest.MatchValue(value=filename_to_delete))]))
+            )
         minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
         minio_client.remove_object("documents", filename_to_delete)
     except Exception as e:
-        print(f"Error deleting from MinIO: {e}")
+        print(f"Error during delete: {e}")
     return {"status": "success", "deleted_filename": filename_to_delete}
 
 @app.post("/ask")
 def ask_question(query: Query):
-    # THE FIX IS HERE: Use the multimodal model to search for both text and images
-    query_vector = image_embedder_model.encode(query.question).tolist()
-
-    # Search Qdrant directly with the vector
-    hits = qdrant_client_instance.search(
-        collection_name=QDRANT_COLLECTION_NAME,
-        query_vector=query_vector,
-        limit=5 # Return the top 5 results
-    )
-
-    # Reformat the raw Qdrant results into the structure our frontend expects
-    found_docs = []
-    for hit in hits:
-        doc = {
-            "page_content": hit.payload.get("page_content", ""), # Gracefully handle images with no page_content
-            "metadata": hit.payload.get("metadata", {})
-        }
-        found_docs.append(doc)
+    media_query_vector = get_clip_text_embedding(query.question)
+    text_query_vector = text_embedder_model.encode(query.question).tolist()
     
+    media_hits = qdrant_client_instance.search(collection_name=MEDIA_COLLECTION_NAME, query_vector=media_query_vector, limit=3)
+    text_hits = qdrant_client_instance.search(collection_name=TEXT_COLLECTION_NAME, query_vector=text_query_vector, limit=3)
+    
+    all_hits = sorted(media_hits + text_hits, key=lambda h: h.score, reverse=True)
+    
+    found_docs = [{"page_content": hit.payload.get("page_content", ""), "metadata": hit.payload.get("metadata", {})} for hit in all_hits]
     return {"results": found_docs}
 
 @app.get("/")
