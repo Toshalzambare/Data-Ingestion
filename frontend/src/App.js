@@ -177,7 +177,7 @@ function App() {
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept=".pdf,.mp3,.wav,.m4a,.mp4,.docx,.jpg,.jpeg,.png,.txt,.xlsx,.xls,.pptx"/>
+          <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept=".pdf,.mp3,.wav,.m4a,.mp4,.docx,.jpg,.jpeg,.png,.txt,.xlsx,.xls,.pptx,.csv"/>
           <button className="button-primary" onClick={() => fileInputRef.current.click()}>Upload File</button>
           <p>or drag and drop here</p>
         </div>

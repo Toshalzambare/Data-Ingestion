@@ -17,7 +17,8 @@ from langchain_community.document_loaders import (
     TextLoader, 
     Docx2txtLoader, 
     UnstructuredExcelLoader, 
-    UnstructuredPowerPointLoader
+    UnstructuredPowerPointLoader,
+    CSVLoader
 )
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from minio import Minio
@@ -71,8 +72,10 @@ def process_text_based_file(file_path):
         loader = UnstructuredExcelLoader(file_path, mode="elements")
     elif file_ext == "pptx":
         loader = UnstructuredPowerPointLoader(file_path, mode="elements")
+    elif file_ext == "csv":
+        loader = CSVLoader(file_path)
     else: # This will handle .txt and any other text-like files
-        loader = TextLoader(file_path)
+         loader = TextLoader(file_path, encoding='utf-8')
         
     return loader.load()
 
@@ -145,7 +148,7 @@ def ingest_file(file_path):
     elif file_name.lower().endswith((".mp3", ".wav", ".m4a")):
         documents = process_audio(file_path)
         if documents: store_text_vectors(documents, file_name, source_url, last_modified)
-    elif file_name.lower().endswith((".pdf", ".docx", ".txt", ".xlsx", ".xls", ".pptx")):
+    elif file_name.lower().endswith((".pdf", ".docx", ".txt", ".xlsx", ".xls", ".pptx", ".csv")):
         documents = process_text_based_file(file_path)
         if documents: store_text_vectors(documents, file_name, source_url, last_modified)
     else:
