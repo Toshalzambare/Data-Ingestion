@@ -85,7 +85,10 @@ function App() {
     ".html", ".css", ".js", ".py", ".java", ".c", ".cpp",
     ".json", ".xml", ".yaml", ".yml", ".sql",
     //Zipp
-    ".zip", ".rar", ".7z", ".tar", ".gz"
+    ".zip", ".rar", ".7z", ".tar", ".gz",
+    // --- ADD NEW IMAGE AND E-BOOK EXTENSIONS ---
+    ".gif", ".bmp", ".webp", ".svg", ".tiff",
+    ".epub"
     ].join(',');
 
   const handleFileUpload = (event) => {

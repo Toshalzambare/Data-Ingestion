@@ -11,6 +11,7 @@ import whisper
 import torch
 import cv2
 from PIL import Image
+import io
 from transformers import CLIPProcessor, CLIPModel
 from sentence_transformers import SentenceTransformer
 from langchain.docstore.document import Document
@@ -21,7 +22,8 @@ from langchain_community.document_loaders import (
     UnstructuredExcelLoader, 
     UnstructuredPowerPointLoader,
     CSVLoader,
-    UnstructuredFileLoader
+    UnstructuredFileLoader,
+    UnstructuredEPubLoader
 )
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from minio import Minio
@@ -118,6 +120,8 @@ def process_text_based_file(file_path):
         loader = UnstructuredExcelLoader(file_path)
     elif file_ext == ".csv":
         loader = CSVLoader(file_path)
+    elif file_ext == ".epub":
+        loader = UnstructuredEPubLoader(file_path)
     else:
         loader = UnstructuredFileLoader(file_path)
     return loader.load()
@@ -175,28 +179,61 @@ def store_text_vectors(docs, source_name, source_url, last_modified):
 
 # --- CHANGE THE FUNCTION SIGNATURE ---
 def store_media_vectors(file_path, file_name, source_url, last_modified):
-    if file_name.lower().endswith((".jpg", ".jpeg", ".png")):
-        pil_image = Image.open(file_path)
-        vector = get_image_embedding(pil_image)
-        # --- CHANGE THE PAYLOAD CREATION ---
-        payload = {"metadata": {"source": source_url, "file_name": file_name, "content_type": "image", "last_modified": last_modified}}
-        qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=[rest.PointStruct(id=str(uuid.uuid5(uuid.NAMESPACE_URL, file_name)), vector=vector, payload=payload)], wait=True)
-        print(f"Stored image vector for {file_name}")
-    
-    elif file_name.lower().endswith((".mp4", ".mov", ".avi")):
+    """
+    Processes all media files. It checks the extension to decide whether to
+    handle a single image or to extract and process frames from a video.
+    """
+    file_ext = os.path.splitext(file_name.lower())[1]
+
+    # --- Path 1: Logic for all Image Files ---
+    if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
+        pil_image = None
+        # Special handling for SVG conversion
+        if file_ext == ".svg":
+            try:
+                from cairosvg import svg2png
+                import io
+                png_bytes = io.BytesIO()
+                svg2png(url=file_path, write_to=png_bytes)
+                png_bytes.seek(0)
+                pil_image = Image.open(png_bytes)
+            except Exception as e:
+                print(f"!!!!!! ERROR converting SVG {file_name}: {e} !!!!!!")
+                return
+        # Open all other standard image types directly
+        else:
+            try:
+                pil_image = Image.open(file_path).convert("RGB")
+            except Exception as e:
+                print(f"!!!!!! ERROR opening image {file_name}: {e} !!!!!!")
+                return
+        
+        # If we have a valid image, create one vector for it
+        if pil_image:
+            vector = get_image_embedding(pil_image)
+            payload = {"metadata": {"source": source_url, "file_name": file_name, "content_type": "image", "last_modified": last_modified}}
+            qdrant_client_instance.upsert(
+                collection_name=MEDIA_COLLECTION_NAME,
+                points=[rest.PointStruct(id=str(uuid.uuid5(uuid.NAMESPACE_URL, file_name)), vector=vector, payload=payload)],
+                wait=True
+            )
+            print(f"Stored image vector for {file_name}")
+
+    # --- Path 2: Logic for all Video Files ---
+    elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
         frames = extract_key_frames(file_path)
         points = []
+        # Loop through each extracted frame and create a vector
         for frame_data in frames:
             vector = get_image_embedding(frame_data["image"])
-            # --- CHANGE THE PAYLOAD CREATION ---
             payload = {"metadata": {"source": source_url, "file_name": file_name, "content_type": "video", "frame": frame_data["frame_number"], "last_modified": last_modified}}
             points.append(rest.PointStruct(id=str(uuid.uuid4()), vector=vector, payload=payload))
+        
+        # Upsert all frame vectors to Qdrant in one batch
         if points:
             qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=points, wait=True)
         print(f"Stored {len(frames)} video frame vectors for {file_name}")
 
-# --- MAIN INGESTION DISPATCHER ---
-# --- REPLACE your entire 'ingest_file' function with this ---
 
 def ingest_file(file_path):
     """
@@ -233,7 +270,7 @@ def ingest_file(file_path):
             )
 
         # 2. Handle specific media types
-        if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp"}:
+        if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
             print(f"--- Processing image file: {file_name} ---")
             store_media_vectors(file_path, file_name, source_url, last_modified)
 
