@@ -2,14 +2,34 @@ import React, { useState, useEffect, useRef } from 'react';
 import './App.css';
 
 function App() {
-  const [messages, setMessages] = useState([
-    { text: "Hello! Upload a PDF and ask me anything about it.", sender: 'bot' }
-  ]);
+  // --- STATE MANAGEMENT ---
+  const [messages, setMessages] = useState(() => {
+    const saved = localStorage.getItem('chatHistory');
+    return saved ? JSON.parse(saved) : [{ text: "Hello! Upload a file or paste a URL to begin.", sender: 'bot' }];
+  });
   const [citations, setCitations] = useState([]);
   const [sourceFiles, setSourceFiles] = useState([]);
   const [input, setInput] = useState('');
+  const [urlInput, setUrlInput] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef(null);
+  const messagesEndRef = useRef(null);
 
+  // --- SIDE EFFECTS (useEffect) ---
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+  useEffect(scrollToBottom, [messages]);
+
+  useEffect(() => {
+    fetchSources();
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem('chatHistory', JSON.stringify(messages));
+  }, [messages]);
+
+  // --- HANDLER FUNCTIONS ---
   const fetchSources = async () => {
     try {
       const response = await fetch('http://localhost:8000/sources');
@@ -20,19 +40,13 @@ function App() {
     }
   };
 
-  useEffect(() => {
-    fetchSources();
-  }, []);
-
-  const handleFileUpload = async (event) => {
-    const file = event.target.files[0];
+  const uploadFile = async (file) => {
     if (!file) return;
     const formData = new FormData();
     formData.append('file', file);
     try {
-      const response = await fetch('http://localhost:8000/upload', { method: 'POST', body: formData });
-      const data = await response.json();
-      alert(`${data.filename} uploaded successfully!`);
+      await fetch('http://localhost:8000/upload', { method: 'POST', body: formData });
+      alert('File upload accepted!');
       fetchSources();
     } catch (error) {
       console.error('Error uploading file:', error);
@@ -40,10 +54,47 @@ function App() {
     }
   };
 
-  const handleDelete = async (fileName) => {
-    if (!window.confirm(`Are you sure you want to delete ${fileName}?`)) {
-      return;
+  const handleFileUpload = (event) => {
+    const file = event.target.files[0];
+    uploadFile(file);
+  };
+
+  const handleDragOver = (event) => {
+    event.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (event) => {
+    event.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (event) => {
+    event.preventDefault();
+    setIsDragging(false);
+    const file = event.dataTransfer.files[0];
+    uploadFile(file);
+  };
+
+  const handleUrlIngest = async () => {
+    if (!urlInput.trim()) return;
+    try {
+      await fetch('http://localhost:8000/ingest_url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: urlInput }),
+      });
+      alert('URL accepted!');
+      setUrlInput('');
+      fetchSources();
+    } catch (error) {
+      console.error('Error ingesting URL:', error);
+      alert('Error ingesting URL.');
     }
+  };
+
+  const handleDelete = async (fileName) => {
+    if (!window.confirm(`Are you sure you want to delete ${fileName}?`)) return;
     try {
       await fetch('http://localhost:8000/delete', {
         method: 'POST',
@@ -52,7 +103,7 @@ function App() {
       });
       alert(`${fileName} deleted successfully.`);
       fetchSources();
-      setCitations(prevCitations => prevCitations.filter(c => c.fileName !== fileName));
+      setCitations(prev => prev.filter(c => c.fileName !== fileName));
     } catch (error) {
       console.error('Error deleting file:', error);
       alert('Error deleting file.');
@@ -72,24 +123,10 @@ function App() {
       });
       if (!response.ok) throw new Error('Network response was not ok');
       const data = await response.json();
-      
-      const botResponseText = data.results[0]?.page_content || "Sorry, I couldn't find an answer.";
+      const botResponseText = data.results[0]?.page_content || "Found relevant content. See citations.";
       const botMessage = { text: botResponseText, sender: 'bot' };
       setMessages(prev => [...prev, botMessage]);
-      
-      const groupedSources = data.results.reduce((acc, doc) => {
-        const { file_name, source } = doc.metadata;
-        if (!acc[file_name]) {
-          acc[file_name] = {
-            fileName: file_name,
-            url: source,
-            chunks: []
-          };
-        }
-        acc[file_name].chunks.push(doc);
-        return acc;
-      }, {});
-      setCitations(Object.values(groupedSources));
+      setCitations(data.results || []);
     } catch (error) {
       console.error('Error fetching data:', error);
       const errorMessage = { text: "Sorry, something went wrong.", sender: 'bot' };
@@ -97,57 +134,69 @@ function App() {
     }
   };
 
+  const handleClearChat = () => {
+    setMessages([{ text: "Chat history cleared. Ask me a new question!", sender: 'bot' }]);
+  };
+
   return (
     <div className="App">
-      {/* Left Panel */}
       <div className="panel left-panel">
         <h2>Sources</h2>
-        <div className="upload-area">
-          <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept=".pdf"/>
-          <button onClick={() => fileInputRef.current.click()}>Upload PDF</button>
+        <div
+          className={`upload-area ${isDragging ? 'dragging' : ''}`}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept=".pdf,.mp3,.wav,.m4a,.mp4,.docx,.jpg,.jpeg,.png" />
+          <button className="button-primary" onClick={() => fileInputRef.current.click()}>Upload File</button>
+          <p>or drag and drop here</p>
+        </div>
+        <div className="url-ingest-area">
+          <input type="text" placeholder="Or paste a URL to ingest" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
+          <button className="button-primary" onClick={handleUrlIngest}>Ingest URL</button>
         </div>
         <div className="source-list">
           {sourceFiles.map((fileName, index) => (
             <div key={index} className="source-list-item">
               <span>{fileName}</span>
-              {/* DELETE BUTTON IS REMOVED FROM HERE */}
+              <button onClick={() => handleDelete(fileName)} className="button-delete-small">Delete</button>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Middle Panel */}
       <div className="panel middle-panel">
         <div className="chat-window">
           <div className="messages">
             {messages.map((msg, index) => (
               <div key={index} className={`message ${msg.sender}`}><p>{msg.text}</p></div>
             ))}
+            <div ref={messagesEndRef} />
           </div>
           <div className="input-area">
-            <input type="text" value={input} onChange={(e) => setInput(e.target.value)} onKeyPress={(e) => e.key === 'Enter' && handleSend()} placeholder="Ask a question..."/>
-            <button onClick={handleSend}>Send</button>
+            <button className="button-clear" onClick={handleClearChat} title="Clear Chat">✖</button>
+            <input type="text" value={input} onChange={(e) => setInput(e.target.value)} onKeyPress={(e) => e.key === 'Enter' && handleSend()} placeholder="Ask a question..." />
+            <button className="button-primary" onClick={handleSend}>Send</button>
           </div>
         </div>
       </div>
 
-      {/* Right Panel */}
       <div className="panel right-panel">
         <h2>Citations</h2>
         <div className="citations-area">
           {citations.map((source, index) => (
             <div key={index} className="source-card">
-              <h4>{source.fileName}</h4>
-              <p><strong>Location:</strong> {source.url}</p>
-              <p><strong>Last Modified:</strong> {new Date(source.chunks[0].metadata.last_modified * 1000).toLocaleString()}</p>
-              <p>Found {source.chunks.length} relevant chunk(s)</p>
-              <a href={source.url} target="_blank" rel="noopener noreferrer" className="download-button">
-                Download Original File
-              </a>
-              {/* THE DELETE BUTTON IS NOW HERE */}
-              <button onClick={() => handleDelete(source.fileName)} className="delete-button">
-                Delete File
-              </button>
+              <h4>{source.metadata.file_name}</h4>
+              {source.metadata.content_type === 'image' ? (
+                <img src={source.metadata.source} alt={source.metadata.file_name} className="citation-image" />
+              ) : (
+                <p className="citation-text">{source.page_content}</p>
+              )}
+              <div className="button-group">
+                <a href={source.metadata.source} target="_blank" rel="noopener noreferrer" className="button-secondary">Download</a>
+                <button onClick={() => handleDelete(source.metadata.file_name)} className="button-delete">Delete</button>
+              </div>
             </div>
           ))}
         </div>

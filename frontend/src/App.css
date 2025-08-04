@@ -1,18 +1,49 @@
+/* Define color variables for both themes */
+body {
+  --text-color: white;
+  --background-color: #1a1a1a;
+  --panel-background: #242424;
+  --middle-panel-background: #282c34;
+  --item-background: #3c4049;
+  --item-alt-background: #4a4e57;
+  --border-color: #444;
+  --primary-color: #007bff;
+  --primary-hover-color: #0056b3;
+  --danger-color: #dc3545;
+  --danger-hover-color: #c82333;
+  --user-message-background: #007bff;
+}
+
+body.light {
+  --text-color: #212529;
+  --background-color: #f8f9fa;
+  --panel-background: #ffffff;
+  --middle-panel-background: #fdfdfd;
+  --item-background: #e9ecef;
+  --item-alt-background: #dee2e6;
+  --border-color: #dee2e6;
+  --primary-color: #007bff;
+  --primary-hover-color: #0069d9;
+  --danger-color: #dc3545;
+  --danger-hover-color: #c82333;
+  --user-message-background: #007bff;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
     'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
     sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  background-color: #1a1a1a;
-  color: white;
+  background-color: var(--background-color);
+  color: var(--text-color);
+  transition: background-color 0.3s, color 0.3s;
 }
 
 .App {
   display: flex;
   height: 100vh;
   width: 100vw;
+  overflow: hidden;
 }
 
 .panel {
@@ -21,128 +52,230 @@ body {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  transition: background-color 0.3s;
 }
 
 .left-panel {
-  width: 20%;
-  background-color: #242424;
-  border-right: 1px solid #444;
+  width: 25%;
+  background-color: var(--panel-background);
+  border-right: 1px solid var(--border-color);
+  overflow-y: auto;
 }
 
 .middle-panel {
-  width: 55%;
-  background-color: #282c34;
+  width: 50%;
+  background-color: var(--middle-panel-background);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .right-panel {
   width: 25%;
-  background-color: #242424;
-  border-left: 1px solid #444;
+  background-color: var(--panel-background);
+  border-left: 1px solid var(--border-color);
+  overflow-y: auto;
 }
 
-h2 {
-  text-align: center;
-  margin-top: 0;
-  border-bottom: 1px solid #444;
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border-color);
   padding-bottom: 10px;
 }
 
+h2 {
+  text-align: left;
+  margin: 0;
+  border: none;
+  padding: 0;
+}
+
+.theme-toggle {
+  background: none;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 18px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.theme-toggle:hover {
+  background-color: var(--item-background);
+}
+
+/* --- Button Styles --- */
+.button-primary {
+  padding: 10px 15px;
+  font-size: 14px;
+  font-weight: bold;
+  border: none;
+  background-color: var(--primary-color);
+  color: white;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+  width: 100%;
+}
+.button-primary:hover {
+  background-color: var(--primary-hover-color);
+}
+
+.button-secondary {
+  flex-grow: 1;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--primary-color);
+  background-color: transparent;
+  border: 1px solid var(--primary-color);
+  border-radius: 5px;
+  cursor: pointer;
+  text-decoration: none;
+  text-align: center;
+  transition: background-color 0.2s, color 0.2s;
+}
+.button-secondary:hover {
+  background-color: var(--primary-color);
+  color: white;
+}
+
+.button-delete {
+  flex-grow: 1;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--danger-color);
+  background-color: transparent;
+  border: 1px solid var(--danger-color);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+.button-delete:hover {
+  background-color: var(--danger-color);
+  color: white;
+}
+
+.button-delete-small {
+  background-color: transparent;
+  border: 1px solid var(--danger-color);
+  color: var(--danger-color);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 3px 8px;
+  margin-left: 10px;
+  border-radius: 5px;
+}
+.button-delete-small:hover {
+  background-color: var(--danger-color);
+  color: white;
+}
+
+
 /* --- Left Panel --- */
 .upload-area {
-  border: 2px dashed #555;
+  border: 2px dashed var(--border-color);
   border-radius: 8px;
   padding: 20px;
   text-align: center;
   margin-bottom: 20px;
 }
-.upload-area button {
-  padding: 10px 20px;
-  font-size: 16px;
-  border: none;
-  background-color: #61dafb;
-  color: #282c34;
+.url-ingest-area {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.url-ingest-area input {
+  padding: 10px;
+  font-size: 14px;
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  cursor: pointer;
-  margin-bottom: 10px;
+  background-color: var(--item-alt-background);
+  color: var(--text-color);
 }
 .source-list {
   flex-grow: 1;
   overflow-y: auto;
 }
 .source-list-item {
-  background-color: #3c4049;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background-color: var(--item-background);
   padding: 10px;
   border-radius: 5px;
   margin-bottom: 10px;
-  word-break: break-all;
+  word-break: break-word;
 }
 
 /* --- Middle Panel --- */
 .chat-window {
-  flex-grow: 1;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex-grow: 1;
+  overflow: hidden;
 }
 
 .messages {
   flex-grow: 1;
   overflow-y: auto;
   padding: 10px;
-  border: 1px solid #444;
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  background-color: #3c4049;
-  text-align: left;
+  background-color: var(--item-background);
+  display: flex;
+  flex-direction: column;
 }
 
 .message {
   margin-bottom: 15px;
+  display: flex;
+  max-width: 85%;
 }
-
 .message p {
   margin: 0;
-  padding: 10px;
-  border-radius: 8px;
-  display: inline-block;
-  max-width: 80%;
+  padding: 10px 15px;
+  border-radius: 18px;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
 }
 
+.message.bot {
+  justify-content: flex-start;
+}
 .message.bot p {
-  background-color: #4a4e57;
+  background-color: var(--item-alt-background);
+}
+
+.message.user {
+  justify-content: flex-end;
+  align-self: flex-end;
 }
 .message.user p {
-  background-color: #61dafb;
-  color: #282c34;
-  float: right;
-  clear: both;
+  background-color: var(--user-message-background);
+  color: white;
 }
 
 .input-area {
   display: flex;
   padding-top: 20px;
 }
-
 .input-area input {
   flex-grow: 1;
   padding: 10px;
   font-size: 16px;
-  border: 1px solid #444;
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  background-color: #4a4e57;
-  color: white;
+  background-color: var(--item-alt-background);
+  color: var(--text-color);
 }
-
-.input-area button {
-  padding: 10px 20px;
-  font-size: 16px;
+.input-area .button-primary {
   margin-left: 10px;
-  border: none;
-  background-color: #61dafb;
-  color: #282c34;
-  border-radius: 8px;
-  cursor: pointer;
+  width: auto;
 }
-
 
 /* --- Right Panel --- */
 .citations-area {
@@ -150,49 +283,71 @@ h2 {
   overflow-y: auto;
 }
 .source-card {
-  background-color: #3c4049;
-  border: 1px solid #555;
+  background-color: var(--item-background);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 15px;
   margin-bottom: 15px;
-  word-break: break-all;
+  word-break: break-word;
 }
 .source-card h4 {
   margin-top: 0;
   margin-bottom: 10px;
-  color: #61dafb;
+  color: var(--primary-color);
 }
 .source-card p {
   margin: 0 0 10px 0;
   font-size: 14px;
 }
-.source-card a {
-  color: #61dafb;
-  text-decoration: none;
+.source-card .button-group {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
 }
-.source-card a:hover {
-  text-decoration: underline;
+/* Add these styles to the end of App.css */
+
+.upload-area p {
+  margin-top: 10px;
+  color: #aaa;
+  font-size: 14px;
 }
 
-.download-button {
-  display: block;
+.upload-area.dragging {
+  border-color: #007bff;
+  background-color: #2a3a50;
+}
+
+.button-clear {
+  padding: 10px;
+  font-size: 16px;
+  margin-right: 10px;
+  border: 1px solid var(--border-color);
+  background-color: transparent;
+  color: var(--text-color);
+  border-radius: 8px;
+  cursor: pointer;
+  line-height: 1;
+}
+.button-clear:hover {
+  background-color: var(--danger-color);
+  color: white;
+  border-color: var(--danger-color);
+}
+
+.citation-image {
+  width: 100%;
+  height: auto;
+  border-radius: 5px;
   margin-bottom: 10px;
 }
 
-.delete-button {
-  display: block;
-  width: 100%;
-  padding: 8px;
-  font-size: 14px;
-  border: 1px solid #ff4d4d;
-  background-color: transparent;
-  color: #ff4d4d;
-  border-radius: 5px;
-  cursor: pointer;
-  text-align: center;
-  margin-top: 10px;
-}
-.delete-button:hover {
-  background-color: #ff4d4d;
-  color: white;
+.citation-text {
+  font-style: italic;
+  color: #ccc;
+  max-height: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
 }
