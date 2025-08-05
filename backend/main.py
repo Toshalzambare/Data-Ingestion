@@ -12,8 +12,19 @@ from sentence_transformers import SentenceTransformer
 from transformers import CLIPProcessor, CLIPModel
 # THE FIX IS HERE: We only need to import one task
 from celery_worker import ingest_file_task, ingest_url_task
+from fastapi.responses import RedirectResponse
+from google_auth import get_google_auth_url, get_google_tokens
+from jose import jwt, JOSEError
+from fastapi import Request, Response
+from datetime import datetime, timedelta, timezone
+from dotenv import load_dotenv
+
 
 load_dotenv()
+
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "default_secret") 
+ALGORITHM = "HS256"
+
 
 # --- Define Constants and Models ---
 TEXT_COLLECTION_NAME = "sources_text"
@@ -38,6 +49,62 @@ def get_clip_text_embedding(text):
     return outputs[0].numpy().tolist()
 
 # --- API Endpoints ---
+@app.get("/login/google", tags=["Authentication"])
+def google_login():
+    """
+    Redirects the user to Google's OAuth 2.0 consent screen.
+    """
+    auth_url = get_google_auth_url()
+    return RedirectResponse(auth_url)
+
+
+@app.get("/auth/google/callback", tags=["Authentication"])
+def auth_google_callback(code: str, response: Response):
+    """
+    Callback for Google OAuth. Creates a session JWT and redirects to the frontend.
+    """
+    # Get user info and tokens from Google
+    user_info = get_google_tokens(code=code)
+    
+    # Create the session token (JWT)
+    jwt_payload = {
+        "sub": user_info['email'], # The user's email is the subject of the token
+        "name": user_info['name'],
+        "picture": user_info['picture'],
+        "exp": datetime.now(timezone.utc) + timedelta(days=7) # Token expires in 7 days
+    }
+    session_jwt = jwt.encode(jwt_payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
+    
+    # Set the token in a secure, HTTP-only cookie
+    response.set_cookie(
+        key="session_token", 
+        value=session_jwt,
+        httponly=True,       # Prevents JavaScript access
+        secure=False,        # Set to True in production (HTTPS)
+        samesite='lax',
+        max_age=60*60*24*7   # 7 days
+    )
+    
+    # Redirect the user back to the frontend application
+    return RedirectResponse(url="http://localhost:3000")
+
+@app.get("/users/me", tags=["Users"])
+def get_current_user(request: Request):
+    """
+    Checks the session cookie and returns the current user's data.
+    """
+    token = request.cookies.get("session_token")
+    if not token:
+        return {"error": "Not authenticated"}
+    
+    try:
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
+        return {"email": payload['sub'], "name": payload['name'], "picture": payload['picture']}
+    except JOSEError:
+        return {"error": "Invalid token"}
+    
+
+
 @app.get("/sources")
 def get_sources():
     try:

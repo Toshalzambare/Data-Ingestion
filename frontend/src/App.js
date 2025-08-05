@@ -210,6 +210,10 @@ function App() {
       <div className="panel left-panel">
         <div className="panel-header">
           <h2>Sources</h2>
+              {/* --- ADD THIS SIGN-IN LINK --- */}
+              <a href="http://localhost:8000/login/google" style={{textDecoration: "none"}}>
+            <button className="button-primary">Sign In with Google</button>
+          </a>
         </div>
         <div
           className={`upload-area ${isDragging ? 'dragging' : ''}`}
