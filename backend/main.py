@@ -17,7 +17,7 @@ from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
 from fastapi import Request, Response
 from datetime import datetime, timedelta, timezone
-from dotenv import load_dotenv
+
 
 
 load_dotenv()
@@ -57,6 +57,14 @@ def google_login():
     auth_url = get_google_auth_url()
     return RedirectResponse(auth_url)
 
+@app.post("/logout", tags=["Authentication"])
+def logout(response: Response):
+    """
+    Logs the user out by clearing the session token cookie.
+    """
+    response.delete_cookie(key="session_token")
+    return {"status": "success", "message": "Logged out"}
+
 
 @app.get("/auth/google/callback", tags=["Authentication"])
 def auth_google_callback(code: str, response: Response):
@@ -73,20 +81,22 @@ def auth_google_callback(code: str, response: Response):
         "picture": user_info['picture'],
         "exp": datetime.now(timezone.utc) + timedelta(days=7) # Token expires in 7 days
     }
+
     session_jwt = jwt.encode(jwt_payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
     
-    # Set the token in a secure, HTTP-only cookie
-    response.set_cookie(
+    redirect_response = RedirectResponse(url="http://localhost:3000")
+    
+    # Now, set the cookie directly on the response we are about to return
+    redirect_response.set_cookie(
         key="session_token", 
         value=session_jwt,
-        httponly=True,       # Prevents JavaScript access
-        secure=False,        # Set to True in production (HTTPS)
+        httponly=True,
+        secure=False,
         samesite='lax',
-        max_age=60*60*24*7   # 7 days
+        max_age=60*60*24*7
     )
     
-    # Redirect the user back to the frontend application
-    return RedirectResponse(url="http://localhost:3000")
+    return redirect_response
 
 @app.get("/users/me", tags=["Users"])
 def get_current_user(request: Request):

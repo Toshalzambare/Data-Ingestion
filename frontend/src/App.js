@@ -14,11 +14,31 @@ function App() {
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
   useEffect(scrollToBottom, [messages]);
+
+  // --- ADDED: This hook checks if a user is already logged in when the app loads ---
+  useEffect(() => {
+    const checkCurrentUser = async () => {
+      try {
+        const response = await fetch('http://localhost:8000/users/me', { credentials: 'include' });
+        if (response.ok) {
+          const userData = await response.json();
+          if (!userData.error) {
+            setCurrentUser(userData);
+          }
+        }
+      } catch (error) {
+        console.error("Error checking user status:", error);
+      }
+    };
+    checkCurrentUser();
+  }, []);
 
   const fetchSources = async () => {
     try {
@@ -84,9 +104,9 @@ function App() {
     // Code & Structured Data
     ".html", ".css", ".js", ".py", ".java", ".c", ".cpp",
     ".json", ".xml", ".yaml", ".yml", ".sql",
-    //Zipp
+    //Archives
     ".zip", ".rar", ".7z", ".tar", ".gz",
-    // --- ADD NEW IMAGE AND E-BOOK EXTENSIONS ---
+    // Other Media and E-books
     ".gif", ".bmp", ".webp", ".svg", ".tiff",
     ".epub"
     ].join(',');
@@ -165,30 +185,23 @@ function App() {
       });
       if (!response.ok) throw new Error('Network response was not ok');
       const data = await response.json();
-
-      // --- START: ADDED GROUPING LOGIC ---
-      // This groups all the individual results from the backend by their parent filename.
+      
       const groupedCitations = data.results.reduce((acc, doc) => {
         const fileName = doc.metadata.file_name;
-        // If we haven't seen this file yet, create a new group for it.
         if (!acc[fileName]) {
           acc[fileName] = {
             fileName: fileName,
             sourceUrl: doc.metadata.source, 
             lastModified: doc.metadata.last_modified,
-            chunks: [] // This will hold all the relevant chunks for this file.
+            chunks: []
           };
         }
-        // Add the current result (chunk) to its corresponding file group.
         acc[fileName].chunks.push(doc);
         return acc;
       }, {});
       
-      // Convert the grouped object into an array and set it as the new citations state.
       setCitations(Object.values(groupedCitations));
-      // --- END: ADDED GROUPING LOGIC ---
-
-      // This part for the bot's chat message remains the same.
+      
       const firstTextResult = data.results.find(doc => doc.metadata.content_type === 'text');
       const botResponseText = firstTextResult?.page_content || "Found relevant content. See citations.";
       const botMessage = { text: botResponseText, sender: 'bot' };
@@ -204,16 +217,36 @@ function App() {
   const handleClearChat = () => {
     setMessages([{ text: "Chat history cleared. Ask me a new question!", sender: 'bot' }]);
   };
+  
+  // --- ADDED: This function handles the user sign-out process ---
+  const handleSignOut = async () => {
+    try {
+      await fetch('http://localhost:8000/logout', { method: 'POST', credentials: 'include' });
+      setCurrentUser(null);
+      setIsProfileOpen(false);
+      setMessages([{ text: "You have been signed out.", sender: 'bot' }]);
+    } catch (error) {
+      console.error("Error signing out:", error);
+    }
+  };
 
   return (
     <div className="App">
       <div className="panel left-panel">
+        {/* --- MODIFIED: This header now conditionally shows the profile or the sign-in button --- */}
         <div className="panel-header">
           <h2>Sources</h2>
-              {/* --- ADD THIS SIGN-IN LINK --- */}
-              <a href="http://localhost:8000/login/google" style={{textDecoration: "none"}}>
-            <button className="button-primary">Sign In with Google</button>
-          </a>
+          {currentUser ? (
+            <div className="profile-container">
+              <button onClick={() => setIsProfileOpen(!isProfileOpen)} className="profile-button">
+                <img src={currentUser.picture} alt={currentUser.name} />
+              </button>
+            </div>
+          ) : (
+            <a href="http://localhost:8000/login/google" style={{textDecoration: "none"}}>
+              <button className="button-primary">Sign In with Google</button>
+            </a>
+          )}
         </div>
         <div
           className={`upload-area ${isDragging ? 'dragging' : ''}`}
@@ -256,10 +289,8 @@ function App() {
       </div>
 
       <div className="panel right-panel">
-        {/* This header div is essential for alignment */}
         <div className="panel-header">
           <h2>Citations</h2>
-          {/* The button is placed here, next to the title */}
           {citations.length > 0 && (
             <button
               onClick={handleClearCitations}
@@ -270,20 +301,15 @@ function App() {
             </button>
           )}
         </div>
-
-        {/* This part remains unchanged */}
         <div className="citations-area">
           {citations.map((sourceGroup, index) => (
             <div key={index} className="source-card">
-              {/* Main file info */}
               <h4>{sourceGroup.fileName}</h4>
               <p><strong>Location:</strong> {sourceGroup.sourceUrl}</p>
               {sourceGroup.lastModified && (
                   <p><strong>Modified:</strong> {new Date(sourceGroup.lastModified * 1000).toLocaleString()}</p>
               )}
               <p><strong>Found {sourceGroup.chunks.length} relevant results in this file.</strong></p>
-
-              {/* List of individual chunks/frames */}
               {sourceGroup.chunks.map((chunk, chunkIndex) => (
                 <div key={chunkIndex} className="citation-chunk">
                   {chunk.metadata.content_type === 'image' && (
@@ -297,7 +323,6 @@ function App() {
                   )}
                 </div>
               ))}
-
               <div className="button-group">
                 <a href={sourceGroup.sourceUrl} target="_blank" rel="noopener noreferrer" className="button-secondary">Download</a>
                 <button onClick={() => handleDelete(sourceGroup.fileName)} className="button-delete">Delete</button>
@@ -306,6 +331,22 @@ function App() {
           ))}
         </div>
       </div>
+      
+      {/* --- ADDED: This is the profile popup, it only shows when isProfileOpen is true --- */}
+      {isProfileOpen && currentUser && (
+        <div className="profile-popup">
+          <div className="popup-header">
+            <img src={currentUser.picture} alt={currentUser.name} />
+            <div className="popup-user-info">
+              <strong>{currentUser.name}</strong>
+              <span>{currentUser.email}</span>
+            </div>
+          </div>
+          <button onClick={handleSignOut} className="button-delete">
+            Sign Out
+          </button>
+        </div>
+      )}
     </div>
   );
 }

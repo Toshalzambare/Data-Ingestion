@@ -371,3 +371,71 @@ h2 {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.profile-container {
+  position: relative;
+}
+
+.profile-button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.profile-button img {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 2px solid var(--primary-color);
+}
+
+.profile-popup {
+  position: absolute;
+  top: 70px;
+  right: 20px;
+  width: 250px;
+  background-color: var(--panel-background);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  padding: 15px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.popup-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 15px;
+}
+
+.popup-header img {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+.popup-user-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.popup-user-info strong {
+  font-weight: bold;
+}
+
+.popup-user-info span {
+  font-size: 12px;
+  opacity: 0.8;
+  word-break: break-all;
+}
+
+.profile-popup .button-delete {
+  width: 100%;
+}
