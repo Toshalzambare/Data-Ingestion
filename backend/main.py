@@ -15,10 +15,15 @@ from celery_worker import ingest_file_task, ingest_url_task
 from fastapi.responses import RedirectResponse
 from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
-from fastapi import Request, Response
+from fastapi import Request, Response, Depends, HTTPException, status
 from datetime import datetime, timedelta, timezone
-
-
+from google_services import list_drive_files
+from database import create_db_and_tables
+from sqlalchemy.orm import Session
+from fastapi import Depends
+from database import SessionLocal
+from models import User
+from security import encrypt_token
 
 load_dotenv()
 
@@ -48,7 +53,47 @@ def get_clip_text_embedding(text):
         outputs = clip_model.get_text_features(**inputs)
     return outputs[0].numpy().tolist()
 
+def get_db():
+    """Dependency to get a database session for a single request."""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def get_google_credentials(request: Request):
+    """
+    A dependency that verifies the user's JWT and reconstructs their
+    Google credentials. To be used by any endpoint that needs to talk to Google APIs.
+    """
+    token = request.cookies.get("session_token")
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+        )
+    try:
+        # We stored the Google tokens in the JWT when the user logged in.
+        # Now, we decode the JWT to get them back.
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
+        
+        # This is where we would typically load the full credentials saved in our DB.
+        # For now, we'll just return the email as an identifier.
+        # In the next step, we'll build a proper DB store for the refresh_token.
+        return {"email": payload.get("sub")} 
+
+    except JOSEError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token",
+        )
+
 # --- API Endpoints ---
+@app.on_event("startup")
+def on_startup():
+    create_db_and_tables()
+
 @app.get("/login/google", tags=["Authentication"])
 def google_login():
     """
@@ -67,26 +112,59 @@ def logout(response: Response):
 
 
 @app.get("/auth/google/callback", tags=["Authentication"])
-def auth_google_callback(code: str, response: Response):
+def auth_google_callback(code: str, db: Session = Depends(get_db)):
     """
-    Callback for Google OAuth. Creates a session JWT and redirects to the frontend.
+    Callback for Google OAuth. Gets user info, saves/updates the user in the DB,
+    creates a session JWT, and redirects to the frontend.
     """
     # Get user info and tokens from Google
     user_info = get_google_tokens(code=code)
+    user_email = user_info.get("email")
     
+    if not user_email:
+        raise HTTPException(status_code=400, detail="Email not found in Google response")
+
+    # --- DATABASE LOGIC STARTS HERE ---
+    
+    # Check if the user already exists in our database
+    db_user = db.query(User).filter(User.email == user_email).first()
+    
+    if db_user:
+        # If user exists, we just update their refresh token if a new one is provided
+        print(f"--- User {user_email} found in DB. Updating tokens. ---")
+        if user_info.get("refresh_token"):
+            db_user.encrypted_refresh_token = encrypt_token(user_info["refresh_token"])
+    else:
+        # If user does not exist, create a new user record
+        print(f"--- New user {user_email}. Creating DB record. ---")
+        
+        encrypted_token = None
+        if user_info.get("refresh_token"):
+            encrypted_token = encrypt_token(user_info["refresh_token"])
+
+        db_user = User(
+            email=user_email,
+            name=user_info.get("name"),
+            encrypted_refresh_token=encrypted_token
+        )
+        db.add(db_user)
+
+    db.commit()
+    db.refresh(db_user)
+    
+    # --- DATABASE LOGIC ENDS HERE ---
+
     # Create the session token (JWT)
     jwt_payload = {
-        "sub": user_info['email'], # The user's email is the subject of the token
-        "name": user_info['name'],
-        "picture": user_info['picture'],
-        "exp": datetime.now(timezone.utc) + timedelta(days=7) # Token expires in 7 days
+        "sub": db_user.email,
+        "name": db_user.name,
+        "picture": user_info.get("picture"),
+        "exp": datetime.now(timezone.utc) + timedelta(days=7)
     }
-
     session_jwt = jwt.encode(jwt_payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
     
+    # Create the redirect response and set the cookie
     redirect_response = RedirectResponse(url="http://localhost:3000")
-    
-    # Now, set the cookie directly on the response we are about to return
     redirect_response.set_cookie(
         key="session_token", 
         value=session_jwt,
@@ -97,6 +175,17 @@ def auth_google_callback(code: str, response: Response):
     )
     
     return redirect_response
+
+@app.get("/drive/files", tags=["Google Drive"])
+def get_drive_files(google_creds: dict = Depends(get_google_credentials)):
+    """
+    Lists files from the authenticated user's Google Drive.
+    """
+    user_email = google_creds.get("email")
+    files = list_drive_files(user_email=user_email)
+    return files
+
+
 
 @app.get("/users/me", tags=["Users"])
 def get_current_user(request: Request):
