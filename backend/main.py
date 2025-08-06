@@ -203,6 +203,59 @@ def get_drive_files(google_creds: dict = Depends(get_google_credentials)):
     files = list_drive_files(user_email=user_email)
     return files
 
+@app.get("/drive/synced-files", tags=["Google Drive"])
+def get_synced_drive_files(current_user: dict = Depends(get_google_credentials)):
+    """
+    Gets a list of all Google Drive files that have been synced for the
+    currently logged-in user.
+    """
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+
+    # This filter will find all vector points that belong to the current user
+    # AND have a 'google_file_id', indicating they came from Google Drive.
+    user_drive_filter = rest.Filter(must=[
+        rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),
+        # This clause checks that the 'google_file_id' key exists and is not null/empty.
+        rest.Filter(
+            must_not=[
+                # CHANGE 'IsEmpty' to 'PayloadField' on the next line
+                rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.google_file_id"))
+            ]
+        )
+    ])
+    # --- END REPLACEMENT ---
+
+    try:
+        # We need to scan both collections
+        text_points, _ = qdrant_client_instance.scroll(
+            collection_name=TEXT_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000
+        )
+        media_points, _ = qdrant_client_instance.scroll(
+            collection_name=MEDIA_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000
+        )
+
+        all_points = text_points + media_points
+        
+        # We use a dictionary to get a unique list of files based on their Google fileId.
+        unique_files = {}
+        for point in all_points:
+            metadata = point.payload.get("metadata", {})
+            file_id = metadata.get("google_file_id")
+            if file_id and file_id not in unique_files:
+                unique_files[file_id] = {
+                    "id": file_id,
+                    "name": metadata.get("file_name"),
+                    "type": metadata.get("content_type", "document") # We can use this for icons later
+                }
+        
+        # Return the unique files as a list
+        return {"files": list(unique_files.values())}
+
+    except Exception as e:
+        print(f"ERROR getting synced files for user {user_email}: {e}")
+        raise HTTPException(status_code=500, detail="Error retrieving synced files.")
 
 
 @app.get("/users/me", tags=["Users"])
