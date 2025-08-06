@@ -38,6 +38,7 @@ text_embedder_model = SentenceTransformer('all-MiniLM-L6-v2')
 clip_model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
 clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
 qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
+minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
 
 app = FastAPI(title="Knowledge Hub API")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -60,6 +61,16 @@ def get_db():
         yield db
     finally:
         db.close()
+
+def get_current_user_optional(request: Request) -> dict | None:
+    token = request.cookies.get("session_token")
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
+        return {"email": payload.get("sub")}
+    except JOSEError:
+        return None
 
 
 def get_google_credentials(request: Request):
@@ -90,6 +101,8 @@ def get_google_credentials(request: Request):
         )
 
 # --- API Endpoints ---
+
+
 @app.on_event("startup")
 def on_startup():
     create_db_and_tables()
@@ -205,74 +218,113 @@ def get_current_user(request: Request):
 
 
 @app.get("/sources")
-def get_sources():
+def get_sources(current_user: dict | None = Depends(get_current_user_optional)):
+    # If no user is logged in, return an empty list immediately.
+    if not current_user or not current_user.get("email"):
+        return {"sources": []}
+
+    user_email = current_user["email"]
+    
+    # Create a filter to only get points for the current user
+    user_filter = rest.Filter(must=[
+        rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
+    ])
+
     try:
-        # Scroll through all points in both collections to get their payloads
+        # Use the filter in our scroll requests
         text_points, _ = qdrant_client_instance.scroll(
             collection_name=TEXT_COLLECTION_NAME, 
+            scroll_filter=user_filter,
             limit=10000, 
-            with_payload=True, 
-            with_vectors=False
+            with_payload=True
         )
         media_points, _ = qdrant_client_instance.scroll(
             collection_name=MEDIA_COLLECTION_NAME, 
+            scroll_filter=user_filter,
             limit=10000, 
-            with_payload=True, 
-            with_vectors=False
+            with_payload=True
         )
 
-        # Use a set comprehension to efficiently find all unique filenames from text sources
-        text_files = { 
-            p.payload['metadata']['file_name'] 
-            for p in text_points 
-            if p.payload and p.payload.get('metadata') and p.payload['metadata'].get('file_name')
-        }
+        text_files = { p.payload['metadata']['file_name'] for p in text_points }
+        media_files = { p.payload['metadata']['file_name'] for p in media_points }
         
-        # Do the same for media sources
-        media_files = { 
-            p.payload['metadata']['file_name'] 
-            for p in media_points 
-            if p.payload and p.payload.get('metadata') and p.payload['metadata'].get('file_name')
-        }
-        
-        # Combine the sets and return a sorted list
         unique_filenames = text_files.union(media_files)
         return {"sources": sorted(list(unique_filenames))}
         
     except Exception as e:
-        print(f"ERROR in /sources endpoint: {e}")
+        print(f"ERROR in /sources endpoint for user {user_email}: {e}")
         return {"sources": []}
 
 @app.post("/ingest_url", summary="Ingest content from a URL")
-def ingest_from_url(request: UrlRequest):
-    """Accepts a URL and hands it off to a background worker."""
-    ingest_url_task.delay(request.url)
+def ingest_from_url(
+    request: UrlRequest,
+    current_user: dict = Depends(get_google_credentials)
+):
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+
+    # Pass the user's email to the Celery task
+    ingest_url_task.delay(request.url, user_email)
+    
     return {"status": "success", "url": request.url, "message": "URL accepted for background processing."}
 
 @app.post("/upload")
-def upload_document(file: UploadFile = File(...)):
-    # This single endpoint handles all file and URL ingestions now
+def upload_document(
+    file: UploadFile = File(...),
+    # Use our dependency to get the logged-in user's identity
+    current_user: dict = Depends(get_google_credentials)
+):
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+
     temp_dir = "temp_files"
     os.makedirs(temp_dir, exist_ok=True)
     temp_file_path = os.path.join(temp_dir, file.filename)
+    
     with open(temp_file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
-    ingest_file_task.delay(temp_file_path)
+        
+    # Pass the user's email to the Celery task
+    ingest_file_task.delay(temp_file_path, user_email)
+    
     return {"status": "success", "filename": file.filename, "message": "File accepted for background processing."}
 
+
 @app.post("/delete")
-def delete_document(request: FilenameRequest):
+def delete_document(
+    request: FilenameRequest,
+    current_user: dict = Depends(get_google_credentials) # Use the strict dependency
+):
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
     filename_to_delete = request.filename
+    
     try:
+        # 1. User-specific deletion from Qdrant
+        user_file_filter = rest.Filter(must=[
+            rest.FieldCondition(key="metadata.file_name", match=rest.MatchValue(value=filename_to_delete)),
+            rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
+        ])
         for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
             qdrant_client_instance.delete(
                 collection_name=coll_name,
-                points_selector=rest.FilterSelector(filter=rest.Filter(must=[rest.FieldCondition(key="metadata.file_name",match=rest.MatchValue(value=filename_to_delete))]))
+                points_selector=rest.FilterSelector(filter=user_file_filter)
             )
-        minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
-        minio_client.remove_object("documents", filename_to_delete)
+
+        # 2. User-specific deletion from MinIO
+        minio_object_name = f"{user_email}/{filename_to_delete}"
+        minio_client.remove_object("documents", minio_object_name)
+        
+        print(f"--- Successfully deleted '{filename_to_delete}' for user {user_email} ---")
+
     except Exception as e:
-        print(f"Error during delete: {e}")
+        print(f"Error during delete for user {user_email}: {e}")
+        raise HTTPException(status_code=500, detail="Error during file deletion.")
+
     return {"status": "success", "deleted_filename": filename_to_delete}
 
 @app.post("/ask")

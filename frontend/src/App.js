@@ -42,7 +42,9 @@ function App() {
 
   const fetchSources = async () => {
     try {
-      const response = await fetch('http://localhost:8000/sources');
+      // --- CHANGE THIS LINE ---
+      const response = await fetch('http://localhost:8000/sources', { credentials: 'include' });
+      
       const data = await response.json();
       setSourceFiles(data.sources || []);
     } catch (error) {
@@ -83,11 +85,23 @@ function App() {
     formData.append('file', file);
     try {
       setIsProcessing(true);
-      await fetch('http://localhost:8000/upload', { method: 'POST', body: formData });
+      // The two fixes are applied here:
+      const response = await fetch('http://localhost:8000/upload', { 
+        method: 'POST', 
+        body: formData,
+        credentials: 'include' // 1. Send the session cookie
+      });
+
+      // 2. Check if the server responded with an error
+      if (!response.ok) {
+        throw new Error('Upload failed. Are you signed in?');
+      }
+
       alert('File upload accepted! Processing in the background.');
     } catch (error) {
       console.error('Error uploading file:', error);
-      alert('Error uploading file.');
+      // This will now correctly show an error message.
+      alert('Error uploading file. Please make sure you are signed in.');
       setIsProcessing(false);
     }
   };
@@ -141,16 +155,25 @@ function App() {
     if (!urlInput.trim()) return;
     try {
       setIsProcessing(true);
-      await fetch('http://localhost:8000/ingest_url', {
+      // The two fixes are applied here as well:
+      const response = await fetch('http://localhost:8000/ingest_url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: urlInput }),
+        credentials: 'include' // 1. Send the session cookie
       });
+
+      // 2. Check if the server responded with an error
+      if (!response.ok) {
+        throw new Error('URL ingest failed. Are you signed in?');
+      }
+
       alert('URL accepted! Processing in the background.');
       setUrlInput('');
     } catch (error) {
       console.error('Error ingesting URL:', error);
-      alert('Error ingesting URL.');
+      // This will now correctly show an error message.
+      alert('Error ingesting URL. Please make sure you are signed in.');
       setIsProcessing(false);
     }
   };
@@ -158,10 +181,12 @@ function App() {
   const handleDelete = async (fileName) => {
     if (!window.confirm(`Are you sure you want to delete ${fileName}?`)) return;
     try {
+      // --- UPDATE THIS FETCH CALL ---
       await fetch('http://localhost:8000/delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ filename: fileName }),
+        credentials: 'include' // <-- ADD THIS LINE
       });
       alert(`${fileName} deleted successfully.`);
       fetchSources();
