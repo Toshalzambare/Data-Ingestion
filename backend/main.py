@@ -10,8 +10,7 @@ from qdrant_client.http import models as rest
 from fastapi.middleware.cors import CORSMiddleware
 from sentence_transformers import SentenceTransformer
 from transformers import CLIPProcessor, CLIPModel
-# THE FIX IS HERE: We only need to import one task
-from celery_worker import ingest_file_task, ingest_url_task
+from celery_worker import ingest_file_task, ingest_url_task, initial_drive_sync_task,delta_drive_sync_task
 from fastapi.responses import RedirectResponse
 from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
@@ -143,14 +142,16 @@ def auth_google_callback(code: str, db: Session = Depends(get_db)):
     db_user = db.query(User).filter(User.email == user_email).first()
     
     if db_user:
-        # If user exists, we just update their refresh token if a new one is provided
-        print(f"--- User {user_email} found in DB. Updating tokens. ---")
+        print(f"--- User {user_email} found in DB. Updating tokens and triggering delta sync. ---")
         if user_info.get("refresh_token"):
             db_user.encrypted_refresh_token = encrypt_token(user_info["refresh_token"])
-    else:
-        # If user does not exist, create a new user record
-        print(f"--- New user {user_email}. Creating DB record. ---")
+        db.commit() # Save the new token first
         
+        # Trigger the delta sync for the returning user
+        delta_drive_sync_task.delay(user_email)
+    else:
+       # --- THIS IS THE NEW PART FOR NEW USERS ---
+        print(f"--- New user {user_email}. Creating DB record and triggering initial sync. ---")
         encrypted_token = None
         if user_info.get("refresh_token"):
             encrypted_token = encrypt_token(user_info["refresh_token"])
@@ -158,11 +159,15 @@ def auth_google_callback(code: str, db: Session = Depends(get_db)):
         db_user = User(
             email=user_email,
             name=user_info.get("name"),
-            encrypted_refresh_token=encrypted_token
+            encrypted_refresh_token=encrypted_token,
+            is_initial_sync_complete=False # Start with sync as incomplete
         )
         db.add(db_user)
+        db.commit() # Commit first to ensure user exists
+        
+        # Trigger the initial sync task in the background
+        initial_drive_sync_task.delay(user_email)
 
-    db.commit()
     db.refresh(db_user)
     
     # --- DATABASE LOGIC ENDS HERE ---

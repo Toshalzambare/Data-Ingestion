@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, LargeBinary
+from sqlalchemy import Column, Integer, String, LargeBinary, Boolean
 from sqlalchemy.ext.declarative import declarative_base
 
 Base = declarative_base()
@@ -12,3 +12,5 @@ class User(Base):
     
     # We store the refresh_token in an encrypted format (LargeBinary for bytes)
     encrypted_refresh_token = Column(LargeBinary, nullable=True)
+    google_drive_change_token = Column(String, nullable=True)
+    is_initial_sync_complete = Column(Boolean, default=False)

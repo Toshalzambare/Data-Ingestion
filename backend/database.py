@@ -7,7 +7,7 @@ DATABASE_URL = "sqlite:///./knowledge_hub.db"
 
 # The engine is the main entry point for SQLAlchemy
 engine = create_engine(
-    DATABASE_URL, connect_args={"check_same_thread": False}
+    DATABASE_URL, connect_args={"check_same_thread": False, "timeout": 15}
 )
 
 # A session is the main handle for database conversations

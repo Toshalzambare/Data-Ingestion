@@ -17,7 +17,8 @@ from sentence_transformers import SentenceTransformer
 from langchain.docstore.document import Document
 from langchain_community.document_loaders import (
     PyPDFLoader, TextLoader, Docx2txtLoader, UnstructuredExcelLoader, 
-    UnstructuredPowerPointLoader, CSVLoader, UnstructuredFileLoader, UnstructuredEPubLoader
+    UnstructuredPowerPointLoader, CSVLoader, UnstructuredFileLoader,
+    UnstructuredEPubLoader,NotebookLoader
 )
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from minio import Minio
@@ -32,7 +33,7 @@ PLAIN_TEXT_EXTENSIONS = {
 }
 DOCUMENT_EXTENSIONS = {
     ".pdf", ".docx", ".doc", ".rtf", ".odt", ".epub", ".ppt", ".pptx", 
-    ".xls", ".xlsx", ".csv"
+    ".xls", ".xlsx", ".csv",".ipynb"
 }
 ARCHIVE_EXTENSIONS = {
     ".zip", ".rar", ".7z", ".tar", ".gz"
@@ -99,6 +100,8 @@ def process_text_based_file(file_path):
         loader = CSVLoader(file_path)
     elif file_ext == ".epub":
         loader = UnstructuredEPubLoader(file_path)
+    elif file_ext == ".ipynb":
+        loader = NotebookLoader(file_path, include_outputs=True, remove_newline=True)
     else:
         loader = UnstructuredFileLoader(file_path)
     return loader.load()
@@ -113,7 +116,7 @@ def process_audio(file_path):
         print(f"!!!!!! AN ERROR OCCURRED IN process_audio: {e} !!!!!!")
         return []
 
-def store_text_vectors(docs, source_name, source_url, last_modified, user_email: str):
+def store_text_vectors(docs, source_name, source_url, last_modified, user_email: str, google_file_id: str | None = None):
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
     chunked_docs = text_splitter.split_documents(docs)
     if not chunked_docs: return
@@ -121,14 +124,14 @@ def store_text_vectors(docs, source_name, source_url, last_modified, user_email:
     payloads = [{
         "page_content": doc.page_content, 
         "metadata": {
-            "source": source_url, "file_name": source_name, "user_email": user_email,
+            "source": source_url, "file_name": source_name,"google_file_id": google_file_id, "user_email": user_email,
             "chunk_id": i, "content_type": "text", "last_modified": last_modified
         }
     } for i, doc in enumerate(chunked_docs)]
     qdrant_client_instance.upsert(collection_name=TEXT_COLLECTION_NAME, points=rest.Batch(ids=[str(uuid.uuid4()) for _ in payloads], vectors=vectors, payloads=payloads), wait=True)
     print(f"Stored {len(chunked_docs)} text vectors for {source_name}")
 
-def store_media_vectors(file_path, file_name, source_url, last_modified, user_email: str):
+def store_media_vectors(file_path, file_name, source_url, last_modified, user_email: str, google_file_id: str | None = None):
     file_ext = os.path.splitext(file_name.lower())[1]
 
     if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
@@ -151,7 +154,7 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
                 return
         if pil_image:
             vector = get_image_embedding(pil_image)
-            payload = {"metadata": {"source": source_url, "file_name": file_name, "user_email": user_email, "content_type": "image", "last_modified": last_modified}}
+            payload = {"metadata": {"source": source_url, "file_name": file_name,"google_file_id": google_file_id, "user_email": user_email, "content_type": "image", "last_modified": last_modified}}
             qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=[rest.PointStruct(id=str(uuid.uuid5(uuid.NAMESPACE_URL, file_name)), vector=vector, payload=payload)], wait=True)
             print(f"Stored image vector for {file_name}")
 
@@ -160,13 +163,13 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
         points = []
         for frame_data in frames:
             vector = get_image_embedding(frame_data["image"])
-            payload = {"metadata": {"source": source_url, "file_name": file_name, "user_email": user_email, "content_type": "video", "frame": frame_data["frame_number"], "last_modified": last_modified}}
+            payload = {"metadata": {"source": source_url, "file_name": file_name,"google_file_id": google_file_id, "user_email": user_email, "content_type": "video", "frame": frame_data["frame_number"], "last_modified": last_modified}}
             points.append(rest.PointStruct(id=str(uuid.uuid4()), vector=vector, payload=payload))
         if points:
             qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=points, wait=True)
         print(f"Stored {len(frames)} video frame vectors for {file_name}")
 
-def ingest_file(file_path: str, user_email: str):
+def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None):
     try:
         file_name = os.path.basename(file_path)
         print(f"--- Starting ingestion for: {file_name} by user: {user_email} ---")
@@ -192,20 +195,20 @@ def ingest_file(file_path: str, user_email: str):
             )
 
         if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
-            store_media_vectors(file_path, file_name, source_url, last_modified, user_email)
+            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
         elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
-            store_media_vectors(file_path, file_name, source_url, last_modified, user_email)
+            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
             documents = process_audio(file_path)
             if documents:
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
         elif file_ext in {".mp3", ".wav", ".m4a"}:
             documents = process_audio(file_path)
             if documents:
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
         elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
             documents = process_text_based_file(file_path)
             if documents:
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
         else:
             print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")
     except Exception as e:

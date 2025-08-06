@@ -1,6 +1,7 @@
 from celery import Celery
 import os
 from ingest import ingest_file, ingest_url
+from google_services import perform_initial_drive_sync, perform_delta_drive_sync
 
 celery_app = Celery('tasks', broker='redis://localhost:6379/0', backend='redis://localhost:6379/0')
 
@@ -23,3 +24,17 @@ def ingest_url_task(url: str, user_email: str):
     print(f"Celery worker: Starting URL ingestion for {url} by {user_email}")
     ingest_url(url, user_email) # Pass user_email
     return {"status": "success", "processed_url": url}
+
+@celery_app.task(name='initial_drive_sync_task')
+def initial_drive_sync_task(user_email: str):
+    """Background task to perform the initial, full sync of a user's Google Drive."""
+    print(f"Celery worker: Starting initial Drive sync for {user_email}")
+    perform_initial_drive_sync(user_email)
+    return {"status": "success", "user": user_email}
+
+@celery_app.task(name='delta_drive_sync_task')
+def delta_drive_sync_task(user_email: str):
+    """Background task for a delta sync of a user's Google Drive."""
+    print(f"Celery worker: Starting delta Drive sync for {user_email}")
+    perform_delta_drive_sync(user_email)
+    return {"status": "success", "user": user_email}

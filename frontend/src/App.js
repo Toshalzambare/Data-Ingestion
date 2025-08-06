@@ -122,7 +122,7 @@ function App() {
     ".zip", ".rar", ".7z", ".tar", ".gz",
     // Other Media and E-books
     ".gif", ".bmp", ".webp", ".svg", ".tiff",
-    ".epub"
+    ".epub",".ipynb"
     ].join(',');
 
   const handleFileUpload = (event) => {
