@@ -10,19 +10,24 @@ from qdrant_client.http import models as rest
 from fastapi.middleware.cors import CORSMiddleware
 from sentence_transformers import SentenceTransformer
 from transformers import CLIPProcessor, CLIPModel
-from celery_worker import ingest_file_task, ingest_url_task, initial_drive_sync_task,delta_drive_sync_task
 from fastapi.responses import RedirectResponse
 from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
 from fastapi import Request, Response, Depends, HTTPException, status
 from datetime import datetime, timedelta, timezone
-from google_services import list_drive_files
+from google_services import list_drive_files,_get_credentials_for_user
 from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from fastapi import Depends
 from database import SessionLocal
 from models import User
 from security import encrypt_token
+from googleapiclient.discovery import build
+from celery_worker import (
+    ingest_file_task, ingest_url_task, initial_drive_sync_task, 
+    delta_drive_sync_task, ingest_single_drive_file_task
+)
+from google_services import delete_drive_file_by_id
 
 load_dotenv()
 
@@ -258,6 +263,125 @@ def get_synced_drive_files(current_user: dict = Depends(get_google_credentials))
         raise HTTPException(status_code=500, detail="Error retrieving synced files.")
 
 
+# --- REPLACE your entire 'get_drive_tree' function with this new, advanced version ---
+
+# --- REPLACE your entire 'get_drive_tree' function with this ---
+
+@app.get("/drive/tree/{folder_id}", tags=["Google Drive"])
+def get_drive_tree(folder_id: str, current_user: dict = Depends(get_google_credentials)):
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+
+    try:
+        # Step 1: Get the set of all synced file IDs from Qdrant
+        user_drive_filter = rest.Filter(must=[
+            rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),
+            rest.Filter(must_not=[rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.google_file_id"))])
+        ])
+        text_points, _ = qdrant_client_instance.scroll(collection_name=TEXT_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000, with_payload=["metadata.google_file_id"])
+        media_points, _ = qdrant_client_instance.scroll(collection_name=MEDIA_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000, with_payload=["metadata.google_file_id"])
+        synced_file_ids = {p.payload["metadata"]["google_file_id"] for p in text_points + media_points}
+
+        # Step 2: Get all files and folders from Google Drive at once
+        creds = _get_credentials_for_user(user_email)
+        if not creds: raise HTTPException(status_code=404, detail="User credentials not found.")
+        service = build('drive', 'v3', credentials=creds)
+        
+        all_drive_items = []
+        page_token = None
+        while True:
+            response = service.files().list(
+                q="trashed=false", pageSize=1000,
+                fields="nextPageToken, files(id, name, mimeType, parents)", pageToken=page_token
+            ).execute()
+            all_drive_items.extend(response.get('files', []))
+            page_token = response.get('nextPageToken', None)
+            if page_token is None: break
+
+        # Step 3: Build the tree structure and calculate sync status
+        item_map = {item['id']: item for item in all_drive_items}
+        for item in item_map.values():
+            item['children'] = []
+            is_folder = 'folder' in item['mimeType']
+            item['is_synced'] = not is_folder and item['id'] in synced_file_ids
+
+        root_items = []
+        for item in item_map.values():
+            # An item is in the root if its parent is not in our map of items
+            if item.get('parents'):
+                parent_id = item['parents'][0]
+                if parent_id in item_map:
+                    item_map[parent_id]['children'].append(item)
+                else: # Parent is not in the map, so it's a root-level shared file/folder
+                    root_items.append(item)
+            else: # No parent means it's a root item
+                root_items.append(item)
+        
+        # This function recursively determines a folder's sync status
+        def calculate_folder_status(folder):
+            if 'folder_status_calculated' in folder: return folder['is_synced']
+            
+            is_fully_synced = True
+            for child in folder['children']:
+                is_child_synced = False
+                if 'folder' in child['mimeType']:
+                    is_child_synced = calculate_folder_status(child)
+                else:
+                    is_child_synced = child['is_synced']
+                
+                if not is_child_synced:
+                    is_fully_synced = False
+            
+            folder['is_synced'] = is_fully_synced
+            folder['folder_status_calculated'] = True
+            return is_fully_synced
+
+        # Calculate status for all top-level folders
+        for item in root_items:
+            if 'folder' in item['mimeType']:
+                calculate_folder_status(item)
+
+        # Find and return the children of the requested folder_id
+        if folder_id == 'root':
+            return {"files": root_items}
+        elif folder_id in item_map:
+            for child_folder in item_map[folder_id]['children']:
+                if 'folder' in child_folder['mimeType']:
+                    calculate_folder_status(child_folder)
+            return {"files": item_map[folder_id]['children']}
+        else:
+            return {"files": []}
+
+    except Exception as e:
+        print(f"ERROR getting drive tree for user {user_email}, folder {folder_id}: {e}")
+        raise HTTPException(status_code=500, detail="Error retrieving drive tree.")
+
+@app.post("/drive/files/{google_file_id}/ingest", tags=["Google Drive"])
+def ingest_drive_file(google_file_id: str, current_user: dict = Depends(get_google_credentials)):
+    """Triggers the ingestion of a single Google Drive file."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    ingest_single_drive_file_task.delay(user_email, google_file_id)
+    return {"status": "acknowledged", "message": "File ingestion has started in the background."}
+
+@app.delete("/drive/files/{google_file_id}", tags=["Google Drive"])
+def desync_drive_file(google_file_id: str, current_user: dict = Depends(get_google_credentials)):
+    """De-syncs (deletes) a single Google Drive file from our system."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+        
+    try:
+        delete_drive_file_by_id(google_file_id, user_email)
+        return {"status": "success"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete file: {e}")
+
+
+
 @app.get("/users/me", tags=["Users"])
 def get_current_user(request: Request):
     """
@@ -277,28 +401,30 @@ def get_current_user(request: Request):
 
 @app.get("/sources")
 def get_sources(current_user: dict | None = Depends(get_current_user_optional)):
-    # If no user is logged in, return an empty list immediately.
     if not current_user or not current_user.get("email"):
         return {"sources": []}
 
     user_email = current_user["email"]
     
-    # Create a filter to only get points for the current user
-    user_filter = rest.Filter(must=[
-        rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
+    # --- THIS FILTER IS NOW MORE SPECIFIC ---
+    # It finds points that belong to the user AND where the 'google_file_id' key is MISSING.
+    # This correctly isolates manually uploaded files.
+    user_manual_uploads_filter = rest.Filter(must=[
+        rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),
+        rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.google_file_id"))
     ])
 
     try:
-        # Use the filter in our scroll requests
+        # Use the new, more specific filter
         text_points, _ = qdrant_client_instance.scroll(
             collection_name=TEXT_COLLECTION_NAME, 
-            scroll_filter=user_filter,
+            scroll_filter=user_manual_uploads_filter,
             limit=10000, 
             with_payload=True
         )
         media_points, _ = qdrant_client_instance.scroll(
             collection_name=MEDIA_COLLECTION_NAME, 
-            scroll_filter=user_filter,
+            scroll_filter=user_manual_uploads_filter,
             limit=10000, 
             with_payload=True
         )

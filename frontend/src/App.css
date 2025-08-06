@@ -439,3 +439,138 @@ h2 {
 .profile-popup .button-delete {
   width: 100%;
 }
+
+/* --- ADD these styles to the end of your App.css file --- */
+
+.synced-sources-container {
+  border-top: 1px solid var(--border-color);
+  margin-top: 20px;
+  padding-top: 20px;
+}
+
+.sources-toggle-button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  background: none;
+  border: none;
+  color: var(--text-color);
+  font-size: 16px;
+  font-weight: bold;
+  padding: 0 5px 10px 5px;
+  cursor: pointer;
+}
+
+.arrow {
+  border: solid var(--text-color);
+  border-width: 0 2px 2px 0;
+  display: inline-block;
+  padding: 3px;
+  transition: transform 0.2s ease-in-out;
+}
+
+.arrow.right {
+  transform: rotate(-45deg);
+}
+
+.arrow.down {
+  transform: rotate(45deg);
+}
+
+.synced-sources-list {
+  padding-left: 10px;
+  max-height: 200px; /* Or whatever height you prefer */
+  overflow-y: auto;
+}
+
+.synced-list-item, .synced-list-item-empty {
+  background-color: var(--item-background);
+  padding: 8px 10px;
+  border-radius: 5px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  word-break: break-word;
+}
+
+.synced-list-item-empty {
+  opacity: 0.6;
+  font-style: italic;
+}
+
+.synced-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Green text for synced files */
+.synced-list-item.synced {
+  color: #28a745; /* A pleasant green */
+}
+
+/* Red text for unsynced files */
+.synced-list-item.not-synced {
+  color: #dc3545; /* A clear red */
+}
+
+.file-icon {
+  font-size: 16px;
+}
+
+/* --- ADD these styles to the end of your App.css file --- */
+.file-node {
+  width: 100%;
+}
+
+.synced-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box; /* Ensures padding is included in width */
+}
+
+.file-name {
+  flex-grow: 1; /* Allows name to take up available space */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-children {
+  padding-left: 20px; /* Indent nested files */
+}
+
+.file-actions {
+  margin-left: auto; /* Pushes buttons to the right */
+}
+
+.action-button {
+  border: 1px solid var(--border-color);
+  background-color: var(--item-alt-background);
+  color: var(--text-color);
+  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.action-button.ingest {
+  color: #28a745;
+  border-color: #28a745;
+}
+
+.action-button.desync {
+  color: #dc3545;
+  border-color: #dc3545;
+}
+
+.loading-text {
+  padding: 8px 10px;
+  font-style: italic;
+  opacity: 0.7;
+}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './App.css';
+import FileNode from './FileNode';
 
 function App() {
   const [messages, setMessages] = useState(() => {
@@ -16,6 +17,10 @@ function App() {
   const messagesEndRef = useRef(null);
   const [currentUser, setCurrentUser] = useState(null);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  
+  const [driveFiles, setDriveFiles] = useState([]);
+
+  const [isDriveListOpen, setIsDriveListOpen] = useState(true);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -31,6 +36,7 @@ function App() {
           const userData = await response.json();
           if (!userData.error) {
             setCurrentUser(userData);
+            fetchDriveTree();
           }
         }
       } catch (error) {
@@ -150,6 +156,29 @@ function App() {
     const file = event.dataTransfer.files[0];
     uploadFile(file);
   };
+
+
+
+  const fetchDriveTree = async () => {
+    try {
+      const response = await fetch('http://localhost:8000/drive/tree/root', { credentials: 'include' });
+      if (response.ok) {
+        const data = await response.json();
+        // We'll sort it so folders appear before files
+        const sortedFiles = (data.files || []).sort((a, b) => {
+          const aIsFolder = a.mimeType.includes('folder');
+          const bIsFolder = b.mimeType.includes('folder');
+          if (aIsFolder && !bIsFolder) return -1;
+          if (!aIsFolder && bIsFolder) return 1;
+          return a.name.localeCompare(b.name);
+        });
+        setDriveFiles(sortedFiles);
+      }
+    } catch (error) {
+      console.error("Error fetching drive tree:", error);
+    }
+  };
+
 
   const handleUrlIngest = async () => {
     if (!urlInput.trim()) return;
@@ -287,6 +316,26 @@ function App() {
           <input type="text" placeholder="Or paste a URL to ingest" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
           <button className="button-primary" onClick={handleUrlIngest}>Ingest URL</button>
         </div>
+        {currentUser && (
+          <div className="synced-sources-container">
+            <button 
+              className="sources-toggle-button" 
+              onClick={() => setIsDriveListOpen(!isDriveListOpen)}
+            >
+              <span>Synced from Google Drive</span>
+              <span className={`arrow ${isDriveListOpen ? 'down' : 'right'}`}></span>
+            </button>
+            {isDriveListOpen && (
+              <div className="synced-sources-list">
+                {driveFiles.length > 0 ? (
+                  driveFiles.map((file) => <FileNode key={file.id} file={file} onActionComplete={fetchDriveTree} />)
+                ) : (
+                  <div className="synced-list-item-empty">Loading Drive files...</div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <div className="source-list">
           {sourceFiles.map((fileName, index) => (
             <div key={index} className="source-list-item">

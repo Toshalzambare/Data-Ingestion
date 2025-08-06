@@ -14,12 +14,19 @@ from ingest import ingest_file
 from database import SessionLocal
 from models import User
 from security import decrypt_token
+from qdrant_client import QdrantClient
+from qdrant_client.http import models as rest
+from minio import Minio
 
 load_dotenv()
 
 # Load Google client secrets from environment
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
+minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
+qdrant_client_instance = QdrantClient(url="http://localhost:6333")
+TEXT_COLLECTION_NAME = "sources_text"
+MEDIA_COLLECTION_NAME = "sources_media"
 
 
 def _parse_google_form(service, file_id, file_name):
@@ -314,3 +321,28 @@ def list_drive_files(user_email: str):
     except HttpError as error:
         print(f'An error occurred while calling Drive API: {error}')
         return {"error": str(error)}
+
+def ingest_single_drive_file(user_email: str, google_file_id: str):
+    """Downloads and ingests a single file from Google Drive."""
+    creds = _get_credentials_for_user(user_email)
+    if not creds:
+        print(f"Cannot ingest single file for {user_email}, credentials not found.")
+        return
+
+    try:
+        service = build('drive', 'v3', credentials=creds)
+        file_metadata = service.files().get(fileId=google_file_id, fields='id, name, mimeType').execute()
+        file_name = file_metadata.get('name')
+        
+        print(f"--- Starting single file ingest: {file_name} ---")
+        temp_path = None
+        try:
+            temp_path = download_google_drive_file(service, google_file_id, file_name)
+            ingest_file(temp_path, user_email, google_file_id=google_file_id)
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                os.remove(temp_path)
+                print(f"--- Cleaned up temporary file: {os.path.basename(temp_path)} ---")
+
+    except HttpError as error:
+        print(f'An error occurred during single file ingest for {user_email}: {error}')
