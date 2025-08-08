@@ -28,6 +28,9 @@ from celery_worker import (
     delta_drive_sync_task, ingest_single_drive_file_task
 )
 from google_services import delete_drive_file_by_id
+import asyncio
+import redis.asyncio as redis
+from sse_starlette.sse import EventSourceResponse
 
 load_dotenv()
 
@@ -43,6 +46,9 @@ clip_model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
 clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
 qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
 minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
+redis_client = redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
+
+
 
 app = FastAPI(title="Knowledge Hub API")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -106,6 +112,32 @@ def get_google_credentials(request: Request):
 
 # --- API Endpoints ---
 
+@app.get("/progress/stream", tags=["Progress"])
+async def progress_stream(current_user: dict = Depends(get_google_credentials)):
+    """
+    Streams ingestion progress updates to the client using SSE.
+    """
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    async def event_generator():
+        pubsub = redis_client.pubsub()
+        # Subscribe to the user-specific progress channel
+        await pubsub.subscribe(f"progress:{user_email}")
+        try:
+            while True:
+                # Wait for a message from the channel
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=10)
+                if message:
+                    yield {"data": message['data']}
+                await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            print(f"SSE connection closed for {user_email}")
+            await pubsub.unsubscribe(f"progress:{user_email}")
+            raise
+
+    return EventSourceResponse(event_generator())
 
 @app.on_event("startup")
 def on_startup():

@@ -1,170 +1,52 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import './App.css';
 import FileNode from './FileNode';
+import { fetchEventSource } from '@microsoft/fetch-event-source';
 
 function App() {
+  // --- 1. STATE & REFS ---
   const [messages, setMessages] = useState(() => {
     const saved = localStorage.getItem('chatHistory');
-    return saved ? JSON.parse(saved) : [{ text: "Hello! Upload a file or paste a URL to begin.", sender: 'bot' }];
+    return saved ? JSON.parse(saved) : [{ text: "Hello! Please sign in to begin.", sender: 'bot' }];
   });
   const [citations, setCitations] = useState([]);
   const [sourceFiles, setSourceFiles] = useState([]);
   const [input, setInput] = useState('');
   const [urlInput, setUrlInput] = useState('');
-  const [isProcessing, setIsProcessing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
   const [currentUser, setCurrentUser] = useState(null);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
-  
   const [driveFiles, setDriveFiles] = useState([]);
-
   const [isDriveListOpen, setIsDriveListOpen] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [progressMessage, setProgressMessage] = useState('');
 
+  // --- 2. HELPER/HANDLER FUNCTIONS ---
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
-  useEffect(scrollToBottom, [messages]);
 
-  // --- ADDED: This hook checks if a user is already logged in when the app loads ---
-  useEffect(() => {
-    const checkCurrentUser = async () => {
-      try {
-        const response = await fetch('http://localhost:8000/users/me', { credentials: 'include' });
-        if (response.ok) {
-          const userData = await response.json();
-          if (!userData.error) {
-            setCurrentUser(userData);
-            fetchDriveTree();
-          }
-        }
-      } catch (error) {
-        console.error("Error checking user status:", error);
-      }
-    };
-    checkCurrentUser();
-  }, []);
-
-  const fetchSources = async () => {
+  const fetchSources = useCallback(async () => {
+    if (!currentUser) return;
     try {
-      // --- CHANGE THIS LINE ---
       const response = await fetch('http://localhost:8000/sources', { credentials: 'include' });
-      
       const data = await response.json();
       setSourceFiles(data.sources || []);
     } catch (error) {
       console.error('Error fetching sources:', error);
     }
-  };
+  }, [currentUser]);
 
-  useEffect(() => {
-    fetchSources();
-  }, []);
-
-  useEffect(() => {
-    localStorage.setItem('chatHistory', JSON.stringify(messages));
-  }, [messages]);
-
-  useEffect(() => {
-    const savedTheme = localStorage.getItem('theme') || 'dark';
-    document.body.className = savedTheme;
-  }, []);
-
-  useEffect(() => {
-    if (isProcessing) {
-      const interval = setInterval(fetchSources, 3000);
-      const timeout = setTimeout(() => {
-        clearInterval(interval);
-        setIsProcessing(false);
-      }, 30000);
-      return () => {
-        clearInterval(interval);
-        clearTimeout(timeout);
-      };
-    }
-  }, [isProcessing]);
-
-  const uploadFile = async (file) => {
-    if (!file) return;
-    const formData = new FormData();
-    formData.append('file', file);
-    try {
-      setIsProcessing(true);
-      // The two fixes are applied here:
-      const response = await fetch('http://localhost:8000/upload', { 
-        method: 'POST', 
-        body: formData,
-        credentials: 'include' // 1. Send the session cookie
-      });
-
-      // 2. Check if the server responded with an error
-      if (!response.ok) {
-        throw new Error('Upload failed. Are you signed in?');
-      }
-
-      alert('File upload accepted! Processing in the background.');
-    } catch (error) {
-      console.error('Error uploading file:', error);
-      // This will now correctly show an error message.
-      alert('Error uploading file. Please make sure you are signed in.');
-      setIsProcessing(false);
-    }
-  };
-
-  const acceptedFiles = [
-    // Documents & Text
-    ".pdf", ".docx", ".doc", ".txt", ".rtf", ".md", ".odt",
-    ".xlsx", ".xls", ".csv",
-    ".pptx", ".ppt",
-    // Media
-    ".mp4", ".mov", ".avi",
-    ".mp3", ".wav", ".m4a",
-    ".jpg", ".jpeg", ".png",
-    // Code & Structured Data
-    ".html", ".css", ".js", ".py", ".java", ".c", ".cpp",
-    ".json", ".xml", ".yaml", ".yml", ".sql",
-    //Archives
-    ".zip", ".rar", ".7z", ".tar", ".gz",
-    // Other Media and E-books
-    ".gif", ".bmp", ".webp", ".svg", ".tiff",
-    ".epub",".ipynb"
-    ].join(',');
-
-  const handleFileUpload = (event) => {
-    const file = event.target.files[0];
-    uploadFile(file);
-  };
-
-  const handleDragOver = (event) => {
-    event.preventDefault();
-    setIsDragging(true);
-  };
-
-  const handleClearCitations = () => {
-    setCitations([]);
-  };
-
-  const handleDragLeave = (event) => {
-    event.preventDefault();
-    setIsDragging(false);
-  };
-
-  const handleDrop = (event) => {
-    event.preventDefault();
-    setIsDragging(false);
-    const file = event.dataTransfer.files[0];
-    uploadFile(file);
-  };
-
-
-
-  const fetchDriveTree = async () => {
+  const fetchDriveTree = useCallback(async () => {
+    if (!currentUser) return;
+    setDriveFiles([]); 
     try {
       const response = await fetch('http://localhost:8000/drive/tree/root', { credentials: 'include' });
       if (response.ok) {
         const data = await response.json();
-        // We'll sort it so folders appear before files
         const sortedFiles = (data.files || []).sort((a, b) => {
           const aIsFolder = a.mimeType.includes('folder');
           const bIsFolder = b.mimeType.includes('folder');
@@ -177,45 +59,68 @@ function App() {
     } catch (error) {
       console.error("Error fetching drive tree:", error);
     }
-  };
+  }, [currentUser]);
 
+  const uploadFile = async (file) => {
+    if (!file) return;
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      setIsSyncing(true);
+      setProgress(0);
+      setProgressMessage(`Uploading: ${file.name}`);
+      const response = await fetch('http://localhost:8000/upload', { 
+        method: 'POST', body: formData, credentials: 'include' 
+      });
+      if (!response.ok) throw new Error('Upload failed.');
+    } catch (error) {
+      console.error('Error uploading file:', error);
+      alert('Error uploading file. Please make sure you are signed in.');
+      setIsSyncing(false);
+    }
+  };
 
   const handleUrlIngest = async () => {
     if (!urlInput.trim()) return;
     try {
-      setIsProcessing(true);
-      // The two fixes are applied here as well:
+      setIsSyncing(true);
+      setProgress(0);
+      setProgressMessage(`Ingesting URL: ${urlInput}`);
       const response = await fetch('http://localhost:8000/ingest_url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: urlInput }),
-        credentials: 'include' // 1. Send the session cookie
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: urlInput }), credentials: 'include'
       });
-
-      // 2. Check if the server responded with an error
-      if (!response.ok) {
-        throw new Error('URL ingest failed. Are you signed in?');
-      }
-
-      alert('URL accepted! Processing in the background.');
+      if (!response.ok) throw new Error('URL ingest failed.');
       setUrlInput('');
     } catch (error) {
       console.error('Error ingesting URL:', error);
-      // This will now correctly show an error message.
       alert('Error ingesting URL. Please make sure you are signed in.');
-      setIsProcessing(false);
+      setIsSyncing(false);
     }
   };
+
+  const acceptedFiles = [
+    ".pdf", ".docx", ".doc", ".txt", ".rtf", ".md", ".odt",
+    ".xlsx", ".xls", ".csv", ".pptx", ".ppt", ".mp4", ".mov", 
+    ".avi", ".mp3", ".wav", ".m4a", ".jpg", ".jpeg", ".png",
+    ".html", ".css", ".js", ".py", ".java", ".c", ".cpp",
+    ".json", ".xml", ".yaml", ".yml", ".sql", ".zip", ".rar", 
+    ".7z", ".tar", ".gz", ".gif", ".bmp", ".webp", ".svg", 
+    ".tiff", ".epub", ".ipynb"
+  ].join(',');
+
+  const handleFileUpload = (event) => { uploadFile(event.target.files[0]); };
+  const handleDragOver = (event) => { event.preventDefault(); setIsDragging(true); };
+  const handleClearCitations = () => { setCitations([]); };
+  const handleDragLeave = (event) => { event.preventDefault(); setIsDragging(false); };
+  const handleDrop = (event) => { event.preventDefault(); setIsDragging(false); uploadFile(event.dataTransfer.files[0]); };
 
   const handleDelete = async (fileName) => {
     if (!window.confirm(`Are you sure you want to delete ${fileName}?`)) return;
     try {
-      // --- UPDATE THIS FETCH CALL ---
       await fetch('http://localhost:8000/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: fileName }),
-        credentials: 'include' // <-- ADD THIS LINE
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: fileName }), credentials: 'include'
       });
       alert(`${fileName} deleted successfully.`);
       fetchSources();
@@ -267,27 +172,102 @@ function App() {
       setMessages(prev => [...prev, errorMessage]);
     }
   };
-
+  
   const handleClearChat = () => {
     setMessages([{ text: "Chat history cleared. Ask me a new question!", sender: 'bot' }]);
   };
   
-  // --- ADDED: This function handles the user sign-out process ---
   const handleSignOut = async () => {
     try {
       await fetch('http://localhost:8000/logout', { method: 'POST', credentials: 'include' });
       setCurrentUser(null);
       setIsProfileOpen(false);
+      setDriveFiles([]);
+      setSourceFiles([]);
       setMessages([{ text: "You have been signed out.", sender: 'bot' }]);
     } catch (error) {
       console.error("Error signing out:", error);
     }
   };
 
+  // --- 3. EFFECTS ---
+  useEffect(scrollToBottom, [messages]);
+
+  useEffect(() => {
+    if (currentUser && isSyncing) {
+      const abortController = new AbortController();
+      fetchEventSource('http://localhost:8000/progress/stream', {
+        credentials: 'include',
+        signal: abortController.signal,
+        onopen(response) {
+          if (response.ok) { return; } 
+          else if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+            throw new Error("Client-side error connecting to progress stream.");
+          }
+        },
+        onmessage(event) {
+          const data = JSON.parse(event.data);
+          setProgress(data.progress);
+          setProgressMessage(data.message);
+          if (data.is_done) {
+            setIsSyncing(false);
+            fetchDriveTree();
+            fetchSources();
+            abortController.abort();
+          }
+        },
+        onerror(err) {
+          setIsSyncing(false);
+          abortController.abort();
+          throw err;
+        }
+      });
+      return () => {
+        abortController.abort();
+      };
+    }
+  }, [currentUser, isSyncing, fetchDriveTree, fetchSources]);
+
+  useEffect(() => {
+    const checkCurrentUser = async () => {
+      try {
+        const response = await fetch('http://localhost:8000/users/me', { credentials: 'include' });
+        if (response.ok) {
+          const userData = await response.json();
+          if (!userData.error) {
+            setCurrentUser(userData);
+          }
+        }
+      } catch (error) {
+        console.error("Error checking user status:", error);
+      }
+    };
+    checkCurrentUser();
+  }, []);
+
+  useEffect(() => {
+    // This effect runs whenever the currentUser state changes
+    if (currentUser) {
+      // If a user is logged in, fetch their sources and drive tree
+      fetchSources();
+      fetchDriveTree();
+      // Assume a delta sync might be running, so listen for progress
+      setIsSyncing(true);
+    }
+  }, [currentUser, fetchSources, fetchDriveTree]);
+
+  useEffect(() => {
+    localStorage.setItem('chatHistory', JSON.stringify(messages));
+  }, [messages]);
+
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('theme') || 'dark';
+    document.body.className = savedTheme;
+  }, []);
+
   return (
     <div className="App">
       <div className="panel left-panel">
-        {/* --- MODIFIED: This header now conditionally shows the profile or the sign-in button --- */}
         <div className="panel-header">
           <h2>Sources</h2>
           {currentUser ? (
@@ -302,33 +282,34 @@ function App() {
             </a>
           )}
         </div>
-        <div
-          className={`upload-area ${isDragging ? 'dragging' : ''}`}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-        >
-          <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept={acceptedFiles}/>
-          <button className="button-primary" onClick={() => fileInputRef.current.click()}>Upload File</button>
-          <p>or drag and drop here</p>
-        </div>
-        <div className="url-ingest-area">
-          <input type="text" placeholder="Or paste a URL to ingest" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
-          <button className="button-primary" onClick={handleUrlIngest}>Ingest URL</button>
-        </div>
+        
+        {currentUser && (
+          <>
+            <div
+              className={`upload-area ${isDragging ? 'dragging' : ''}`}
+              onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}
+            >
+              <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept={acceptedFiles}/>
+              <button className="button-primary" onClick={() => fileInputRef.current.click()}>Upload File</button>
+              <p>or drag and drop here</p>
+            </div>
+            <div className="url-ingest-area">
+              <input type="text" placeholder="Or paste a URL to ingest" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
+              <button className="button-primary" onClick={handleUrlIngest}>Ingest URL</button>
+            </div>
+          </>
+        )}
+
         {currentUser && (
           <div className="synced-sources-container">
-            <button 
-              className="sources-toggle-button" 
-              onClick={() => setIsDriveListOpen(!isDriveListOpen)}
-            >
+            <button className="sources-toggle-button" onClick={() => setIsDriveListOpen(!isDriveListOpen)}>
               <span>Synced from Google Drive</span>
               <span className={`arrow ${isDriveListOpen ? 'down' : 'right'}`}></span>
             </button>
             {isDriveListOpen && (
               <div className="synced-sources-list">
                 {driveFiles.length > 0 ? (
-                  driveFiles.map((file) => <FileNode key={file.id} file={file} onActionComplete={fetchDriveTree} />)
+                  driveFiles.map((file) => <FileNode key={file.id} file={file} onActionComplete={fetchDriveTree} setIsSyncing={setIsSyncing} />)
                 ) : (
                   <div className="synced-list-item-empty">Loading Drive files...</div>
                 )}
@@ -336,6 +317,7 @@ function App() {
             )}
           </div>
         )}
+        
         <div className="source-list">
           {sourceFiles.map((fileName, index) => (
             <div key={index} className="source-list-item">
@@ -344,6 +326,17 @@ function App() {
             </div>
           ))}
         </div>
+
+        {isSyncing && (
+          <div className="progress-container">
+            <div className="progress-message">{progressMessage}</div>
+            <div className="progress-bar-outer">
+              <div className="progress-bar-inner" style={{ width: `${progress}%` }}>
+                {progress > 5 && `${progress}%`}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="panel middle-panel">
@@ -406,7 +399,6 @@ function App() {
         </div>
       </div>
       
-      {/* --- ADDED: This is the profile popup, it only shows when isProfileOpen is true --- */}
       {isProfileOpen && currentUser && (
         <div className="profile-popup">
           <div className="popup-header">

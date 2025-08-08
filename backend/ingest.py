@@ -11,6 +11,8 @@ import torch
 import cv2
 from PIL import Image
 import io
+import redis as sync_redis
+import json
 
 from transformers import CLIPProcessor, CLIPModel
 from sentence_transformers import SentenceTransformer
@@ -24,6 +26,8 @@ from langchain.text_splitter import RecursiveCharacterTextSplitter
 from minio import Minio
 import qdrant_client
 from qdrant_client.http import models as rest
+
+
 
 # --- Constants for File Extensions ---
 PLAIN_TEXT_EXTENSIONS = {
@@ -49,7 +53,13 @@ clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
 
 minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
 qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
+sync_redis_client = sync_redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
 
+
+def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False):
+    channel = f"progress:{user_email}"
+    data = json.dumps({"progress": progress, "message": message, "is_done": is_done})
+    sync_redis_client.publish(channel, data)
 
 def process_archive(file_path: str, user_email: str):
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -173,8 +183,14 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
     try:
         file_name = os.path.basename(file_path)
         print(f"--- Starting ingestion for: {file_name} by user: {user_email} ---")
-        file_ext = os.path.splitext(file_name.lower())[1]
+        is_manual_upload = not google_file_id
+        
+        # --- ADDED: Publish starting progress for manual uploads ---
+        if is_manual_upload:
+            publish_progress(user_email, 25, f"Processing: {file_name}", is_done=False)
 
+        file_ext = os.path.splitext(file_name.lower())[1]
+        
         if file_ext in ARCHIVE_EXTENSIONS:
             process_archive(file_path, user_email)
             return
@@ -211,8 +227,17 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
         else:
             print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")
+        
+        # --- ADDED: Publish completion progress for manual uploads ---
+        if is_manual_upload:
+            publish_progress(user_email, 100, f"'{file_name}' is ready.", is_done=True)
+
     except Exception as e:
         print(f"!!!!!! A CRITICAL ERROR occurred in ingest_file for {file_path}: {e} !!!!!!")
+        # --- ADDED: Publish error progress ---
+        # We check is_manual_upload again in case it was not defined due to an early error
+        if 'is_manual_upload' in locals() and is_manual_upload:
+             publish_progress(user_email, 100, f"Failed to process '{file_name}'.", is_done=True)
 
 def ingest_url(url: str, user_email: str):
     try:
