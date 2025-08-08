@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-// This component now accepts setIsSyncing to trigger the global progress bar
+// This component receives setIsSyncing from the dashboard to trigger the global progress bar
 export default function FileNode({ file, onActionComplete, setIsSyncing }) {
   const [isOpen, setIsOpen] = useState(false);
   const [children, setChildren] = useState([]);
@@ -10,7 +10,6 @@ export default function FileNode({ file, onActionComplete, setIsSyncing }) {
 
   const handleToggle = async () => {
     if (!isFolder) return;
-
     if (!isOpen && children.length === 0) {
       setIsLoading(true);
       try {
@@ -34,38 +33,32 @@ export default function FileNode({ file, onActionComplete, setIsSyncing }) {
     setIsOpen(!isOpen);
   };
 
-  // Triggers the ingestion and the progress bar
   const handleIngest = async (e, fileId) => {
     e.stopPropagation();
     try {
-      setIsSyncing(true); // Activate the progress bar
+      setIsSyncing(true);
       await fetch(`http://localhost:8000/drive/files/${fileId}/ingest`, { 
-        method: 'POST', 
-        credentials: 'include' 
+        method: 'POST', credentials: 'include' 
       });
-      // The progress bar will now handle UI updates and completion
     } catch (error) {
       console.error("Ingest failed:", error);
       alert("Failed to start ingestion for the file.");
-      setIsSyncing(false); // Stop progress on error
+      setIsSyncing(false);
     }
   };
 
-  // Triggers the de-sync and the progress bar
   const handleDeSync = async (e, fileId) => {
     e.stopPropagation();
     if (!window.confirm(`Are you sure you want to de-sync '${file.name}'?`)) return;
     try {
-      setIsSyncing(true); // Activate the progress bar
+      setIsSyncing(true);
       await fetch(`http://localhost:8000/drive/files/${fileId}`, { 
-        method: 'DELETE', 
-        credentials: 'include' 
+        method: 'DELETE', credentials: 'include' 
       });
-      // The progress bar will now handle UI updates and completion
     } catch (error) {
       console.error("De-sync failed:", error);
       alert("Failed to de-sync the file.");
-      setIsSyncing(false); // Stop progress on error
+      setIsSyncing(false);
     }
   };
 
@@ -77,11 +70,7 @@ export default function FileNode({ file, onActionComplete, setIsSyncing }) {
         style={{ cursor: isFolder ? 'pointer' : 'default' }}
       >
         <span className="file-icon">
-          {isFolder ? (
-            <span className={`arrow ${isOpen ? 'down' : 'right'}`}></span>
-          ) : (
-            '📄'
-          )}
+          {isFolder ? (<span className={`arrow ${isOpen ? 'down' : 'right'}`}></span>) : ('📄')}
         </span>
         <span className="file-name">{file.name}</span>
         <div className="file-actions">

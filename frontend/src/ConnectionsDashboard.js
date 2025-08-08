@@ -1,0 +1,159 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import FileNode from './FileNode';
+
+// This component receives props from App.js to interact with the global state
+export default function ConnectionsDashboard({ currentUser, setIsSyncing, refreshTrigger  }) {
+  // State for manual uploads and Drive files now lives here
+  const [sourceFiles, setSourceFiles] = useState([]);
+  const [driveFiles, setDriveFiles] = useState([]);
+  const [isDriveListOpen, setIsDriveListOpen] = useState(true);
+  
+  // State for UI elements
+  const [urlInput, setUrlInput] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef(null);
+
+  // --- Data Fetching Functions ---
+  const fetchSources = useCallback(async () => {
+    if (!currentUser) return;
+    try {
+      const response = await fetch('http://localhost:8000/sources', { credentials: 'include' });
+      const data = await response.json();
+      setSourceFiles(data.sources || []);
+    } catch (error) {
+      console.error('Error fetching sources:', error);
+    }
+  }, [currentUser]);
+
+  const fetchDriveTree = useCallback(async () => {
+    if (!currentUser) return;
+    setDriveFiles([]); 
+    try {
+      const response = await fetch('http://localhost:8000/drive/tree/root', { credentials: 'include' });
+      if (response.ok) {
+        const data = await response.json();
+        const sortedFiles = (data.files || []).sort((a, b) => {
+          const aIsFolder = a.mimeType.includes('folder');
+          const bIsFolder = b.mimeType.includes('folder');
+          if (aIsFolder && !bIsFolder) return -1;
+          if (!aIsFolder && bIsFolder) return 1;
+          return a.name.localeCompare(b.name);
+        });
+        setDriveFiles(sortedFiles);
+      }
+    } catch (error) {
+      console.error("Error fetching drive tree:", error);
+    }
+  }, [currentUser]);
+
+  // --- Effects to load data when the component mounts ---
+  useEffect(() => {
+    fetchSources();
+    fetchDriveTree();
+  }, [fetchSources, fetchDriveTree, refreshTrigger])
+
+  // --- Ingestion Handlers ---
+  const uploadFile = async (file) => {
+    if (!file) return;
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      setIsSyncing(true);
+      await fetch('http://localhost:8000/upload', { 
+        method: 'POST', body: formData, credentials: 'include' 
+      });
+    } catch (error) {
+      alert('Error uploading file.');
+      setIsSyncing(false);
+    }
+  };
+
+  const handleUrlIngest = async () => {
+    if (!urlInput.trim()) return;
+    try {
+      setIsSyncing(true);
+      await fetch('http://localhost:8000/ingest_url', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: urlInput }), credentials: 'include'
+      });
+      setUrlInput('');
+    } catch (error) {
+      alert('Error ingesting URL.');
+      setIsSyncing(false);
+    }
+  };
+
+  const handleDelete = async (fileName) => {
+    if (!window.confirm(`Are you sure you want to delete ${fileName}?`)) return;
+    try {
+      await fetch('http://localhost:8000/delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: fileName }), credentials: 'include'
+      });
+      fetchSources(); // Re-fetch the list after deleting
+    } catch (error) {
+      alert('Error deleting file.');
+    }
+  };
+
+  const acceptedFiles = [
+    ".pdf", ".docx", ".doc", ".txt", ".rtf", ".md", ".odt",
+    ".xlsx", ".xls", ".csv", ".pptx", ".ppt", ".mp4", ".mov", 
+    ".avi", ".mp3", ".wav", ".m4a", ".jpg", ".jpeg", ".png",
+    ".html", ".css", ".js", ".py", ".java", ".c", ".cpp",
+    ".json", ".xml", ".yaml", ".yml", ".sql", ".zip", ".rar", 
+    ".7z", ".tar", ".gz", ".gif", ".bmp", ".webp", ".svg", 
+    ".tiff", ".epub", ".ipynb"
+  ].join(',');
+
+  const handleFileUpload = (event) => { uploadFile(event.target.files[0]); };
+  const handleDragOver = (event) => { event.preventDefault(); setIsDragging(true); };
+  const handleDragLeave = (event) => { event.preventDefault(); setIsDragging(false); };
+  const handleDrop = (event) => { event.preventDefault(); setIsDragging(false); uploadFile(event.dataTransfer.files[0]); };
+
+  return (
+    <div className="connections-dashboard">
+      <div className="dashboard-column">
+        <h3>Manual Uploads</h3>
+        <div
+          className={`upload-area ${isDragging ? 'dragging' : ''}`}
+          onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}
+        >
+          <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept={acceptedFiles}/>
+          <button className="button-primary" onClick={() => fileInputRef.current.click()}>Upload File</button>
+          <p>or drag and drop here</p>
+        </div>
+        <div className="url-ingest-area">
+          <input type="text" placeholder="Or paste a URL to ingest" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
+          <button className="button-primary" onClick={handleUrlIngest}>Ingest URL</button>
+        </div>
+        <div className="source-list">
+          {sourceFiles.map((fileName, index) => (
+            <div key={index} className="source-list-item">
+              <span>{fileName}</span>
+              <button onClick={() => handleDelete(fileName)} className="button-delete-small">Delete</button>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="dashboard-column">
+        <button 
+          className="sources-toggle-button" 
+          onClick={() => setIsDriveListOpen(!isDriveListOpen)}
+        >
+          <span>Synced from Google Drive</span>
+          <span className={`arrow ${isDriveListOpen ? 'down' : 'right'}`}></span>
+        </button>
+        {isDriveListOpen && (
+          <div className="synced-sources-list full-height">
+            {driveFiles.length > 0 ? (
+              driveFiles.map((file) => <FileNode key={file.id} file={file} onActionComplete={fetchDriveTree} setIsSyncing={setIsSyncing} />)
+            ) : (
+              <div className="synced-list-item-empty">Loading Drive files...</div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
