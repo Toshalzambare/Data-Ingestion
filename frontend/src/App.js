@@ -53,6 +53,7 @@ function App() {
             fileName: fileName,
             sourceUrl: doc.metadata.source, 
             lastModified: doc.metadata.last_modified,
+            google_file_id: doc.metadata.google_file_id,
             chunks: []
           };
         }
@@ -68,6 +69,43 @@ function App() {
       console.error('Error fetching data:', error);
       const errorMessage = { text: "Sorry, something went wrong.", sender: 'bot' };
       setMessages(prev => [...prev, errorMessage]);
+    }
+  };
+
+  // Add this handler function inside your App component
+
+  const handleDeleteFromCitation = async (citation) => {
+    if (!window.confirm(`Are you sure you want to delete ${citation.fileName}?`)) return;
+    
+    try {
+      let response;
+      // If it has a google_file_id, it's a Drive file
+      if (citation.google_file_id) {
+        response = await fetch(`http://localhost:8000/drive/files/${citation.google_file_id}`, { 
+          method: 'DELETE', 
+          credentials: 'include' 
+        });
+      } else { // Otherwise, it's a manual upload
+        response = await fetch('http://localhost:8000/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: citation.fileName }),
+          credentials: 'include'
+        });
+      }
+
+      if (!response.ok) {
+        throw new Error("Failed to delete the file.");
+      }
+
+      // Trigger a global refresh and clear citations
+      setRefreshTrigger(prev => !prev);
+      setCitations([]);
+      alert(`${citation.fileName} deleted successfully.`);
+
+    } catch (error) {
+      console.error('Error deleting file from citation:', error);
+      alert('Error deleting file.');
     }
   };
   
@@ -235,12 +273,10 @@ function App() {
                         )}
                       </div>
                     ))}
-                    {/* The handleDelete function for citations is not available here, so this button is removed for now.
-                        This functionality now lives in the ConnectionsDashboard for manual uploads.
                     <div className="button-group">
                       <a href={sourceGroup.sourceUrl} target="_blank" rel="noopener noreferrer" className="button-secondary">Download</a>
+                      <button onClick={() => handleDeleteFromCitation(sourceGroup)} className="button-delete">Delete</button>
                     </div>
-                    */}
                   </div>
                 ))}
               </div>

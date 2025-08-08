@@ -13,9 +13,9 @@ from transformers import CLIPProcessor, CLIPModel
 from fastapi.responses import RedirectResponse
 from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
-from fastapi import Request, Response, Depends, HTTPException, status
+from fastapi import Request, Response, Depends, HTTPException, status, Header
 from datetime import datetime, timedelta, timezone
-from google_services import list_drive_files,_get_credentials_for_user
+from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive
 from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from fastapi import Depends
@@ -31,6 +31,7 @@ from google_services import delete_drive_file_by_id
 import asyncio
 import redis.asyncio as redis
 from sse_starlette.sse import EventSourceResponse
+import uuid
 
 load_dotenv()
 
@@ -112,6 +113,33 @@ def get_google_credentials(request: Request):
 
 # --- API Endpoints ---
 
+
+@app.post("/google/notifications", tags=["Google Webhook"])
+def google_notifications(
+    db: Session = Depends(get_db), # Add the database dependency
+    x_goog_channel_id: str = Header(None),
+    x_goog_resource_state: str = Header(None)
+):
+    """
+    Receives push notifications from Google, finds the user by channel ID,
+    and triggers a delta sync.
+    """
+    print("--- Received Google Push Notification ---")
+    print(f"Channel ID: {x_goog_channel_id} | State: {x_goog_resource_state}")
+    
+    # --- THIS IS THE NEW DATABASE LOOKUP ---
+    if x_goog_channel_id:
+        user_to_sync = db.query(User).filter(User.google_channel_id == x_goog_channel_id).first()
+        
+        if user_to_sync and x_goog_resource_state == "change":
+            print(f"Triggering delta sync for user: {user_to_sync.email}")
+            delta_drive_sync_task.delay(user_to_sync.email)
+        elif not user_to_sync:
+            print(f"--- WARNING: Received notification for unknown channel ID: {x_goog_channel_id} ---")
+
+    return {"status": "received"}
+
+
 @app.get("/progress/stream", tags=["Progress"])
 async def progress_stream(current_user: dict = Depends(get_google_credentials)):
     """
@@ -186,6 +214,9 @@ def auth_google_callback(code: str, db: Session = Depends(get_db)):
         
         # Trigger the delta sync for the returning user
         delta_drive_sync_task.delay(user_email)
+
+        # renew the webhook subscription ---
+        watch_google_drive(user_email)
     else:
        # --- THIS IS THE NEW PART FOR NEW USERS ---
         print(f"--- New user {user_email}. Creating DB record and triggering initial sync. ---")

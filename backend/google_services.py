@@ -19,6 +19,8 @@ from qdrant_client.http import models as rest
 from minio import Minio
 from langchain.docstore.document import Document
 
+import uuid
+
 load_dotenv()
 
 # --- Client Initializations ---
@@ -229,6 +231,7 @@ def perform_initial_drive_sync(user_email: str):
                 db_user.is_initial_sync_complete = True
                 db.commit()
                 print(f"--- Initial sync complete for {user_email} ---")
+                watch_google_drive(user_email)
         finally:
             db.close()
     except HttpError as error:
@@ -294,3 +297,41 @@ def list_drive_files(user_email: str):
     except HttpError as error:
         print(f'An error occurred while calling Drive API: {error}')
         return {"error": str(error)}
+    
+def watch_google_drive(user_email: str):
+    """
+    Tells Google to send notifications for Drive changes to our public webhook.
+    """
+    # Load the public URL from the environment
+    public_url = os.getenv("NGROK_URL") + "/google/notifications"
+    if not public_url or "YOUR_RANDOM_CHARS" in public_url:
+        print("--- WARNING: NGROK_URL not configured in .env, skipping watch setup. ---")
+        return
+
+    creds = _get_credentials_for_user(user_email)
+    if not creds: return
+
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.email == user_email).first()
+        if not user or not user.google_drive_change_token:
+            print(f"--- Cannot create watch channel for {user_email}, user/token not ready. ---")
+            return
+
+        service = build('drive', 'v3', credentials=creds)
+        
+        channel_id = str(uuid.uuid4())
+        
+        body = { 'id': channel_id, 'type': 'web_hook', 'address': public_url }
+        
+        print(f"--- Subscribing to Drive notifications. Channel ID: {channel_id} ---")
+        
+        user.google_channel_id = channel_id
+        db.commit()
+        
+        service.changes().watch(pageToken=user.google_drive_change_token, body=body).execute()
+
+    except HttpError as error:
+        print(f"An error occurred subscribing to notifications: {error}")
+    finally:
+        db.close()

@@ -186,7 +186,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
         is_manual_upload = not google_file_id
         
         # --- ADDED: Publish starting progress for manual uploads ---
-        if is_manual_upload:
+        if is_manual_upload and not file_name.startswith('downloaded_file'):
             publish_progress(user_email, 25, f"Processing: {file_name}", is_done=False)
 
         file_ext = os.path.splitext(file_name.lower())[1]
@@ -241,6 +241,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
 
 def ingest_url(url: str, user_email: str):
     try:
+        publish_progress(user_email, 10, f"Downloading from URL...", is_done=False)
         headers = {'User-Agent': 'Mozilla/5.0'}
         with requests.get(url, headers=headers, allow_redirects=True, timeout=30, stream=True) as response:
             response.raise_for_status()
@@ -264,6 +265,8 @@ def ingest_url(url: str, user_email: str):
                     else:
                         for chunk in response.iter_content(chunk_size=8192):
                             f.write(chunk)
+                publish_progress(user_email, 50, f"Processing downloaded file...", is_done=False)
                 ingest_file(temp_file_path, user_email)
     except requests.RequestException as e:
         print(f"Could not process URL {url}: {e}")
+        publish_progress(user_email, 100, f"Failed to download from URL.", is_done=True)

@@ -14,3 +14,5 @@ class User(Base):
     encrypted_refresh_token = Column(LargeBinary, nullable=True)
     google_drive_change_token = Column(String, nullable=True)
     is_initial_sync_complete = Column(Boolean, default=False)
+
+    google_channel_id = Column(String, nullable=True, index=True)
