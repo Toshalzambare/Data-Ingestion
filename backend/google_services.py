@@ -12,12 +12,13 @@ from dotenv import load_dotenv
 
 from ingest import ingest_file
 from database import SessionLocal
-from models import User
+from models import User,IngestionRule
 from security import decrypt_token
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as rest
 from minio import Minio
 from langchain.docstore.document import Document
+from sqlalchemy.orm import Session
 
 import uuid
 
@@ -31,6 +32,21 @@ qdrant_client_instance = QdrantClient(url="http://localhost:6333")
 TEXT_COLLECTION_NAME = "sources_text"
 MEDIA_COLLECTION_NAME = "sources_media"
 sync_redis_client = sync_redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
+
+
+def _get_user_rules(user_email: str, db: Session):
+    """Fetches and organizes a user's ingestion rules from the database."""
+    rules = db.query(IngestionRule).filter(IngestionRule.user_email == user_email).all()
+    organized_rules = {
+        'folder_exclude': set(),
+        'filetype_exclude': set(),
+        'file_exclude': set()
+    }
+    for rule in rules:
+        if rule.rule_type in organized_rules:
+            # Add the folder name or file extension (e.g., '.zip')
+            organized_rules[rule.rule_type].add(rule.value.lower())
+    return organized_rules
 
 # --- Progress Publishing Utility ---
 def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False):
@@ -96,12 +112,17 @@ def delete_drive_file_by_id(google_file_id: str, user_email: str):
 
 
 def perform_delta_drive_sync(user_email: str):
-    publish_progress(user_email, 0, "Checking for updates in Google Drive...")
+    publish_progress(user_email, 0, "Checking for updates in Google Drive...", is_done=False)
     # ... (rest of the function is the same, but you could add more progress updates inside the loop) ...
     creds = _get_credentials_for_user(user_email)
     if not creds: return
     db = SessionLocal()
     try:
+        rules = _get_user_rules(user_email, db)
+        excluded_folders = rules.get('folder_exclude', set())
+        excluded_filetypes = rules.get('filetype_exclude', set())
+        excluded_files = rules.get('file_exclude', set())
+
         user = db.query(User).filter(User.email == user_email).first()
         if not user or not user.google_drive_change_token:
             print(f"--- No change token found for {user_email}, cannot perform delta sync. ---")
@@ -118,8 +139,16 @@ def perform_delta_drive_sync(user_email: str):
                     delete_drive_file_by_id(change.get('fileId'), user_email)
                 else:
                     file = change.get('file')
+
+                    file_name = file.get('name', '')
+                    file_ext = os.path.splitext(file_name.lower())[1]
+                    if file_name.lower() in excluded_folders or file_ext in excluded_filetypes or file_name.lower() in excluded_files :
+                        print(f"--- Rule matched, skipping delta update for: {file_name} ---")
+                        continue
+
                     if file.get('mimeType') == 'application/vnd.google-apps.folder':
-                        ingest_drive_folder(file, user_email)
+                        # ingest_drive_folder(file, user_email)
+                        continue
                     else:
                         ingest_single_drive_file(user_email, file.get('id'))
             if 'newStartPageToken' in response:
@@ -186,7 +215,13 @@ def perform_initial_drive_sync(user_email: str):
     if not creds:
         print(f"Cannot perform initial sync for {user_email}, credentials not found.")
         return
+    db = SessionLocal()
     try:
+        rules = _get_user_rules(user_email, db)
+        excluded_folders = rules.get('folder_exclude', set())
+        excluded_filetypes = rules.get('filetype_exclude', set())
+        excluded_files = rules.get('file_exclude', set())
+
         service = build('drive', 'v3', credentials=creds)
         publish_progress(user_email, 5, "Fetching file list from Google Drive...")
         
@@ -206,9 +241,12 @@ def perform_initial_drive_sync(user_email: str):
         for i, item in enumerate(all_files_to_process):
             progress_percent = int((i + 1) / total_items * 100)
             publish_progress(user_email, progress_percent, f"({i+1}/{total_items}) Syncing: {item['name']}")
+
+            if file_name.lower() in excluded_folders or file_ext in excluded_filetypes or file_name.lower() in excluded_files: # <-- ADD THIS CHECK
+                print(f"--- Rule matched, skipping: {file_name} ---")
+                continue
             
             if item.get('mimeType') == 'application/vnd.google-apps.folder':
-                ingest_drive_folder(item, user_email)
                 continue
 
             temp_path = None
@@ -221,21 +259,20 @@ def perform_initial_drive_sync(user_email: str):
                 if temp_path and os.path.exists(temp_path):
                     os.remove(temp_path)
         
-        db = SessionLocal()
-        try:
-            db_user = db.query(User).filter(User.email == user_email).first()
-            if db_user:
-                start_page_token_response = service.changes().getStartPageToken().execute()
-                change_token = start_page_token_response.get('startPageToken')
-                db_user.google_drive_change_token = change_token
-                db_user.is_initial_sync_complete = True
-                db.commit()
-                print(f"--- Initial sync complete for {user_email} ---")
-                watch_google_drive(user_email)
-        finally:
-            db.close()
+        
+        db_user = db.query(User).filter(User.email == user_email).first()
+        if db_user:
+            start_page_token_response = service.changes().getStartPageToken().execute()
+            change_token = start_page_token_response.get('startPageToken')
+            db_user.google_drive_change_token = change_token
+            db_user.is_initial_sync_complete = True
+            db.commit()
+            print(f"--- Initial sync complete for {user_email} ---")
+            watch_google_drive(user_email)
     except HttpError as error:
         print(f'An error occurred during initial sync for {user_email}: {error}')
+    finally:
+        db.close()
     publish_progress(user_email, 100, "Synchronization complete.", is_done=True)
 
 # ... (the rest of the file: _get_credentials_for_user, list_drive_files, ingest_single_drive_file) ...

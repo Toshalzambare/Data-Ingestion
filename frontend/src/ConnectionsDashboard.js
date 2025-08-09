@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import FileNode from './FileNode';
+import Settings from './Settings';
 
 // This component receives props from App.js to interact with the global state
 export default function ConnectionsDashboard({ currentUser, setIsSyncing, refreshTrigger  }) {
@@ -12,6 +13,7 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
   const [urlInput, setUrlInput] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef(null);
+  const [activeTab, setActiveTab] = useState('sources');
 
   // --- Data Fetching Functions ---
   const fetchSources = useCallback(async () => {
@@ -113,47 +115,73 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
 
   return (
     <div className="connections-dashboard">
+  <div className="dashboard-tabs">
+    <button
+      className={`tab-button ${activeTab === 'sources' ? 'active' : ''}`}
+      onClick={() => setActiveTab('sources')}
+    >
+      Data Sources
+    </button>
+    <button
+      className={`tab-button ${activeTab === 'settings' ? 'active' : ''}`}
+      onClick={() => setActiveTab('settings')}
+    >
+      Settings
+    </button>
+  </div>
+
+  {activeTab === 'sources' && (
+    <div className="dashboard-content">
       <div className="dashboard-column">
-        <h3>Manual Uploads</h3>
-        <div
-          className={`upload-area ${isDragging ? 'dragging' : ''}`}
-          onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}
-        >
-          <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept={acceptedFiles}/>
-          <button className="button-primary" onClick={() => fileInputRef.current.click()}>Upload File</button>
-          <p>or drag and drop here</p>
-        </div>
-        <div className="url-ingest-area">
-          <input type="text" placeholder="Or paste a URL to ingest" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
-          <button className="button-primary" onClick={handleUrlIngest}>Ingest URL</button>
-        </div>
-        <div className="source-list">
-          {sourceFiles.map((fileName, index) => (
-            <div key={index} className="source-list-item">
-              <span>{fileName}</span>
-              <button onClick={() => handleDelete(fileName)} className="button-delete-small">Delete</button>
+            <h3>Manual Uploads</h3>
+            <div
+              className={`upload-area ${isDragging ? 'dragging' : ''}`}
+              onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}
+            >
+              <input type="file" ref={fileInputRef} onChange={handleFileUpload} style={{ display: 'none' }} accept={acceptedFiles}/>
+              <button className="button-primary" onClick={() => fileInputRef.current.click()}>Upload File</button>
+              <p>or drag and drop here</p>
             </div>
-          ))}
-        </div>
-      </div>
+            <div className="url-ingest-area">
+              <input type="text" placeholder="Or paste a URL to ingest" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} />
+              <button className="button-primary" onClick={handleUrlIngest}>Ingest URL</button>
+            </div>
+            <div className="source-list">
+              {sourceFiles.map((fileName, index) => (
+                <div key={index} className="source-list-item">
+                  <span>{fileName}</span>
+                  <button onClick={() => handleDelete(fileName)} className="button-delete-small">Delete</button>
+                </div>
+              ))}
+            </div>
+          </div>
       <div className="dashboard-column">
-        <button 
-          className="sources-toggle-button" 
-          onClick={() => setIsDriveListOpen(!isDriveListOpen)}
-        >
-          <span>Synced from Google Drive</span>
-          <span className={`arrow ${isDriveListOpen ? 'down' : 'right'}`}></span>
-        </button>
-        {isDriveListOpen && (
-          <div className="synced-sources-list full-height">
-            {driveFiles.length > 0 ? (
-              driveFiles.map((file) => <FileNode key={file.id} file={file} onActionComplete={fetchDriveTree} setIsSyncing={setIsSyncing} />)
-            ) : (
-              <div className="synced-list-item-empty">Loading Drive files...</div>
+            <button 
+              className="sources-toggle-button" 
+              onClick={() => setIsDriveListOpen(!isDriveListOpen)}
+            >
+              <span>Synced from Google Drive</span>
+              <span className={`arrow ${isDriveListOpen ? 'down' : 'right'}`}></span>
+            </button>
+            {isDriveListOpen && (
+              <div className="synced-sources-list full-height">
+                {driveFiles.length > 0 ? (
+                  driveFiles.map((file) => <FileNode key={file.id} file={file} onActionComplete={fetchDriveTree} setIsSyncing={setIsSyncing} />)
+                ) : (
+                  <div className="synced-list-item-empty">Loading Drive files...</div>
+                )}
+              </div>
             )}
           </div>
-        )}
-      </div>
     </div>
+  )}
+
+  {activeTab === 'settings' && (
+    <div className="dashboard-content">
+      <Settings currentUser={currentUser} />
+    </div>
+  )}
+</div>
+
   );
 }

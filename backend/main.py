@@ -20,7 +20,7 @@ from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from fastapi import Depends
 from database import SessionLocal
-from models import User
+from models import User, IngestionRule
 from security import encrypt_token
 from googleapiclient.discovery import build
 from celery_worker import (
@@ -58,6 +58,9 @@ class Query(BaseModel): question: str
 class FilenameRequest(BaseModel): filename: str
 class UrlRequest(BaseModel):
     url: str
+class Rule(BaseModel):
+    rule_type: str
+    value: str
 
 def get_clip_text_embedding(text):
     inputs = clip_processor(text=text, return_tensors="pt", padding=True)
@@ -73,18 +76,28 @@ def get_db():
     finally:
         db.close()
 
-def get_current_user_optional(request: Request) -> dict | None:
+def get_current_user_optional(request: Request, db: Session = Depends(get_db)) -> dict | None:
     token = request.cookies.get("session_token")
     if not token:
         return None
     try:
         payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
-        return {"email": payload.get("sub")}
+        user_email = payload.get("sub")
+        if not user_email:
+            return None
+
+        # --- ADD THE SAME DATABASE CHECK HERE ---
+        user = db.query(User).filter(User.email == user_email).first()
+        if not user:
+            return None # If user not found, return None as if not logged in
+            
+        return {"email": user.email}
     except JOSEError:
         return None
 
 
-def get_google_credentials(request: Request):
+# Change the function signature to accept a db session
+def get_google_credentials(request: Request, db: Session = Depends(get_db)):
     """
     A dependency that verifies the user's JWT and reconstructs their
     Google credentials. To be used by any endpoint that needs to talk to Google APIs.
@@ -96,14 +109,18 @@ def get_google_credentials(request: Request):
             detail="Not authenticated",
         )
     try:
-        # We stored the Google tokens in the JWT when the user logged in.
-        # Now, we decode the JWT to get them back.
         payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
+        user_email = payload.get("sub")
+        if not user_email:
+            raise HTTPException(status_code=401, detail="Invalid token payload")
+
+        # --- ADD THIS DATABASE CHECK ---
+        user = db.query(User).filter(User.email == user_email).first()
+        if not user:
+            # If user is not in the DB, the session is invalid.
+            raise HTTPException(status_code=401, detail="User not found")
         
-        # This is where we would typically load the full credentials saved in our DB.
-        # For now, we'll just return the email as an identifier.
-        # In the next step, we'll build a proper DB store for the refresh_token.
-        return {"email": payload.get("sub")} 
+        return {"email": user.email}
 
     except JOSEError:
         raise HTTPException(
@@ -112,6 +129,63 @@ def get_google_credentials(request: Request):
         )
 
 # --- API Endpoints ---
+
+@app.get("/settings/rules", tags=["Settings"])
+def get_rules(
+    current_user: dict = Depends(get_google_credentials), 
+    db: Session = Depends(get_db)
+):
+    """Fetches all ingestion rules for the current user."""
+    user_email = current_user.get("email")
+    rules = db.query(IngestionRule).filter(IngestionRule.user_email == user_email).all()
+    return {"rules": rules}
+
+@app.post("/settings/rules", tags=["Settings"])
+def create_rule(
+    rule: Rule,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Creates a new ingestion rule for the current user."""
+    user_email = current_user.get("email")
+    
+    # Prevent duplicate rules
+    existing_rule = db.query(IngestionRule).filter_by(
+        user_email=user_email, 
+        rule_type=rule.rule_type, 
+        value=rule.value
+    ).first()
+    
+    if existing_rule:
+        raise HTTPException(status_code=409, detail="This rule already exists.")
+
+    db_rule = IngestionRule(
+        user_email=user_email,
+        rule_type=rule.rule_type,
+        value=rule.value
+    )
+    db.add(db_rule)
+    db.commit()
+    db.refresh(db_rule)
+    return db_rule
+
+# We also need an endpoint to delete a rule
+@app.delete("/settings/rules/{rule_id}", tags=["Settings"])
+def delete_rule(
+    rule_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Deletes an ingestion rule for the current user."""
+    user_email = current_user.get("email")
+    rule_to_delete = db.query(IngestionRule).filter_by(id=rule_id, user_email=user_email).first()
+    
+    if not rule_to_delete:
+        raise HTTPException(status_code=404, detail="Rule not found or you do not have permission to delete it.")
+        
+    db.delete(rule_to_delete)
+    db.commit()
+    return {"status": "success", "message": "Rule deleted."}
 
 
 @app.post("/google/notifications", tags=["Google Webhook"])
@@ -446,9 +520,10 @@ def desync_drive_file(google_file_id: str, current_user: dict = Depends(get_goog
 
 
 @app.get("/users/me", tags=["Users"])
-def get_current_user(request: Request):
+def get_current_user(request: Request, db: Session = Depends(get_db)):
     """
-    Checks the session cookie and returns the current user's data.
+    Checks the session cookie and returns the current user's data,
+    verifying they exist in the database.
     """
     token = request.cookies.get("session_token")
     if not token:
@@ -456,7 +531,18 @@ def get_current_user(request: Request):
     
     try:
         payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
-        return {"email": payload['sub'], "name": payload['name'], "picture": payload['picture']}
+        user_email = payload.get("sub")
+        if not user_email:
+            return {"error": "Invalid token payload"}
+
+        # --- ADD THIS DATABASE CHECK ---
+        user = db.query(User).filter(User.email == user_email).first()
+        if not user:
+            # If the user from the cookie isn't in the DB, they are not authenticated.
+            return {"error": "Not authenticated"}
+            
+        return {"email": user.email, "name": user.name, "picture": payload.get('picture')}
+        
     except JOSEError:
         return {"error": "Invalid token"}
     

@@ -16,3 +16,12 @@ class User(Base):
     is_initial_sync_complete = Column(Boolean, default=False)
 
     google_channel_id = Column(String, nullable=True, index=True)
+
+
+class IngestionRule(Base):
+    __tablename__ = "ingestion_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_email = Column(String, index=True, nullable=False)
+    rule_type = Column(String, nullable=False)  # e.g., 'folder_exclude', 'filetype_exclude'
+    value = Column(String, nullable=False)      # e.g., 'Archived Projects' or '.zip'
