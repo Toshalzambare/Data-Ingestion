@@ -24,6 +24,7 @@ function App() {
   const [progressMessage, setProgressMessage] = useState('');
   const [activeView, setActiveView] = useState('chat');
   const [refreshTrigger, setRefreshTrigger] = useState(false);
+  const [activeTaskId, setActiveTaskId] = useState(null);
 
   const messagesEndRef = useRef(null);
 
@@ -32,6 +33,25 @@ function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
   
+  const handleStopSync = async () => {
+    try {
+      setIsSyncing(true);
+      await fetch('http://localhost:8000/sync/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // Send the active task ID if it exists, otherwise send nothing
+        body: JSON.stringify({ task_id: activeTaskId }),
+        credentials: 'include'
+      });
+      // Clear the task ID after requesting a stop
+      setActiveTaskId(null);
+    } catch (error) {
+      console.error("Failed to stop sync:", error);
+      setIsSyncing(false);
+    }
+  };
+
+
   const handleSend = async () => {
     if (!input.trim()) return;
     const userMessage = { text: input, sender: 'user' };
@@ -168,6 +188,7 @@ function App() {
           setProgressMessage(data.message);
           if (data.is_done) {
             setIsSyncing(false);
+            setActiveTaskId(null);
             checkCurrentUser();
             setRefreshTrigger(prev => !prev);
             abortController.abort();
@@ -222,7 +243,10 @@ function App() {
 
         {isSyncing && (
           <div className="progress-container">
-            <div className="progress-message">{progressMessage}</div>
+            <div className="progress-header">
+              <div className="progress-message">{progressMessage}</div>
+              <button onClick={handleStopSync} className="button-stop-sync">Stop</button>
+            </div>
             <div className="progress-bar-outer">
               <div className="progress-bar-inner" style={{ width: `${progress}%` }}>
                 {progress > 5 && `${progress}%`}
@@ -293,8 +317,9 @@ function App() {
           <ConnectionsDashboard 
             currentUser={currentUser} 
             setIsSyncing={setIsSyncing} 
-            // --- ADD THIS PROP ---
+            
             refreshTrigger={refreshTrigger}
+            setActiveTaskId={setActiveTaskId}
           />
         )}
       </div>

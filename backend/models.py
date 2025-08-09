@@ -16,6 +16,7 @@ class User(Base):
     is_initial_sync_complete = Column(Boolean, default=False)
 
     google_channel_id = Column(String, nullable=True, index=True)
+    sync_status = Column(String, default='idle', nullable=False)
 
 
 class IngestionRule(Base):

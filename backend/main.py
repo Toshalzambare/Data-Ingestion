@@ -15,7 +15,7 @@ from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
 from fastapi import Request, Response, Depends, HTTPException, status, Header
 from datetime import datetime, timedelta, timezone
-from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive
+from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, publish_progress
 from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from fastapi import Depends
@@ -32,6 +32,7 @@ import asyncio
 import redis.asyncio as redis
 from sse_starlette.sse import EventSourceResponse
 import uuid
+from celery_worker import celery_app
 
 load_dotenv()
 
@@ -56,6 +57,9 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allo
 
 class Query(BaseModel): question: str
 class FilenameRequest(BaseModel): filename: str
+
+class StopSyncRequest(BaseModel):
+    task_id: str | None = None
 class UrlRequest(BaseModel):
     url: str
 class Rule(BaseModel):
@@ -129,6 +133,54 @@ def get_google_credentials(request: Request, db: Session = Depends(get_db)):
         )
 
 # --- API Endpoints ---
+
+@app.post("/sync/stop", tags=["Google Drive"])
+def stop_sync(
+    request: StopSyncRequest, # Use the new request model
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """
+    Stops an in-progress sync. Revokes a specific task if a task_id is
+    provided, otherwise flags the user's general sync for cancellation.
+    """
+    user_email = current_user.get("email")
+    
+    # If a specific task ID is provided (for a manual upload)
+    if request.task_id:
+        print(f"--- Revoking specific task {request.task_id} for user {user_email} ---")
+        celery_app.control.revoke(request.task_id, terminate=True)
+        # We also tell the frontend we're done immediately
+        publish_progress(user_email, 100, "Upload cancelled.", is_done=True)
+        return {"status": "success", "message": "Task revocation requested."}
+
+    # Otherwise, use the database flag for a long-running sync
+    user = db.query(User).filter(User.email == user_email).first()
+    if user and user.sync_status == 'syncing':
+        user.sync_status = 'cancelling'
+        db.commit()
+        return {"status": "success", "message": "Sync cancellation requested."}
+    
+    return {"status": "no_op", "message": "No active sync to stop."}
+
+
+
+@app.post("/drive/trigger-sync", tags=["Google Drive"])
+def trigger_sync(
+    current_user: dict = Depends(get_google_credentials)
+):
+    """
+    Manually triggers a delta sync for the logged-in user.
+    """
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+
+    print(f"--- Manually triggering delta sync for user: {user_email} ---")
+    delta_drive_sync_task.delay(user_email)
+    
+    return {"status": "success", "message": "Delta sync has been triggered."}
+
 
 @app.post("/sync/start-initial", tags=["Google Drive"])
 def start_initial_sync(
@@ -617,9 +669,9 @@ def ingest_from_url(
         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
     # Pass the user's email to the Celery task
-    ingest_url_task.delay(request.url, user_email)
+    task = ingest_url_task.delay(request.url, user_email)
     
-    return {"status": "success", "url": request.url, "message": "URL accepted for background processing."}
+    return {"status": "success", "url": request.url, "task_id": task.id}
 
 @app.post("/upload")
 def upload_document(
@@ -639,9 +691,9 @@ def upload_document(
         shutil.copyfileobj(file.file, buffer)
         
     # Pass the user's email to the Celery task
-    ingest_file_task.delay(temp_file_path, user_email)
+    task = ingest_file_task.delay(temp_file_path, user_email)
     
-    return {"status": "success", "filename": file.filename, "message": "File accepted for background processing."}
+    return {"status": "success", "filename": file.filename, "task_id": task.id}
 
 
 @app.post("/delete")

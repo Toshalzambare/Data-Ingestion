@@ -3,7 +3,7 @@ import FileNode from './FileNode';
 import Settings from './Settings';
 
 // This component receives props from App.js to interact with the global state
-export default function ConnectionsDashboard({ currentUser, setIsSyncing, refreshTrigger  }) {
+export default function ConnectionsDashboard({ currentUser, setIsSyncing, refreshTrigger, setActiveTaskId  }) {
   // State for manual uploads and Drive files now lives here
   const [sourceFiles, setSourceFiles] = useState([]);
   const [driveFiles, setDriveFiles] = useState([]);
@@ -82,23 +82,43 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
     formData.append('file', file);
     try {
       setIsSyncing(true);
-      await fetch('http://localhost:8000/upload', { 
+      const response = await fetch('http://localhost:8000/upload', { 
         method: 'POST', body: formData, credentials: 'include' 
       });
+      const data = await response.json();
+      setActiveTaskId(data.task_id);
     } catch (error) {
       alert('Error uploading file.');
       setIsSyncing(false);
     }
   };
 
+  const handleForceSync = async () => {
+    try {
+      setIsSyncing(true); // Activate the progress bar immediately
+      await fetch('http://localhost:8000/drive/trigger-sync', {
+        method: 'POST',
+        credentials: 'include'
+      });
+      // The progress bar will show the status and handle completion
+    } catch (error) {
+      console.error("Failed to trigger sync:", error);
+      alert("Failed to start the re-sync process.");
+      setIsSyncing(false);
+    }
+  };
+
+
   const handleUrlIngest = async () => {
     if (!urlInput.trim()) return;
     try {
       setIsSyncing(true);
-      await fetch('http://localhost:8000/ingest_url', {
+      const response = await fetch('http://localhost:8000/ingest_url', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: urlInput }), credentials: 'include'
       });
+      const data = await response.json();
+      setActiveTaskId(data.task_id);
       setUrlInput('');
     } catch (error) {
       alert('Error ingesting URL.');
@@ -230,6 +250,10 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
                   <span
                     className={`arrow ${isDriveListOpen ? 'down' : 'right'}`}
                   ></span>
+                </button>
+                {/* --- ADD THIS BUTTON --- */}
+                <button className="button-secondary" onClick={handleForceSync}>
+                  Force Re-Sync
                 </button>
                 {isDriveListOpen && (
                   <div className="synced-sources-list full-height">

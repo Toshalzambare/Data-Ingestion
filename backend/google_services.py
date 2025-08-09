@@ -134,6 +134,13 @@ def perform_delta_drive_sync(user_email: str):
             response = service.changes().list(pageToken=page_token, fields="nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType))").execute()
             changes = response.get('changes', [])
             for i, change in enumerate(changes):
+                user = db.query(User).filter(User.email == user_email).first()
+                if user.sync_status == 'cancelling':
+                    print(f"--- Delta sync cancelled by user {user_email}. Stopping. ---")
+                    user.sync_status = 'idle'
+                    db.commit()
+                    publish_progress(user_email, 100, "Sync cancelled.", is_done=True)
+                    return
                 publish_progress(user_email, int((i + 1) / len(changes) * 100), f"Processing update {i+1}/{len(changes)}...")
                 if change.get('removed'):
                     delete_drive_file_by_id(change.get('fileId'), user_email)
@@ -218,6 +225,12 @@ def perform_initial_drive_sync(user_email: str):
     
     db = SessionLocal()
     try:
+        user = db.query(User).filter(User.email == user_email).first()
+        if not user: return
+        user.sync_status = 'syncing'
+        db.commit()
+
+
         rules = _get_user_rules(user_email, db)
         excluded_folders = rules.get('folder_exclude', set())
         excluded_filetypes = rules.get('filetype_exclude', set())
@@ -270,6 +283,13 @@ def perform_initial_drive_sync(user_email: str):
         
         total_items = len(files_to_process)
         for i, item in enumerate(files_to_process):
+            db.refresh(user) # Get the latest status from the DB
+            if user.sync_status == 'cancelling':
+                print(f"--- Sync cancelled by user {user_email}. Stopping. ---")
+                user.sync_status = 'idle' # Reset status
+                db.commit()
+                publish_progress(user_email, 100, "Sync cancelled.", is_done=True)
+                return
             progress_percent = int((i + 1) / total_items * 100) if total_items > 0 else 100
             publish_progress(user_email, progress_percent, f"({i+1}/{total_items}) Syncing: {item['name']}")
             
@@ -294,6 +314,7 @@ def perform_initial_drive_sync(user_email: str):
             change_token = start_page_token_response.get('startPageToken')
             db_user.google_drive_change_token = change_token
             db_user.is_initial_sync_complete = True
+            db_user.sync_status = 'idle'
             db.commit()
             print(f"--- Initial sync complete for {user_email} ---")
             watch_google_drive(user_email)
@@ -307,25 +328,65 @@ def perform_initial_drive_sync(user_email: str):
 
 # ... (the rest of the file: _get_credentials_for_user, list_drive_files, ingest_single_drive_file) ...
 # I will also add progress updates to ingest_single_drive_file
+# --- REPLACE your 'ingest_single_drive_file' function with this robust, cancellable version ---
+
 def ingest_single_drive_file(user_email: str, google_file_id: str):
+    """
+    Downloads and ingests a single file from Google Drive, with support for cancellation.
+    """
     creds = _get_credentials_for_user(user_email)
     if not creds: return
-    service = build('drive', 'v3', credentials=creds)
+
+    db = SessionLocal()
     temp_path = None
+    file_name = "Unknown file"
     try:
+        # --- Set status to 'syncing' at the start ---
+        user = db.query(User).filter(User.email == user_email).first()
+        if not user: return
+        user.sync_status = 'syncing'
+        db.commit()
+
+        service = build('drive', 'v3', credentials=creds)
         file_metadata = service.files().get(fileId=google_file_id, fields='id, name, mimeType').execute()
         file_name = file_metadata.get('name')
+        
         publish_progress(user_email, 25, f"Downloading: {file_name}")
+
         temp_path = download_google_drive_file(service, google_file_id, file_name)
+
+        # --- ADD a final cancellation check before the heavy processing ---
+        db.refresh(user)
+        if user.sync_status == 'cancelling':
+            print(f"--- Sync cancelled by user after download. Cleaning up {file_name}. ---")
+            user.sync_status = 'idle'
+            db.commit()
+            publish_progress(user_email, 100, "Sync cancelled.", is_done=True)
+            # The finally block will handle deleting the temp_path
+            return
+
         publish_progress(user_email, 75, f"Processing: {file_name}")
         ingest_file(temp_path, user_email, google_file_id=google_file_id)
+        
+        # --- Set status back to 'idle' on successful completion ---
+        user.sync_status = 'idle'
+        db.commit()
         publish_progress(user_email, 100, f"'{file_name}' synced.", is_done=True)
+
     except HttpError as error:
         print(f'An error occurred during single file ingest for {user_email}: {error}')
         publish_progress(user_email, 100, f"Failed to sync '{file_name}'.", is_done=True)
+        # Ensure status is reset on error
+        user = db.query(User).filter(User.email == user_email).first()
+        if user:
+            user.sync_status = 'idle'
+            db.commit()
+            
     finally:
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
+            print(f"--- Cleaned up temporary file: {os.path.basename(temp_path)} ---")
+        db.close()
 
 def _get_credentials_for_user(user_email: str) -> Credentials | None:
     db = SessionLocal()
