@@ -130,6 +130,22 @@ def get_google_credentials(request: Request, db: Session = Depends(get_db)):
 
 # --- API Endpoints ---
 
+@app.post("/sync/start-initial", tags=["Google Drive"])
+def start_initial_sync(
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """
+    Manually triggers the initial Google Drive sync for the logged-in user.
+    """
+    user_email = current_user.get("email")
+    
+    # Trigger the task
+    initial_drive_sync_task.delay(user_email)
+
+    return {"status": "success", "message": "Initial sync has started in the background."}
+
+
 @app.get("/settings/rules", tags=["Settings"])
 def get_rules(
     current_user: dict = Depends(get_google_credentials), 
@@ -307,8 +323,8 @@ def auth_google_callback(code: str, db: Session = Depends(get_db)):
         db.add(db_user)
         db.commit() # Commit first to ensure user exists
         
-        # Trigger the initial sync task in the background
-        initial_drive_sync_task.delay(user_email)
+        ## Trigger the initial sync task in the background
+       # initial_drive_sync_task.delay(user_email)  
 
     db.refresh(db_user)
     
@@ -523,7 +539,7 @@ def desync_drive_file(google_file_id: str, current_user: dict = Depends(get_goog
 def get_current_user(request: Request, db: Session = Depends(get_db)):
     """
     Checks the session cookie and returns the current user's data,
-    verifying they exist in the database.
+    including their initial sync status.
     """
     token = request.cookies.get("session_token")
     if not token:
@@ -535,13 +551,16 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
         if not user_email:
             return {"error": "Invalid token payload"}
 
-        # --- ADD THIS DATABASE CHECK ---
         user = db.query(User).filter(User.email == user_email).first()
         if not user:
-            # If the user from the cookie isn't in the DB, they are not authenticated.
             return {"error": "Not authenticated"}
             
-        return {"email": user.email, "name": user.name, "picture": payload.get('picture')}
+        return {
+            "email": user.email, 
+            "name": user.name, 
+            "picture": payload.get('picture'),
+            "is_initial_sync_complete": user.is_initial_sync_complete
+        }
         
     except JOSEError:
         return {"error": "Invalid token"}

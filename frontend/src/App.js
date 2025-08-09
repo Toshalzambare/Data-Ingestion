@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback  } from 'react';
 import './App.css';
 import ConnectionsDashboard from './ConnectionsDashboard';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
@@ -124,25 +124,31 @@ function App() {
       setActiveView('chat');
     } catch (error) { console.error("Error signing out:", error); }
   };
+
+  const checkCurrentUser = useCallback(async () => {
+    try {
+      const response = await fetch('http://localhost:8000/users/me', { credentials: 'include' });
+      if (response.ok) {
+        const userData = await response.json();
+        if (!userData.error) {
+          setCurrentUser(userData);
+          if (!userData.is_initial_sync_complete) {
+            setActiveView('connections');
+          }
+          setIsSyncing(true); 
+        }
+      }
+    } catch (error) {
+      console.error("Error checking user status:", error);
+    }
+  }, []);
   
   // --- Global Effects ---
   useEffect(scrollToBottom, [messages]);
   
   useEffect(() => {
-    const checkCurrentUser = async () => {
-      try {
-        const response = await fetch('http://localhost:8000/users/me', { credentials: 'include' });
-        if (response.ok) {
-          const userData = await response.json();
-          if (!userData.error) {
-            setCurrentUser(userData);
-            setIsSyncing(true); 
-          }
-        }
-      } catch (error) { console.error("Error checking user status:", error); }
-    };
     checkCurrentUser();
-  }, []);
+  }, [checkCurrentUser]);
 
   useEffect(() => {
     if (currentUser && isSyncing) {
@@ -162,7 +168,7 @@ function App() {
           setProgressMessage(data.message);
           if (data.is_done) {
             setIsSyncing(false);
-            // --- ADD THIS LINE to trigger a refresh ---
+            checkCurrentUser();
             setRefreshTrigger(prev => !prev);
             abortController.abort();
           }
@@ -177,7 +183,7 @@ function App() {
         abortController.abort();
       };
     }
-  }, [currentUser, isSyncing]);
+  }, [currentUser, isSyncing,checkCurrentUser]);
 
   useEffect(() => { localStorage.setItem('chatHistory', JSON.stringify(messages)); }, [messages]);
   useEffect(() => { const savedTheme = localStorage.getItem('theme') || 'dark'; document.body.className = savedTheme; }, []);

@@ -215,6 +215,7 @@ def perform_initial_drive_sync(user_email: str):
     if not creds:
         print(f"Cannot perform initial sync for {user_email}, credentials not found.")
         return
+    
     db = SessionLocal()
     try:
         rules = _get_user_rules(user_email, db)
@@ -225,28 +226,55 @@ def perform_initial_drive_sync(user_email: str):
         service = build('drive', 'v3', credentials=creds)
         publish_progress(user_email, 5, "Fetching file list from Google Drive...")
         
-        all_files_to_process = []
+        all_drive_items = []
         page_token = None
         while True:
             results = service.files().list(
-                q="trashed=false", pageSize=200,
-                fields="nextPageToken, files(id, name, mimeType)",
+                q="trashed=false", pageSize=1000,
+                # --- CHANGE: We must fetch the 'parents' field for each file ---
+                fields="nextPageToken, files(id, name, mimeType, parents)",
                 pageToken=page_token
             ).execute()
-            all_files_to_process.extend(results.get('files', []))
+            all_drive_items.extend(results.get('files', []))
             page_token = results.get('nextPageToken', None)
             if page_token is None: break
 
-        total_items = len(all_files_to_process)
-        for i, item in enumerate(all_files_to_process):
-            progress_percent = int((i + 1) / total_items * 100)
-            publish_progress(user_email, progress_percent, f"({i+1}/{total_items}) Syncing: {item['name']}")
+        # --- NEW: Build a map for efficient parent lookups ---
+        item_map = {item['id']: item for item in all_drive_items}
 
-            if file_name.lower() in excluded_folders or file_ext in excluded_filetypes or file_name.lower() in excluded_files: # <-- ADD THIS CHECK
-                print(f"--- Rule matched, skipping: {file_name} ---")
-                continue
+        def is_item_excluded(item):
+            """Recursively checks if an item or any of its parents are excluded."""
+            item_name = item.get('name', '').lower()
+            item_ext = os.path.splitext(item_name)[1]
+
+            # Rule 1: Check if the item itself is explicitly excluded
+            if item_name in excluded_files or item_ext in excluded_filetypes:
+                return True
+            
+            # Rule 2: Check if the item is a folder that is excluded
+            if item_name in excluded_folders:
+                return True
+
+            # Rule 3: Recursively check the item's parents
+            parent_ids = item.get('parents')
+            if parent_ids:
+                parent_id = parent_ids[0]
+                if parent_id in item_map:
+                    # If any parent is excluded, this item is also excluded
+                    return is_item_excluded(item_map[parent_id])
+            
+            return False
+
+        # --- NEW: Filter the list of files based on the exclusion rules ---
+        files_to_process = [item for item in all_drive_items if not is_item_excluded(item)]
+        
+        total_items = len(files_to_process)
+        for i, item in enumerate(files_to_process):
+            progress_percent = int((i + 1) / total_items * 100) if total_items > 0 else 100
+            publish_progress(user_email, progress_percent, f"({i+1}/{total_items}) Syncing: {item['name']}")
             
             if item.get('mimeType') == 'application/vnd.google-apps.folder':
+                ingest_drive_folder(item, user_email)
                 continue
 
             temp_path = None
@@ -259,7 +287,7 @@ def perform_initial_drive_sync(user_email: str):
                 if temp_path and os.path.exists(temp_path):
                     os.remove(temp_path)
         
-        
+        # --- (The rest of the function to save the change token is unchanged) ---
         db_user = db.query(User).filter(User.email == user_email).first()
         if db_user:
             start_page_token_response = service.changes().getStartPageToken().execute()
@@ -269,10 +297,12 @@ def perform_initial_drive_sync(user_email: str):
             db.commit()
             print(f"--- Initial sync complete for {user_email} ---")
             watch_google_drive(user_email)
+            
     except HttpError as error:
         print(f'An error occurred during initial sync for {user_email}: {error}')
     finally:
         db.close()
+        
     publish_progress(user_email, 100, "Synchronization complete.", is_done=True)
 
 # ... (the rest of the file: _get_credentials_for_user, list_drive_files, ingest_single_drive_file) ...
