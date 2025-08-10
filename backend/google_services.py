@@ -34,6 +34,52 @@ MEDIA_COLLECTION_NAME = "sources_media"
 sync_redis_client = sync_redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
 
 
+def _is_path_excluded(service, file_item: dict, rules: dict) -> bool:
+    """
+    Checks if a file should be excluded based on its own attributes or its
+    parent folder's path.
+    """
+    # First, check the file's own name and type
+    file_name = file_item.get('name', '').lower()
+    file_ext = os.path.splitext(file_name)[1]
+    if file_name in rules.get('file_exclude', set()) or file_ext in rules.get('filetype_exclude', set()):
+        return True
+
+    # Now, check the folder path ancestry
+    all_folders = {}
+    page_token = None
+    # Fetch all folders in the user's drive once
+    while True:
+        response = service.files().list(q="mimeType='application/vnd.google-apps.folder' and trashed=false",
+                                      spaces='drive',
+                                      fields='nextPageToken, files(id, name, parents)',
+                                      pageToken=page_token).execute()
+        for folder in response.get('files', []):
+            all_folders[folder.get('id')] = folder
+        page_token = response.get('nextPageToken', None)
+        if page_token is None:
+            break
+
+    # Recursively check parents
+    parent_ids = file_item.get('parents')
+    if not parent_ids:
+        return False # No parents, so it can't be in an excluded folder
+
+    current_parent_id = parent_ids[0]
+    while current_parent_id in all_folders:
+        parent_folder = all_folders[current_parent_id]
+        if parent_folder.get('name', '').lower() in rules.get('folder_exclude', set()):
+            return True # Found an excluded folder in the path
+        
+        # Move up to the next parent
+        parent_ids = parent_folder.get('parents')
+        if not parent_ids:
+            break
+        current_parent_id = parent_ids[0]
+        
+    return False
+
+
 def _get_user_rules(user_email: str, db: Session):
     """Fetches and organizes a user's ingestion rules from the database."""
     rules = db.query(IngestionRule).filter(IngestionRule.user_email == user_email).all()
@@ -131,7 +177,7 @@ def perform_delta_drive_sync(user_email: str):
         service = build('drive', 'v3', credentials=creds)
         page_token = user.google_drive_change_token
         while page_token is not None:
-            response = service.changes().list(pageToken=page_token, fields="nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType))").execute()
+            response = service.changes().list(pageToken=page_token, fields="nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType, parents))").execute()
             changes = response.get('changes', [])
             for i, change in enumerate(changes):
                 user = db.query(User).filter(User.email == user_email).first()
@@ -147,10 +193,8 @@ def perform_delta_drive_sync(user_email: str):
                 else:
                     file = change.get('file')
 
-                    file_name = file.get('name', '')
-                    file_ext = os.path.splitext(file_name.lower())[1]
-                    if file_name.lower() in excluded_folders or file_ext in excluded_filetypes or file_name.lower() in excluded_files :
-                        print(f"--- Rule matched, skipping delta update for: {file_name} ---")
+                    if _is_path_excluded(service, file, rules):
+                        print(f"--- Rule matched, skipping delta update for: {file.get('name')} ---")
                         continue
 
                     if file.get('mimeType') == 'application/vnd.google-apps.folder':

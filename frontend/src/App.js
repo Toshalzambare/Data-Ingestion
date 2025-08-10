@@ -33,7 +33,7 @@ function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
   
-  const handleStopSync = async () => {
+  /*const handleStopSync = async () => {
     try {
       setIsSyncing(true);
       await fetch('http://localhost:8000/sync/stop', {
@@ -49,9 +49,7 @@ function App() {
       console.error("Failed to stop sync:", error);
       setIsSyncing(false);
     }
-  };
-
-
+  };*/
   const handleSend = async () => {
     if (!input.trim()) return;
     const userMessage = { text: input, sender: 'user' };
