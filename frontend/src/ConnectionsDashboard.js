@@ -32,14 +32,15 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
       return;
     }
     try {
-      setIsSyncing(true); // Show the progress bar
-      await fetch('http://localhost:8000/sync/start-initial', {
+      setIsSyncing(true);
+      const response = await fetch('http://localhost:8000/sync/start-initial', { // <-- ADD 'response ='
         method: 'POST',
         credentials: 'include'
       });
-      // After starting, we can assume the user's status will change,
-      // but a full refresh of user data is best handled by the parent App component
-      // or by reloading the page after the sync is done.
+      const data = await response.json(); // <-- ADD THIS LINE
+      if (data.task_id) {
+        setActiveTaskId(data.task_id); // <-- ADD THIS LINE
+      }
     } catch (error) {
       console.error("Failed to start initial sync:", error);
       alert("Failed to start initial sync.");
@@ -95,12 +96,15 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
 
   const handleForceSync = async () => {
     try {
-      setIsSyncing(true); // Activate the progress bar immediately
-      await fetch('http://localhost:8000/drive/trigger-sync', {
+      setIsSyncing(true);
+      const response = await fetch('http://localhost:8000/drive/trigger-sync', {
         method: 'POST',
         credentials: 'include'
       });
-      // The progress bar will show the status and handle completion
+      const data = await response.json();
+      if (data.task_id) {
+        setActiveTaskId(data.task_id); // <-- ADD THIS LINE
+      }
     } catch (error) {
       console.error("Failed to trigger sync:", error);
       alert("Failed to start the re-sync process.");
@@ -242,19 +246,20 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
               </div>
   
               <div className="dashboard-column">
-                <button
-                  className="sources-toggle-button"
-                  onClick={() => setIsDriveListOpen(!isDriveListOpen)}
-                >
-                  <span>Synced from Google Drive</span>
-                  <span
-                    className={`arrow ${isDriveListOpen ? 'down' : 'right'}`}
-                  ></span>
-                </button>
-                {/* --- ADD THIS BUTTON --- */}
-                <button className="button-secondary" onClick={handleForceSync}>
-                  Force Re-Sync
-                </button>
+                {/* A new, more robust header structure */}
+                <div className="drive-header">
+                  <span className="drive-header-title">Synced from Google Drive</span>
+                  <div className="drive-header-actions">
+                    <button className="button-resync" onClick={handleForceSync} title="Force Re-Sync">
+                      🔄
+                    </button>
+                    <button className="button-toggle-drive" onClick={() => setIsDriveListOpen(!isDriveListOpen)} title="Toggle list view">
+                      <span className={`arrow ${isDriveListOpen ? 'down' : 'right'}`}></span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* The list now appears correctly below the header */}
                 {isDriveListOpen && (
                   <div className="synced-sources-list full-height">
                     {driveFiles.length > 0 ? (
@@ -264,6 +269,7 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
                           file={file}
                           onActionComplete={fetchDriveTree}
                           setIsSyncing={setIsSyncing}
+                          setActiveTaskId={setActiveTaskId}
                         />
                       ))
                     ) : (

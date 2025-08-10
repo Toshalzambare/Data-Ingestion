@@ -187,10 +187,16 @@ function App() {
           setProgress(data.progress);
           setProgressMessage(data.message);
           if (data.is_done) {
-            setIsSyncing(false);
-            setActiveTaskId(null);
-            checkCurrentUser();
-            setRefreshTrigger(prev => !prev);
+            // This is the FIX: Keep the progress bar visible for 2 seconds
+            // to show the final message (e.g., "Sync Cancelled" or "Complete").
+            setTimeout(() => {
+              setIsSyncing(false);
+              setActiveTaskId(null);
+              checkCurrentUser(); // Refresh user state if needed
+              setRefreshTrigger(prev => !prev); // Refresh file lists
+            }, 1000); // 1-second delay for visibility
+        
+            // Abort the connection immediately, don't wait for the timeout
             abortController.abort();
           }
         },
@@ -245,7 +251,7 @@ function App() {
           <div className="progress-container">
             <div className="progress-header">
               <div className="progress-message">{progressMessage}</div>
-              <button onClick={handleStopSync} className="button-stop-sync">Stop</button>
+              {/*<button onClick={handleStopSync} className="button-stop-sync">Stop</button>*/}
             </div>
             <div className="progress-bar-outer">
               <div className="progress-bar-inner" style={{ width: `${progress}%` }}>

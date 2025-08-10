@@ -134,34 +134,40 @@ def get_google_credentials(request: Request, db: Session = Depends(get_db)):
 
 # --- API Endpoints ---
 
-@app.post("/sync/stop", tags=["Google Drive"])
+@app.post("/sync/stop", tags=["Sync Control"])
 def stop_sync(
-    request: StopSyncRequest, # Use the new request model
+    request: StopSyncRequest,
     current_user: dict = Depends(get_google_credentials),
     db: Session = Depends(get_db)
 ):
     """
-    Stops an in-progress sync. Revokes a specific task if a task_id is
-    provided, otherwise flags the user's general sync for cancellation.
+    Stops an in-progress sync. This function now uses a unified approach:
+    1. It revokes the task in Celery to prevent it from starting or to terminate it.
+    2. It sets a 'cancelling' flag in the database as a robust backup.
     """
     user_email = current_user.get("email")
-    
-    # If a specific task ID is provided (for a manual upload)
-    if request.task_id:
-        print(f"--- Revoking specific task {request.task_id} for user {user_email} ---")
-        celery_app.control.revoke(request.task_id, terminate=True)
-        # We also tell the frontend we're done immediately
-        publish_progress(user_email, 100, "Upload cancelled.", is_done=True)
-        return {"status": "success", "message": "Task revocation requested."}
+    task_id = request.task_id
 
-    # Otherwise, use the database flag for a long-running sync
+    if not task_id:
+        raise HTTPException(status_code=400, detail="A task_id is required to stop a process.")
+
+    print(f"--- Received stop request for task {task_id} from user {user_email} ---")
+
+    # Always try to revoke the task directly. Using SIGKILL is more forceful.
+    celery_app.control.revoke(task_id, terminate=True, signal='SIGTERM')
+    print(f"--- Revocation command sent for task {task_id} ---")
+
+    # Always set the database flag as a fallback
     user = db.query(User).filter(User.email == user_email).first()
-    if user and user.sync_status == 'syncing':
+    if user:
         user.sync_status = 'cancelling'
         db.commit()
-        return {"status": "success", "message": "Sync cancellation requested."}
+        print(f"--- Set sync_status to 'cancelling' for user {user_email} ---")
+
+    # REMOVED: The conflicting progress update is gone.
+    # The worker itself will send the final "cancelled" message.
     
-    return {"status": "no_op", "message": "No active sync to stop."}
+    return {"status": "success", "message": "Cancellation request processed."}
 
 
 
@@ -177,9 +183,8 @@ def trigger_sync(
         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
     print(f"--- Manually triggering delta sync for user: {user_email} ---")
-    delta_drive_sync_task.delay(user_email)
-    
-    return {"status": "success", "message": "Delta sync has been triggered."}
+    task = delta_drive_sync_task.delay(user_email)
+    return {"status": "success", "message": "Delta sync has been triggered.", "task_id": task.id}
 
 
 @app.post("/sync/start-initial", tags=["Google Drive"])
@@ -193,9 +198,8 @@ def start_initial_sync(
     user_email = current_user.get("email")
     
     # Trigger the task
-    initial_drive_sync_task.delay(user_email)
-
-    return {"status": "success", "message": "Initial sync has started in the background."}
+    task = initial_drive_sync_task.delay(user_email)
+    return {"status": "success", "message": "Initial sync has started in the background.", "task_id": task.id}
 
 
 @app.get("/settings/rules", tags=["Settings"])
@@ -569,8 +573,8 @@ def ingest_drive_file(google_file_id: str, current_user: dict = Depends(get_goog
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
-    ingest_single_drive_file_task.delay(user_email, google_file_id)
-    return {"status": "acknowledged", "message": "File ingestion has started in the background."}
+    task = ingest_single_drive_file_task.delay(user_email, google_file_id)
+    return {"status": "acknowledged", "message": "File ingestion has started.", "task_id": task.id}
 
 @app.delete("/drive/files/{google_file_id}", tags=["Google Drive"])
 def desync_drive_file(google_file_id: str, current_user: dict = Depends(get_google_credentials)):

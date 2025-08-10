@@ -444,3 +444,86 @@ h2, h3 {
   background-color: var(--danger-color);
   color: white;
 }
+
+.drive-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 15px; /* Add some space between the header and the list/button */
+}
+
+/* Make the toggle button take up the available space */
+.drive-header .sources-toggle-button {
+  flex-grow: 1;
+  padding: 0 5px 0 0; /* Adjust padding since it's inside a flex container now */
+}
+
+/* Style for the new, smaller re-sync button */
+.button-resync {
+  background: none;
+  border: 1px solid var(--border-color);
+  color: var(--text-color);
+  font-size: 16px;
+  border-radius: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  margin-left: 10px; /* Space between title and button */
+  flex-shrink: 0; /* Prevent the button from shrinking */
+  transition: all 0.2s ease;
+}
+
+.button-resync:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+  transform: rotate(180deg);
+}
+
+.drive-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 15px;
+}
+
+/* The title on the left */
+.drive-header-title {
+  color: var(--text-color);
+  font-size: 16px;
+  font-weight: bold;
+}
+
+/* A new container for the buttons on the right */
+.drive-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px; /* Adds a small space between the two buttons */
+}
+
+/* A shared base style for our small icon buttons */
+.button-resync,
+.button-toggle-drive {
+  background: none;
+  border: 1px solid var(--border-color);
+  color: var(--text-color);
+  font-size: 16px;
+  border-radius: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+}
+
+/* Hover effect for both buttons */
+.button-resync:hover,
+.button-toggle-drive:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+/* Specific animation for the re-sync button */
+.button-resync:hover {
+  transform: rotate(180deg);
+}

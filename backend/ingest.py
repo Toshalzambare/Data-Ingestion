@@ -27,7 +27,8 @@ from minio import Minio
 import qdrant_client
 from qdrant_client.http import models as rest
 
-
+from database import SessionLocal
+from models import User
 
 # --- Constants for File Extensions ---
 PLAIN_TEXT_EXTENSIONS = {
@@ -55,6 +56,17 @@ minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="mini
 qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
 sync_redis_client = sync_redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
 
+
+def check_for_cancellation(user_email: str, db: SessionLocal) -> bool:
+    """Checks the database to see if the user has requested cancellation."""
+    user = db.query(User).filter(User.email == user_email).first()
+    # Also check if status was reset to idle by another process
+    if user and user.sync_status == 'cancelling':
+        print(f"--- Cancellation detected for user {user_email}. Aborting task. ---")
+        if user.sync_status == 'cancelling':
+             publish_progress(user_email, 100, "Processing cancelled.", is_done=True)
+        return True
+    return False
 
 def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False):
     channel = f"progress:{user_email}"
@@ -180,7 +192,9 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
         print(f"Stored {len(frames)} video frame vectors for {file_name}")
 
 def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None):
+    db = SessionLocal()
     try:
+        if check_for_cancellation(user_email, db): return
         file_name = os.path.basename(file_path)
         print(f"--- Starting ingestion for: {file_name} by user: {user_email} ---")
         is_manual_upload = not google_file_id
@@ -200,6 +214,8 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
         minio_client.fput_object(bucket_name, minio_object_name, file_path)
         source_url = f"http://localhost:9000/{bucket_name}/{minio_object_name}"
         last_modified = os.path.getmtime(file_path)
+        
+        if check_for_cancellation(user_email, db): return
 
         for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
             qdrant_client_instance.delete(
@@ -211,17 +227,21 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             )
 
         if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
+            if check_for_cancellation(user_email, db): return
             store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
         elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
+            if check_for_cancellation(user_email, db): return
             store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
             documents = process_audio(file_path)
             if documents:
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
         elif file_ext in {".mp3", ".wav", ".m4a"}:
+            if check_for_cancellation(user_email, db): return
             documents = process_audio(file_path)
             if documents:
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
         elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
+            if check_for_cancellation(user_email, db): return
             documents = process_text_based_file(file_path)
             if documents:
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
