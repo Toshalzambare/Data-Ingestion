@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 
 // This component receives setIsSyncing from the dashboard to trigger the global progress bar
-export default function FileNode({ file, onActionComplete, setIsSyncing }) {
+export default function FileNode({ file, onActionComplete, setIsSyncing, setActiveTaskId }) {
   const [isOpen, setIsOpen] = useState(false);
   const [children, setChildren] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -37,9 +37,13 @@ export default function FileNode({ file, onActionComplete, setIsSyncing }) {
     e.stopPropagation();
     try {
       setIsSyncing(true);
-      await fetch(`http://localhost:8000/drive/files/${fileId}/ingest`, { 
+      const response = await fetch(`http://localhost:8000/drive/files/${fileId}/ingest`, { 
         method: 'POST', credentials: 'include' 
       });
+      const data = await response.json();
+      if (data.task_id) {
+        setActiveTaskId(data.task_id);
+      }
     } catch (error) {
       console.error("Ingest failed:", error);
       alert("Failed to start ingestion for the file.");
