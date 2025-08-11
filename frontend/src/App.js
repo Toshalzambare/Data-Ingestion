@@ -24,6 +24,7 @@ function App() {
   const [progressMessage, setProgressMessage] = useState('');
   const [activeView, setActiveView] = useState('chat');
   const [refreshTrigger, setRefreshTrigger] = useState(false);
+    // eslint-disable-next-line no-unused-vars
   const [activeTaskId, setActiveTaskId] = useState(null);
   // eslint-disable-next-line no-unused-vars
   const [activeTaskCount, setActiveTaskCount] = useState(0);

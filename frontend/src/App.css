@@ -527,3 +527,35 @@ h2, h3 {
 .button-resync:hover {
   transform: rotate(180deg);
 }
+
+/* Add these new styles to the end of App.css */
+
+.action-button {
+  border: none;
+  background-color: transparent;
+  cursor: pointer;
+  font-size: 16px;
+  padding: 0 4px;
+  opacity: 0.7;
+  transition: opacity 0.2s, transform 0.2s;
+}
+.action-button:hover {
+  opacity: 1;
+  transform: scale(1.2);
+}
+
+.action-loader {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-color);
+  border-top-color: var(--primary-color);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin: 0 4px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

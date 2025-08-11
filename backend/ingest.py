@@ -29,6 +29,8 @@ from qdrant_client.http import models as rest
 
 from database import SessionLocal
 from models import User
+import json
+from llm_services import get_ollama_response
 
 # --- Constants for File Extensions ---
 PLAIN_TEXT_EXTENSIONS = {
@@ -55,6 +57,42 @@ clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
 minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
 qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
 sync_redis_client = sync_redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
+
+
+def extract_metadata_with_llm(document_text: str) -> dict:
+    """
+    Uses a local LLM to extract structured metadata from a document's text.
+    """
+    # We use a slice of the text to keep the prompt efficient
+    text_slice = document_text[:4000]
+
+    # This prompt is engineered to force the LLM to return only JSON
+    prompt = f"""
+    You are an expert data analyst. Analyze the following document text and extract key metadata entities.
+    The possible entities are 'Authors', 'ProjectNames', and 'KeyTopics'.
+    Return ONLY a valid JSON object with these keys. The value for each key must be a list of strings.
+    If an entity is not found, return an empty list for that key. Do not add any commentary before or after the JSON.
+
+    Example Output:
+    {{"Authors": ["John Doe", "Jane Smith"], "ProjectNames": ["Project Phoenix"], "KeyTopics": ["Q3 Budget", "Marketing Strategy"]}}
+
+    Document Text to Analyze:
+    ---
+    {text_slice}
+    ---
+    JSON Output:
+    """
+
+    try:
+        # Call our new Ollama service, specifying we expect a JSON response
+        response_str = get_ollama_response(prompt, is_json=True)
+        # Safely parse the JSON string into a Python dictionary
+        return json.loads(response_str)
+    except Exception as e:
+        print(f"!!!!!! ERROR parsing LLM metadata response: {e} !!!!!!")
+        # Return a default empty structure on failure
+        return {"Authors": [], "ProjectNames": [], "KeyTopics": []}
+
 
 
 def check_for_cancellation(user_email: str, db: SessionLocal) -> bool:
@@ -138,16 +176,24 @@ def process_audio(file_path):
         print(f"!!!!!! AN ERROR OCCURRED IN process_audio: {e} !!!!!!")
         return []
 
-def store_text_vectors(docs, source_name, source_url, last_modified, user_email: str, google_file_id: str | None = None):
+def store_text_vectors(docs, source_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, extracted_metadata: dict | None = None):
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
     chunked_docs = text_splitter.split_documents(docs)
     if not chunked_docs: return
     vectors = text_embedder_model.encode([doc.page_content for doc in chunked_docs]).tolist()
+    base_metadata = extracted_metadata or {}
     payloads = [{
         "page_content": doc.page_content, 
+        # Update the metadata payload creation
         "metadata": {
-            "source": source_url, "file_name": source_name,"google_file_id": google_file_id, "user_email": user_email,
-            "chunk_id": i, "content_type": "text", "last_modified": last_modified
+            "source": source_url, 
+            "file_name": source_name,
+            "google_file_id": google_file_id, 
+            "user_email": user_email,
+            "chunk_id": i, 
+            "content_type": "text", 
+            "last_modified": last_modified,
+            **base_metadata  # <-- ADD THIS LINE to unpack the new metadata
         }
     } for i, doc in enumerate(chunked_docs)]
     qdrant_client_instance.upsert(collection_name=TEXT_COLLECTION_NAME, points=rest.Batch(ids=[str(uuid.uuid4()) for _ in payloads], vectors=vectors, payloads=payloads), wait=True)
@@ -234,18 +280,23 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
             documents = process_audio(file_path)
             if documents:
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
+                full_transcript = " ".join([doc.page_content for doc in documents])
+                print(f"--- Extracting metadata from video transcript: {file_name} ---")
+                extracted_metadata = extract_metadata_with_llm(full_transcript)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata)
         elif file_ext in {".mp3", ".wav", ".m4a"}:
             if check_for_cancellation(user_email, db): return
             documents = process_audio(file_path)
             if documents:
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
+                full_transcript = " ".join([doc.page_content for doc in documents])
+                print(f"--- Extracting metadata from audio transcript: {file_name} ---")
+                extracted_metadata = extract_metadata_with_llm(full_transcript)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata)
         elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
             if check_for_cancellation(user_email, db): return
             documents = process_text_based_file(file_path)
             if not documents:
                 print(f"--- File is empty or unreadable, aborting ingestion: {file_name} ---")
-                
                 # Clean up the empty file from Minio storage
                 minio_object_name = f"{user_email}/{file_name}"
                 minio_client.remove_object("documents", minio_object_name)
@@ -256,8 +307,16 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 # Exit the function early and close the database session
                 db.close()
                 return 
+            # --- ADD THIS NEW LOGIC BLOCK ---
+            # 1. Combine the text for metadata extraction.
+            full_text = " ".join([doc.page_content for doc in documents])
+            
+            # 2. Call our new LLM-powered extractor.
+            print(f"--- Extracting metadata from {file_name} with local LLM... ---")
+            extracted_metadata = extract_metadata_with_llm(full_text)
+            # --- END OF NEW LOGIC BLOCK ---
             if documents:
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id,extracted_metadata=extracted_metadata)
         else:
             print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")
         

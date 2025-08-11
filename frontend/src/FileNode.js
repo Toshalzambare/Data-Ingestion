@@ -35,30 +35,28 @@ export default function FileNode({ file, onActionComplete, setIsSyncing, setActi
 
   const handleIngest = async (e, fileId) => {
     e.stopPropagation();
+    setIsSyncing(true); // Activate the global progress bar and SSE listener
     try {
-      setIsSyncing(true);
-      const response = await fetch(`http://localhost:8000/drive/files/${fileId}/ingest`, {
+      await fetch(`http://localhost:8000/drive/files/${fileId}/ingest`, {
         method: 'POST', credentials: 'include' 
       });
-      const data = await response.json();
-      if (data.task_id) {
-        setActiveTaskId(data.task_id);
-      }
+      // We do NOT refresh here. We wait for the SSE signal in App.js.
     } catch (error) {
       console.error("Ingest failed:", error);
       alert("Failed to start ingestion for the file.");
-      setIsSyncing(false);
+      setIsSyncing(false); // Turn off progress bar only if the initial API call fails
     }
   };
 
   const handleDeSync = async (e, fileId) => {
     e.stopPropagation();
     if (!window.confirm(`Are you sure you want to de-sync '${file.name}'?`)) return;
+    setIsSyncing(true); // Activate the global progress bar and SSE listener
     try {
-      setIsSyncing(true);
       await fetch(`http://localhost:8000/drive/files/${fileId}`, { 
         method: 'DELETE', credentials: 'include' 
       });
+      // We do NOT refresh here. We wait for the SSE signal in App.js.
     } catch (error) {
       console.error("De-sync failed:", error);
       alert("Failed to de-sync the file.");
