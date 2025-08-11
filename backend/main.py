@@ -55,6 +55,43 @@ redis_client = redis.from_url("redis://localhost:6379", encoding="utf-8", decode
 app = FastAPI(title="Knowledge Hub API")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
+@app.middleware("http")
+async def refresh_session_middleware(request: Request, call_next):
+    """
+    This middleware checks for a valid session token on every request.
+    If a valid token is found, it issues a new one with a refreshed
+    expiry time, keeping the user logged in as long as they are active.
+    """
+    response = await call_next(request) # First, process the request
+    
+    try:
+        token = request.cookies.get("session_token")
+        if token:
+            # Decode the existing token to ensure it's valid
+            payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
+            
+            # Create a new payload with a refreshed expiration time
+            payload['exp'] = datetime.now(timezone.utc) + timedelta(hours=2)
+            
+            # Encode the new token
+            new_token = jwt.encode(payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
+            
+            # Set the new token in the response cookie
+            response.set_cookie(
+                key="session_token",
+                value=new_token,
+                httponly=True,
+                secure=False, # Set to True in production with HTTPS
+                samesite='lax',
+                max_age=60*60*2
+            )
+    except (JOSEError, jwt.ExpiredSignatureError):
+        # If the token is invalid or expired, do nothing.
+        # The frontend will be redirected to login on its next protected request.
+        pass
+        
+    return response
+
 class Query(BaseModel): question: str
 class FilenameRequest(BaseModel): filename: str
 
@@ -391,7 +428,7 @@ def auth_google_callback(code: str, db: Session = Depends(get_db)):
         "sub": db_user.email,
         "name": db_user.name,
         "picture": user_info.get("picture"),
-        "exp": datetime.now(timezone.utc) + timedelta(days=7)
+        "exp": datetime.now(timezone.utc) + timedelta(hours=2)
     }
     session_jwt = jwt.encode(jwt_payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
     
@@ -403,7 +440,7 @@ def auth_google_callback(code: str, db: Session = Depends(get_db)):
         httponly=True,
         secure=False,
         samesite='lax',
-        max_age=60*60*24*7
+        max_age=60*60*2
     )
     
     return redirect_response

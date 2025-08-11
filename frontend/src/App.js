@@ -198,8 +198,9 @@ function App() {
           
               if (newCount === 0) {
                 // This was the LAST active task. Now it's safe to hide the progress bar.
-                setRefreshTrigger(prev => !prev); // Refresh the UI
+                 // Refresh the UI
                 setTimeout(() => {
+                  setRefreshTrigger(prev => !prev);
                   setIsSyncing(false);
                   setActiveTaskId(null);
                 }, 1000); // Keep bar visible for 1s for the final message
