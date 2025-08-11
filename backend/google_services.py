@@ -19,7 +19,6 @@ from qdrant_client.http import models as rest
 from minio import Minio
 from langchain.docstore.document import Document
 from sqlalchemy.orm import Session
-
 import uuid
 
 load_dotenv()
@@ -95,9 +94,9 @@ def _get_user_rules(user_email: str, db: Session):
     return organized_rules
 
 # --- Progress Publishing Utility ---
-def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False):
+def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False,event: str | None = None):
     channel = f"progress:{user_email}"
-    data = json.dumps({"progress": progress, "message": message, "is_done": is_done})
+    data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event":event })
     sync_redis_client.publish(channel, data)
 
 # --- (Parser functions _parse_google_form, _parse_google_app_script are unchanged) ---
@@ -180,6 +179,7 @@ def perform_delta_drive_sync(user_email: str):
             response = service.changes().list(pageToken=page_token, fields="nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType, parents))").execute()
             changes = response.get('changes', [])
             for i, change in enumerate(changes):
+                print(f"DEBUG: Received change from Google: {change}")
                 user = db.query(User).filter(User.email == user_email).first()
                 if user.sync_status == 'cancelling':
                     print(f"--- Delta sync cancelled by user {user_email}. Stopping. ---")
@@ -201,7 +201,8 @@ def perform_delta_drive_sync(user_email: str):
                         # ingest_drive_folder(file, user_email)
                         continue
                     else:
-                        ingest_single_drive_file(user_email, file.get('id'))
+                        from celery_worker import ingest_single_drive_file_task 
+                        ingest_single_drive_file_task.delay(user_email, file.get('id'))
             if 'newStartPageToken' in response:
                 user.google_drive_change_token = response.get('newStartPageToken')
                 db.commit()
@@ -211,7 +212,7 @@ def perform_delta_drive_sync(user_email: str):
         print(f'An error occurred during delta sync for {user_email}: {error}')
     finally:
         db.close()
-    publish_progress(user_email, 100, "Synchronization complete.", is_done=True)
+    publish_progress(user_email, 100, "Synchronization complete.", is_done=True, event="refresh_ui")
 
 
 def download_google_drive_file(service, file_id, file_name):
@@ -337,19 +338,9 @@ def perform_initial_drive_sync(user_email: str):
             progress_percent = int((i + 1) / total_items * 100) if total_items > 0 else 100
             publish_progress(user_email, progress_percent, f"({i+1}/{total_items}) Syncing: {item['name']}")
             
-            if item.get('mimeType') == 'application/vnd.google-apps.folder':
-                ingest_drive_folder(item, user_email)
-                continue
-
-            temp_path = None
-            try:
-                temp_path = download_google_drive_file(service, item['id'], item['name'])
-                ingest_file(temp_path, user_email, google_file_id=item['id'])
-            except Exception as e:
-                print(f"!!!!!! FAILED to process file {item['name']}: {e} !!!!!!")
-            finally:
-                if temp_path and os.path.exists(temp_path):
-                    os.remove(temp_path)
+            if item.get('mimeType') != 'application/vnd.google-apps.folder':
+                from celery_worker import ingest_single_drive_file_task 
+                ingest_single_drive_file_task.delay(user_email=user_email, google_file_id=item['id'])
         
         # --- (The rest of the function to save the change token is unchanged) ---
         db_user = db.query(User).filter(User.email == user_email).first()

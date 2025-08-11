@@ -25,6 +25,8 @@ function App() {
   const [activeView, setActiveView] = useState('chat');
   const [refreshTrigger, setRefreshTrigger] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState(null);
+  // eslint-disable-next-line no-unused-vars
+  const [activeTaskCount, setActiveTaskCount] = useState(0);
 
   const messagesEndRef = useRef(null);
 
@@ -182,20 +184,32 @@ function App() {
         },
         onmessage(event) {
           const data = JSON.parse(event.data);
+          if (data.event === "refresh_ui") {
+            setRefreshTrigger(prev => !prev); // This triggers the UI refresh
+          }
+          if (data.message && data.message.toLowerCase().startsWith("error:")) {
+            alert(data.message);
+        }
           setProgress(data.progress);
           setProgressMessage(data.message);
           if (data.is_done) {
-            // This is the FIX: Keep the progress bar visible for 2 seconds
-            // to show the final message (e.g., "Sync Cancelled" or "Complete").
-            setTimeout(() => {
-              setIsSyncing(false);
-              setActiveTaskId(null);
-              checkCurrentUser(); // Refresh user state if needed
-              setRefreshTrigger(prev => !prev); // Refresh file lists
-            }, 1000); // 1-second delay for visibility
-        
-            // Abort the connection immediately, don't wait for the timeout
-            abortController.abort();
+            setActiveTaskCount(prevCount => {
+              const newCount = Math.max(0, prevCount - 1); // Decrement count, ensuring it doesn't go below zero
+          
+              if (newCount === 0) {
+                // This was the LAST active task. Now it's safe to hide the progress bar.
+                setRefreshTrigger(prev => !prev); // Refresh the UI
+                setTimeout(() => {
+                  setIsSyncing(false);
+                  setActiveTaskId(null);
+                }, 1000); // Keep bar visible for 1s for the final message
+                
+                // We only abort the connection when all tasks are truly done
+                abortController.abort();
+              }
+              
+              return newCount; // Return the new count for the state
+            });
           }
         },
         onerror(err) {
@@ -321,9 +335,9 @@ function App() {
           <ConnectionsDashboard 
             currentUser={currentUser} 
             setIsSyncing={setIsSyncing} 
-            
             refreshTrigger={refreshTrigger}
             setActiveTaskId={setActiveTaskId}
+            setActiveTaskCount={setActiveTaskCount}
           />
         )}
       </div>

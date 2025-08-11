@@ -3,7 +3,7 @@ import FileNode from './FileNode';
 import Settings from './Settings';
 
 // This component receives props from App.js to interact with the global state
-export default function ConnectionsDashboard({ currentUser, setIsSyncing, refreshTrigger, setActiveTaskId  }) {
+export default function ConnectionsDashboard({ currentUser, setIsSyncing, refreshTrigger, setActiveTaskId, setActiveTaskCount }) {
   // State for manual uploads and Drive files now lives here
   const [sourceFiles, setSourceFiles] = useState([]);
   const [driveFiles, setDriveFiles] = useState([]);
@@ -77,22 +77,36 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
   }, [fetchSources, fetchDriveTree, refreshTrigger])
 
   // --- Ingestion Handlers ---
-  const uploadFile = async (file) => {
-    if (!file) return;
-    const formData = new FormData();
-    formData.append('file', file);
-    try {
-      setIsSyncing(true);
-      const response = await fetch('http://localhost:8000/upload', { 
-        method: 'POST', body: formData, credentials: 'include' 
-      });
-      const data = await response.json();
-      setActiveTaskId(data.task_id);
-    } catch (error) {
-      alert('Error uploading file.');
-      setIsSyncing(false);
+  const uploadFiles = async (files) => {
+    if (files.length > 15) { // Optional: A limit to prevent overwhelming the browser
+        alert("You can upload a maximum of 15 files at a time.");
+        return;
     }
-  };
+    setActiveTaskCount(files.length);
+    setIsSyncing(true); // Set the global syncing state once for the whole batch
+
+    // Create an array of promises, one for each file upload
+    const uploadPromises = files.map(file => {
+        const formData = new FormData();
+        formData.append('file', file);
+        return fetch('http://localhost:8000/upload', {
+            method: 'POST',
+            body: formData,
+            credentials: 'include'
+        });
+    });
+
+    try {
+        // Promise.all sends all requests concurrently and waits for all to complete
+        await Promise.all(uploadPromises);
+        // The individual progress updates will come from the SSE stream automatically
+    } catch (error) {
+        console.error('Error during multi-file upload:', error);
+        alert('An error occurred during upload. Some files may not have been queued.');
+    }
+    // Note: We don't set isSyncing(false) here. The SSE stream will do that 
+    // when the last task reports it is done.
+};
 
   const handleForceSync = async () => {
     try {
@@ -153,10 +167,20 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
     ".tiff", ".epub", ".ipynb"
   ].join(',');
 
-  const handleFileUpload = (event) => { uploadFile(event.target.files[0]); };
   const handleDragOver = (event) => { event.preventDefault(); setIsDragging(true); };
   const handleDragLeave = (event) => { event.preventDefault(); setIsDragging(false); };
-  const handleDrop = (event) => { event.preventDefault(); setIsDragging(false); uploadFile(event.dataTransfer.files[0]); };
+  
+  const handleFileUpload = (event) => {
+    const files = Array.from(event.target.files);
+    if (files.length) uploadFiles(files);
+};
+
+const handleDrop = (event) => {
+    event.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length) uploadFiles(files);
+};
 
   return (
     <div className="connections-dashboard">
@@ -204,6 +228,7 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
                 >
                   <input
                     type="file"
+                    multiple
                     ref={fileInputRef}
                     onChange={handleFileUpload}
                     style={{ display: 'none' }}

@@ -243,6 +243,19 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
         elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
             if check_for_cancellation(user_email, db): return
             documents = process_text_based_file(file_path)
+            if not documents:
+                print(f"--- File is empty or unreadable, aborting ingestion: {file_name} ---")
+                
+                # Clean up the empty file from Minio storage
+                minio_object_name = f"{user_email}/{file_name}"
+                minio_client.remove_object("documents", minio_object_name)
+                
+                # Send a specific error message to the user via the progress stream
+                publish_progress(user_email, 100, f"Error: '{file_name}' is empty or unreadable.", is_done=True)
+                
+                # Exit the function early and close the database session
+                db.close()
+                return 
             if documents:
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id)
         else:
