@@ -153,7 +153,7 @@ def delete_drive_file_by_id(google_file_id: str, user_email: str):
             print(f"--- Successfully deleted {file_name} from all systems. ---")
     finally:
         db.close()
-    publish_progress(user_email, 100, "De-sync complete.", is_done=True)
+    publish_progress(user_email, 100, "De-sync complete.", is_done=True, event="refresh_ui")
 
 
 def perform_delta_drive_sync(user_email: str):
@@ -171,7 +171,7 @@ def perform_delta_drive_sync(user_email: str):
         user = db.query(User).filter(User.email == user_email).first()
         if not user or not user.google_drive_change_token:
             print(f"--- No change token found for {user_email}, cannot perform delta sync. ---")
-            publish_progress(user_email, 100, "Delta sync check complete.", is_done=True)
+            publish_progress(user_email, 100, "Delta sync check complete.", is_done=True, event="refresh_ui")
             return
         service = build('drive', 'v3', credentials=creds)
         page_token = user.google_drive_change_token
@@ -185,7 +185,7 @@ def perform_delta_drive_sync(user_email: str):
                     print(f"--- Delta sync cancelled by user {user_email}. Stopping. ---")
                     user.sync_status = 'idle'
                     db.commit()
-                    publish_progress(user_email, 100, "Sync cancelled.", is_done=True)
+                    publish_progress(user_email, 100, "Sync cancelled.", is_done=True, event="refresh_ui")
                     return
                 publish_progress(user_email, int((i + 1) / len(changes) * 100), f"Processing update {i+1}/{len(changes)}...")
                 if change.get('removed'):
@@ -333,7 +333,7 @@ def perform_initial_drive_sync(user_email: str):
                 print(f"--- Sync cancelled by user {user_email}. Stopping. ---")
                 user.sync_status = 'idle' # Reset status
                 db.commit()
-                publish_progress(user_email, 100, "Sync cancelled.", is_done=True)
+                publish_progress(user_email, 100, "Sync cancelled.", is_done=True, event="refresh_ui")
                 return
             progress_percent = int((i + 1) / total_items * 100) if total_items > 0 else 100
             publish_progress(user_email, progress_percent, f"({i+1}/{total_items}) Syncing: {item['name']}")
@@ -359,7 +359,7 @@ def perform_initial_drive_sync(user_email: str):
     finally:
         db.close()
         
-    publish_progress(user_email, 100, "Synchronization complete.", is_done=True)
+    publish_progress(user_email, 100, "Synchronization complete.", is_done=True, event="refresh_ui")
 
 # ... (the rest of the file: _get_credentials_for_user, list_drive_files, ingest_single_drive_file) ...
 # I will also add progress updates to ingest_single_drive_file
@@ -396,7 +396,7 @@ def ingest_single_drive_file(user_email: str, google_file_id: str):
             print(f"--- Sync cancelled by user after download. Cleaning up {file_name}. ---")
             user.sync_status = 'idle'
             db.commit()
-            publish_progress(user_email, 100, "Sync cancelled.", is_done=True)
+            publish_progress(user_email, 100, "Sync cancelled.", is_done=True, event="refresh_ui")
             # The finally block will handle deleting the temp_path
             return
 
@@ -406,11 +406,11 @@ def ingest_single_drive_file(user_email: str, google_file_id: str):
         # --- Set status back to 'idle' on successful completion ---
         user.sync_status = 'idle'
         db.commit()
-        publish_progress(user_email, 100, f"'{file_name}' synced.", is_done=True)
+        publish_progress(user_email, 100, f"'{file_name}' synced.", is_done=True, event="refresh_ui")
 
     except HttpError as error:
         print(f'An error occurred during single file ingest for {user_email}: {error}')
-        publish_progress(user_email, 100, f"Failed to sync '{file_name}'.", is_done=True)
+        publish_progress(user_email, 100, f"Failed to sync '{file_name}'.", is_done=True, event="refresh_ui")
         # Ensure status is reset on error
         user = db.query(User).filter(User.email == user_email).first()
         if user:

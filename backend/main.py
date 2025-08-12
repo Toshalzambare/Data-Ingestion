@@ -15,7 +15,7 @@ from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
 from fastapi import Request, Response, Depends, HTTPException, status, Header
 from datetime import datetime, timedelta, timezone
-from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, publish_progress
+from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive
 from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from fastapi import Depends
@@ -35,7 +35,7 @@ import uuid
 from celery_worker import celery_app
 from retrieval import decompose_query_with_llm, search_knowledge_hub
 from llm_services import get_gemini_response 
-
+from ingest import publish_progress
 
 load_dotenv()
 
@@ -785,7 +785,6 @@ def upload_document(
         
     # Pass the user's email to the Celery task
     task = ingest_file_task.delay(temp_file_path, user_email)
-    
     return {"status": "success", "filename": file.filename, "task_id": task.id}
 
 
@@ -821,8 +820,60 @@ def delete_document(
     except Exception as e:
         print(f"Error during delete for user {user_email}: {e}")
         raise HTTPException(status_code=500, detail="Error during file deletion.")
-
+    publish_progress(user_email, 100, f"'{filename_to_delete}' deleted successfully.", is_done=True, event="refresh_ui")
     return {"status": "success", "deleted_filename": filename_to_delete}
+
+@app.get("/tags", tags=["Metadata"])
+def get_user_tags(current_user: dict = Depends(get_google_credentials)):
+    """
+    Retrieves a unique, aggregated list of all 'KeyTopics' and 'ProjectNames'
+    extracted from the user's ingested documents.
+    """
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+
+    print(f"--- Fetching aggregated tags for user: {user_email} ---")
+
+    # Use two sets to automatically handle uniqueness
+    all_topics = set()
+    all_projects = set()
+
+    try:
+        # 1. Build a filter to get all documents for only the current user
+        user_filter = models.Filter(
+            must=[models.FieldCondition(key="metadata.user_email", match=models.MatchValue(value=user_email))]
+        )
+
+        # 2. Scroll through all points in the text collection for this user
+        # We only request the specific metadata fields we need for efficiency.
+        points, _ = qdrant_client_instance.scroll(
+            collection_name=TEXT_COLLECTION_NAME,
+            scroll_filter=user_filter,
+            limit=10000, # Set a high limit to get all docs
+            with_payload=["metadata.KeyTopics", "metadata.ProjectNames"]
+        )
+
+        # 3. Aggregate the topics and projects from the metadata of each document
+        for point in points:
+            metadata = point.payload.get("metadata", {})
+            
+            # Use .update() to add all items from the list to the set
+            if metadata.get("KeyTopics"):
+                all_topics.update(metadata["KeyTopics"])
+            if metadata.get("ProjectNames"):
+                all_projects.update(metadata["ProjectNames"])
+        
+        # 4. Return the sorted lists
+        return {
+            "key_topics": sorted(list(all_topics)),
+            "project_names": sorted(list(all_projects))
+        }
+
+    except Exception as e:
+        print(f"!!!!!! ERROR fetching tags for user {user_email}: {e} !!!!!!")
+        raise HTTPException(status_code=500, detail="Error retrieving tags.")
+
 
 @app.post("/ask")
 def ask_question(

@@ -102,13 +102,13 @@ def check_for_cancellation(user_email: str, db: SessionLocal) -> bool:
     if user and user.sync_status == 'cancelling':
         print(f"--- Cancellation detected for user {user_email}. Aborting task. ---")
         if user.sync_status == 'cancelling':
-             publish_progress(user_email, 100, "Processing cancelled.", is_done=True)
+             publish_progress(user_email, 100, "Processing cancelled.", is_done=True, event="refresh_ui")
         return True
     return False
 
-def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False):
+def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False, event: str | None = None):
     channel = f"progress:{user_email}"
-    data = json.dumps({"progress": progress, "message": message, "is_done": is_done})
+    data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event": event})
     sync_redis_client.publish(channel, data)
 
 def process_archive(file_path: str, user_email: str):
@@ -302,7 +302,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 minio_client.remove_object("documents", minio_object_name)
                 
                 # Send a specific error message to the user via the progress stream
-                publish_progress(user_email, 100, f"Error: '{file_name}' is empty or unreadable.", is_done=True)
+                publish_progress(user_email, 100, f"Error: '{file_name}' is empty or unreadable.", is_done=True, event="refresh_ui")
                 
                 # Exit the function early and close the database session
                 db.close()
@@ -322,14 +322,14 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
         
         # --- ADDED: Publish completion progress for manual uploads ---
         if is_manual_upload:
-            publish_progress(user_email, 100, f"'{file_name}' is ready.", is_done=True)
+            publish_progress(user_email, 100, f"'{file_name}' is ready.", is_done=True, event="refresh_ui")
 
     except Exception as e:
         print(f"!!!!!! A CRITICAL ERROR occurred in ingest_file for {file_path}: {e} !!!!!!")
         # --- ADDED: Publish error progress ---
         # We check is_manual_upload again in case it was not defined due to an early error
         if 'is_manual_upload' in locals() and is_manual_upload:
-             publish_progress(user_email, 100, f"Failed to process '{file_name}'.", is_done=True)
+             publish_progress(user_email, 100, f"Failed to process '{file_name}'.", is_done=True, event="refresh_ui")
 
 def ingest_url(url: str, user_email: str):
     try:
@@ -357,8 +357,9 @@ def ingest_url(url: str, user_email: str):
                     else:
                         for chunk in response.iter_content(chunk_size=8192):
                             f.write(chunk)
-                publish_progress(user_email, 50, f"Processing downloaded file...", is_done=False)
+                publish_progress(user_email, 50, f"Processing downloaded file...", is_done=False, event="refresh_ui")
                 ingest_file(temp_file_path, user_email)
+                publish_progress(user_email, 100, "URL content processed successfully.", is_done=True, event="refresh_ui")
     except requests.RequestException as e:
         print(f"Could not process URL {url}: {e}")
-        publish_progress(user_email, 100, f"Failed to download from URL.", is_done=True)
+        publish_progress(user_email, 100, f"Failed to download from URL.", is_done=True, event="refresh_ui")
