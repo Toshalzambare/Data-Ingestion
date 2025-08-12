@@ -33,6 +33,9 @@ import redis.asyncio as redis
 from sse_starlette.sse import EventSourceResponse
 import uuid
 from celery_worker import celery_app
+from retrieval import decompose_query_with_llm, search_knowledge_hub
+from llm_services import get_gemini_response 
+
 
 load_dotenv()
 
@@ -94,6 +97,10 @@ async def refresh_session_middleware(request: Request, call_next):
 
 class Query(BaseModel): question: str
 class FilenameRequest(BaseModel): filename: str
+class AskRequest(BaseModel):
+    question: str
+    chat_history: list = []
+    active_files: list = []
 
 class StopSyncRequest(BaseModel):
     task_id: str | None = None
@@ -116,6 +123,51 @@ def get_db():
         yield db
     finally:
         db.close()
+
+def generate_final_answer(question: str, chat_history: list, context_chunks: list) -> str:
+    if not context_chunks:
+        return "I could not find any relevant documents to answer your question."
+
+    context_str = ""
+    for i, chunk in enumerate(context_chunks):
+        context_str += f"--- Context Snippet {i+1} (from file: {chunk.payload['metadata']['file_name']}) ---\n"
+        context_str += chunk.payload['page_content']
+        context_str += "\n\n"
+
+    # --- NEW: Pre-flight Relevance Check ---
+    relevance_check_prompt = f"""
+    Based ONLY on the provided context snippets, can you confidently answer the user's question?
+    Respond with only the word "Yes" or "No".
+
+    CONTEXT SNIPPETS:
+    {context_str}
+
+    USER QUESTION:
+    "{question}"
+
+    ANSWER (Yes or No):
+    """
+    
+    relevance_response = get_gemini_response(relevance_check_prompt)
+    if "no" in relevance_response.lower():
+        # If the LLM deems the context irrelevant, provide a smarter fallback message.
+        return "I found some potentially related documents, but they don't contain a specific answer to your question."
+    
+    # --- If the check passes, proceed with the original answer generation ---
+    answer_prompt = f"""
+    You are an intelligent assistant for a personal knowledge hub.
+    Your task is to answer the user's question based ONLY on the provided context snippets.
+    Do not use any outside knowledge. Be concise and directly answer the question.
+
+    CONTEXT SNIPPETS:
+    {context_str}
+
+    USER QUESTION:
+    "{question}"
+
+    ANSWER:
+    """
+    return get_gemini_response(answer_prompt)
 
 def get_current_user_optional(request: Request, db: Session = Depends(get_db)) -> dict | None:
     token = request.cookies.get("session_token")
@@ -773,17 +825,48 @@ def delete_document(
     return {"status": "success", "deleted_filename": filename_to_delete}
 
 @app.post("/ask")
-def ask_question(query: Query):
-    media_query_vector = get_clip_text_embedding(query.question)
-    text_query_vector = text_embedder_model.encode(query.question).tolist()
+def ask_question(
+    request: AskRequest,
+    current_user: dict = Depends(get_google_credentials)
+):
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+
+    print(f"--- Received question: '{request.question}' from user: {user_email} ---")
     
-    media_hits = qdrant_client_instance.search(collection_name=MEDIA_COLLECTION_NAME, query_vector=media_query_vector, limit=3)
-    text_hits = qdrant_client_instance.search(collection_name=TEXT_COLLECTION_NAME, query_vector=text_query_vector, limit=3)
+    if len(request.question.split()) < 4:
+        print("--- Short query detected, bypassing decomposition. ---")
+        decomposed_query = { "semantic_content": request.question, "metadata_filters": {} }
+    else:
+        decomposed_query = decompose_query_with_llm(request.question, request.chat_history)
+    print(f"--- Decomposed Query: {decomposed_query} ---")
     
-    all_hits = sorted(media_hits + text_hits, key=lambda h: h.score, reverse=True)
+    # --- FIX: Separate the text for embedding from the original query ---
+    # The original question is preserved for the re-ranker.
+    # The semantic content is used to create the vector.
+    semantic_text = decomposed_query.get("semantic_content", request.question)
+    query_vector = text_embedder_model.encode(semantic_text).tolist()
+
+    # 3. Retrieve chunks using our updated search function with the correct arguments
+    retrieved_chunks = search_knowledge_hub(
+        query_text_for_reranking=semantic_text, # <-- THE FIX IS HERE
+        query_vector=query_vector,
+        user_email=user_email,
+        metadata_filters=decomposed_query.get("metadata_filters", {})
+    )
+    print(f"--- Retrieved {len(retrieved_chunks)} chunks for user {user_email} after re-ranking. ---")
     
-    found_docs = [{"page_content": hit.payload.get("page_content", ""), "metadata": hit.payload.get("metadata", {})} for hit in all_hits]
-    return {"results": found_docs}
+    # 4. Generate the final answer (no change here)
+    final_answer = generate_final_answer(request.question, request.chat_history, retrieved_chunks)
+
+    # 5. Format and return the final response (no change here)
+    response_data = {
+        "answer": final_answer,
+        "results": [chunk.payload for chunk in retrieved_chunks]
+    }
+    return response_data
+
 
 @app.get("/")
 def read_root():

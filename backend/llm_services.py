@@ -5,6 +5,8 @@ import requests
 import json
 from dotenv import load_dotenv
 import google.generativeai as genai
+from google.generativeai.types import HarmCategory, HarmBlockThreshold
+
 
 # Load environment variables from .env file
 load_dotenv()
@@ -13,7 +15,17 @@ load_dotenv()
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 if GOOGLE_API_KEY:
     genai.configure(api_key=GOOGLE_API_KEY)
-    gemini_model = genai.GenerativeModel('gemini-1.5-flash') # Use the fast and capable Flash model
+    gemini_model = genai.GenerativeModel(
+        'gemini-1.5-flash',
+        # This tells the API to be less strict with its safety filtering.
+        # For a personal, non-public app, this is safe and necessary for performance.
+        safety_settings={
+            HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
+            HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_NONE,
+            HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_NONE,
+            HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_NONE,
+        }
+    ) # Use the fast and capable Flash model
 else:
     print("WARNING: GOOGLE_API_KEY not found in .env file. Gemini functions will not work.")
     gemini_model = None

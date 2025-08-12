@@ -56,39 +56,56 @@ function App() {
   const handleSend = async () => {
     if (!input.trim()) return;
     const userMessage = { text: input, sender: 'user' };
+    
+    // Add the user's message and clear the input immediately for a snappy UI
     setMessages(prev => [...prev, userMessage]);
     setInput('');
+
     try {
       const response = await fetch('http://localhost:8000/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: input }),
+        // We now send the question in the new format
+        body: JSON.stringify({ question: input, chat_history: messages }),
         credentials: 'include'
       });
+
       if (!response.ok) throw new Error('Network response was not ok');
+      
       const data = await response.json();
-      const groupedCitations = data.results.reduce((acc, doc) => {
-        const fileName = doc.metadata.file_name;
-        if (!acc[fileName]) {
-          acc[fileName] = {
-            fileName: fileName,
-            sourceUrl: doc.metadata.source, 
-            lastModified: doc.metadata.last_modified,
-            google_file_id: doc.metadata.google_file_id,
-            chunks: []
-          };
-        }
-        acc[fileName].chunks.push(doc);
-        return acc;
-      }, {});
-      setCitations(Object.values(groupedCitations));
-      const firstTextResult = data.results.find(doc => doc.metadata.content_type === 'text');
-      const botResponseText = firstTextResult?.page_content || "Found relevant content. See citations.";
-      const botMessage = { text: botResponseText, sender: 'bot' };
+
+      // For our current test, let's log the decomposed query to the browser's console
+      console.log("Decomposed Query from LLM:", data.decomposed_query);
+
+      // Now, we create the bot's response using the 'answer' field from the API
+      const botMessage = { text: data.answer, sender: 'bot' };
       setMessages(prev => [...prev, botMessage]);
+
+      // And finally, we check if there are any results to display as citations
+      if (data.results && data.results.length > 0) {
+        const groupedCitations = data.results.reduce((acc, doc) => {
+          const fileName = doc.metadata.file_name;
+          if (!acc[fileName]) {
+            acc[fileName] = {
+              fileName: fileName,
+              sourceUrl: doc.metadata.source, 
+              lastModified: doc.metadata.last_modified,
+              google_file_id: doc.metadata.google_file_id,
+              chunks: []
+            };
+          }
+          acc[fileName].chunks.push(doc);
+          return acc;
+        }, {});
+        setCitations(Object.values(groupedCitations));
+      } else {
+        // If no results, ensure the citation panel is empty
+        setCitations([]);
+      }
+
     } catch (error) {
       console.error('Error fetching data:', error);
-      const errorMessage = { text: "Sorry, something went wrong.", sender: 'bot' };
+      const errorMessage = { text: "Sorry, I encountered an error while processing your request.", sender: 'bot' };
       setMessages(prev => [...prev, errorMessage]);
     }
   };
