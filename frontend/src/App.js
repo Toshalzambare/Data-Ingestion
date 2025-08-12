@@ -30,6 +30,7 @@ function App() {
   // eslint-disable-next-line no-unused-vars
   const [activeTaskCount, setActiveTaskCount] = useState(0);
   const [activeFiles, setActiveFiles] = useState([]);
+  const [isFocusMode, setIsFocusMode] = useState(false);
 
   const messagesEndRef = useRef(null);
 
@@ -47,6 +48,12 @@ function App() {
 
   const removeFileFromFocus = (file) => {
     setActiveFiles(prev => prev.filter(f => (f.google_file_id || f.fileName) !== (file.google_file_id || file.fileName)));
+  };
+
+  const toggleFocusMode = () => {
+    setIsFocusMode(prev => !prev);
+    // Clear the chat for a clean slate when entering or exiting focus mode
+    setMessages([{ text: `Focus mode ${!isFocusMode ? 'activated' : 'deactivated'}.`, sender: 'bot' }]);
   };
   
   /*const handleStopSync = async () => {
@@ -80,7 +87,11 @@ function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // We now send the question in the new format
-        body: JSON.stringify({ question: input, chat_history: history }),
+        body: JSON.stringify({ 
+          question: input, 
+          chat_history: history,
+          active_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : [] 
+        }),
         credentials: 'include'
       });
 
@@ -315,6 +326,8 @@ function App() {
                 activeFiles={activeFiles}
                 onRemoveFile={removeFileFromFocus}
                 onClearAll={() => setActiveFiles([])}
+                isFocusMode={isFocusMode}         
+                onToggleFocusMode={toggleFocusMode}
               />
               <div className="chat-window">
                 <div className="messages">

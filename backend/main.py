@@ -33,7 +33,7 @@ import redis.asyncio as redis
 from sse_starlette.sse import EventSourceResponse
 import uuid
 from celery_worker import celery_app
-from retrieval import decompose_query_with_llm, search_knowledge_hub
+from retrieval import decompose_query_with_llm, search_knowledge_hub, answer_from_focused_files
 from llm_services import get_gemini_response 
 from ingest import publish_progress
 
@@ -884,38 +884,44 @@ def ask_question(
     if not user_email:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
 
-    print(f"--- Received question: '{request.question}' from user: {user_email} ---")
-    
-    if len(request.question.split()) < 4:
-        print("--- Short query detected, bypassing decomposition. ---")
-        decomposed_query = { "semantic_content": request.question, "metadata_filters": {} }
+    # --- NEW: ROUTING LOGIC ---
+    # This 'if' block is the core of our new router.
+    if request.active_files:
+        # --- PATH 1: FOCUS MODE ---
+        # If the user has files in their focus tray, we use the new direct RAG function.
+        response_data = answer_from_focused_files(
+            question=request.question,
+            chat_history=request.chat_history,
+            active_files=request.active_files,
+            user_email=user_email
+        )
     else:
+        # --- PATH 2: DISCOVERY MODE ---
+        # If the focus tray is empty, we use the original advanced search pipeline.
+        print(f"--- Received question: '{request.question}' from user: {user_email} ---")
+        
         decomposed_query = decompose_query_with_llm(request.question, request.chat_history)
-    print(f"--- Decomposed Query: {decomposed_query} ---")
-    
-    # --- FIX: Separate the text for embedding from the original query ---
-    # The original question is preserved for the re-ranker.
-    # The semantic content is used to create the vector.
-    semantic_text = decomposed_query.get("semantic_content", request.question)
-    query_vector = text_embedder_model.encode(semantic_text).tolist()
+        print(f"--- Decomposed Query: {decomposed_query} ---")
+        
+        semantic_text = decomposed_query.get("semantic_content", request.question)
+        query_vector = text_embedder_model.encode(semantic_text).tolist()
 
-    # 3. Retrieve chunks using our updated search function with the correct arguments
-    retrieved_chunks = search_knowledge_hub(
-        query_text_for_reranking=semantic_text, # <-- THE FIX IS HERE
-        query_vector=query_vector,
-        user_email=user_email,
-        metadata_filters=decomposed_query.get("metadata_filters", {})
-    )
-    print(f"--- Retrieved {len(retrieved_chunks)} chunks for user {user_email} after re-ranking. ---")
-    
-    # 4. Generate the final answer (no change here)
-    final_answer = generate_final_answer(request.question, request.chat_history, retrieved_chunks)
+        retrieved_chunks = search_knowledge_hub(
+            query_text_for_reranking=semantic_text,
+            query_vector=query_vector,
+            user_email=user_email,
+            metadata_filters=decomposed_query.get("metadata_filters", {})
+            # We don't pass active_files here because it's empty
+        )
+        print(f"--- Retrieved {len(retrieved_chunks)} chunks for user {user_email} after re-ranking. ---")
+        
+        final_answer = generate_final_answer(request.question, request.chat_history, retrieved_chunks)
 
-    # 5. Format and return the final response (no change here)
-    response_data = {
-        "answer": final_answer,
-        "results": [chunk.payload for chunk in retrieved_chunks]
-    }
+        response_data = {
+            "answer": final_answer,
+            "results": [chunk.payload for chunk in retrieved_chunks]
+        }
+    
     return response_data
 
 
