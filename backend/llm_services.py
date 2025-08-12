@@ -39,14 +39,16 @@ def get_gemini_response(prompt: str) -> str:
     Gets a response from the configured Google Gemini model.
     Used for high-quality reasoning tasks like RAG answers and query decomposition.
     """
-    if not gemini_model:
-        return "Error: Google API Key not configured."
-    try:
-        response = gemini_model.generate_content(prompt)
-        return response.text
-    except Exception as e:
-        print(f"An error occurred with the Gemini API: {e}")
-        return f"Error: Could not get a response from Gemini. Details: {e}"
+    # if not gemini_model:
+    #     return "Error: Google API Key not configured."
+    # try:
+    #     response = gemini_model.generate_content(prompt)
+    #     return response.text
+    # except Exception as e:
+    #     print(f"An error occurred with the Gemini API: {e}")
+    #     return f"Error: Could not get a response from Gemini. Details: {e}"
+
+    return get_ollama_response(prompt, is_json=True)
 
 def get_ollama_response(prompt: str, is_json: bool = False) -> str:
     """

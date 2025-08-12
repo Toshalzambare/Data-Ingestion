@@ -34,7 +34,7 @@ from sse_starlette.sse import EventSourceResponse
 import uuid
 from celery_worker import celery_app
 from retrieval import decompose_query_with_llm, search_knowledge_hub, answer_from_focused_files
-from llm_services import get_gemini_response 
+from llm_services import get_gemini_response,get_ollama_response
 from ingest import publish_progress
 
 load_dotenv()
@@ -149,6 +149,7 @@ def generate_final_answer(question: str, chat_history: list, context_chunks: lis
     """
     
     relevance_response = get_gemini_response(relevance_check_prompt)
+
     if "no" in relevance_response.lower():
         # If the LLM deems the context irrelevant, provide a smarter fallback message.
         return "I found some potentially related documents, but they don't contain a specific answer to your question."
