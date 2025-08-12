@@ -321,7 +321,7 @@ function App() {
       <div className="main-content-area">
         {activeView === 'chat' && currentUser && (
           <>
-            <div className="panel middle-panel">
+            <div className={`panel middle-panel ${isFocusMode ? 'full-width' : ''}`}>
               <FocusTray
                 activeFiles={activeFiles}
                 onRemoveFile={removeFileFromFocus}
@@ -343,46 +343,48 @@ function App() {
                 </div>
               </div>
             </div>
-            <div className="panel right-panel">
-              <div className="panel-header">
-                <h2>Citations</h2>
-                {citations.length > 0 && (
-                  <button onClick={handleClearCitations} className="button-clear" title="Clear Citations">✖</button>
-                )}
-              </div>
-              <div className="citations-area">
-                {citations.map((sourceGroup, index) => (
-                  <div key={index} className="source-card">
-                    <div className="source-card-header"> 
-                      <h4>{sourceGroup.fileName}</h4>
-                      <button onClick={() => addFileToFocus(sourceGroup)} className="button-pin" title="Add to Focus Context">📌</button>
-                    </div>
-                    <p><strong>Location:</strong> {sourceGroup.sourceUrl}</p>
-                    {sourceGroup.lastModified && (
-                      <p><strong>Modified:</strong> {new Date(sourceGroup.lastModified * 1000).toLocaleString()}</p>
-                    )}
-                    <p><strong>Found {sourceGroup.chunks.length} relevant results in this file.</strong></p>
-                    {sourceGroup.chunks.map((chunk, chunkIndex) => (
-                      <div key={chunkIndex} className="citation-chunk">
-                        {chunk.metadata.content_type === 'image' && (
-                          <img src={chunk.metadata.source} alt={chunk.metadata.file_name} className="citation-image" />
-                        )}
-                        {chunk.metadata.content_type === 'video' && (
-                          <p className="chunk-detail">↳ Found a matching video frame at number {chunk.metadata.frame}</p>
-                        )}
-                        {chunk.metadata.content_type === 'text' && (
-                           <p className="chunk-detail">↳ Found text: "{chunk.page_content}"</p>
-                        )}
+            {!isFocusMode && (
+              <div className="panel right-panel">
+                <div className="panel-header">
+                  <h2>Citations</h2>
+                  {citations.length > 0 && (
+                    <button onClick={handleClearCitations} className="button-clear" title="Clear Citations">✖</button>
+                  )}
+                </div>
+                <div className="citations-area">
+                  {citations.map((sourceGroup, index) => (
+                    <div key={index} className="source-card">
+                      <div className="source-card-header"> 
+                        <h4>{sourceGroup.fileName}</h4>
+                        <button onClick={() => addFileToFocus(sourceGroup)} className="button-pin" title="Add to Focus Context">📌</button>
                       </div>
-                    ))}
-                    <div className="button-group">
-                      <a href={sourceGroup.sourceUrl} target="_blank" rel="noopener noreferrer" className="button-secondary">Download</a>
-                      <button onClick={() => handleDeleteFromCitation(sourceGroup)} className="button-delete">Delete</button>
+                      <p><strong>Location:</strong> {sourceGroup.sourceUrl}</p>
+                      {sourceGroup.lastModified && (
+                        <p><strong>Modified:</strong> {new Date(sourceGroup.lastModified * 1000).toLocaleString()}</p>
+                      )}
+                      <p><strong>Found {sourceGroup.chunks.length} relevant results in this file.</strong></p>
+                      {sourceGroup.chunks.map((chunk, chunkIndex) => (
+                        <div key={chunkIndex} className="citation-chunk">
+                          {chunk.metadata.content_type === 'image' && (
+                            <img src={chunk.metadata.source} alt={chunk.metadata.file_name} className="citation-image" />
+                          )}
+                          {chunk.metadata.content_type === 'video' && (
+                            <p className="chunk-detail">↳ Found a matching video frame at number {chunk.metadata.frame}</p>
+                          )}
+                          {chunk.metadata.content_type === 'text' && (
+                            <p className="chunk-detail">↳ Found text: "{chunk.page_content}"</p>
+                          )}
+                        </div>
+                      ))}
+                      <div className="button-group">
+                        <a href={sourceGroup.sourceUrl} target="_blank" rel="noopener noreferrer" className="button-secondary">Download</a>
+                        <button onClick={() => handleDeleteFromCitation(sourceGroup)} className="button-delete">Delete</button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </>
         )}
         {activeView === 'connections' && currentUser && (

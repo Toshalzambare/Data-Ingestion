@@ -676,3 +676,7 @@ remove-pill-button:hover {
 .button-focus-toggle:hover {
   opacity: 0.9;
 }
+.middle-panel.full-width {
+  width: 100%;
+  border-right: none;
+}
