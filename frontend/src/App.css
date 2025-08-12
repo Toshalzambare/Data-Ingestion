@@ -559,3 +559,84 @@ h2, h3 {
     transform: rotate(360deg);
   }
 }
+
+.focus-tray {
+  padding: 8px 15px;
+  background-color: var(--item-background);
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.focus-tray.empty {
+  font-style: italic;
+  opacity: 0.6;
+  font-size: 14px;
+}
+.focus-tray-label {
+  font-weight: bold;
+  white-space: nowrap;
+}
+.focus-tray-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.focus-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background-color: var(--primary-color);
+  color: white;
+  padding: 4px 8px;
+  border-radius: 15px;
+  font-size: 13px;
+}
+.remove-pill-button {
+  background: none;
+  border: none;
+  color: white;
+  font-size: 16px;
+  cursor: pointer;
+  opacity: 0.7;
+  padding: 0;
+  line-height: 1;
+}
+.remove-pill-button:hover {
+  opacity: 1;
+}
+.button-clear-focus {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 3px 8px;
+  background: none;
+  border: 1px solid var(--border-color);
+  color: var(--text-color);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.button-clear-focus:hover {
+  border-color: var(--danger-color);
+  color: var(--danger-color);
+}
+
+.source-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.button-pin {
+  background: none;
+  border: none;
+  font-size: 20px;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.7;
+  transition: all 0.2s ease;
+}
+.button-pin:hover {
+  opacity: 1;
+  transform: scale(1.2);
+}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback  } from 'react';
 import './App.css';
+import FocusTray from './FocusTray';
 import ConnectionsDashboard from './ConnectionsDashboard';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
 
@@ -28,12 +29,24 @@ function App() {
   const [activeTaskId, setActiveTaskId] = useState(null);
   // eslint-disable-next-line no-unused-vars
   const [activeTaskCount, setActiveTaskCount] = useState(0);
+  const [activeFiles, setActiveFiles] = useState([]);
 
   const messagesEndRef = useRef(null);
 
   // --- Global Handlers & Functions ---
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const addFileToFocus = (file) => {
+    // Avoid adding duplicate files
+    if (!activeFiles.some(f => (f.google_file_id || f.fileName) === (file.google_file_id || file.fileName))) {
+      setActiveFiles(prev => [...prev, file]);
+    }
+  };
+
+  const removeFileFromFocus = (file) => {
+    setActiveFiles(prev => prev.filter(f => (f.google_file_id || f.fileName) !== (file.google_file_id || file.fileName)));
   };
   
   /*const handleStopSync = async () => {
@@ -62,11 +75,12 @@ function App() {
     setInput('');
 
     try {
+      const history = messages.slice(-4);
       const response = await fetch('http://localhost:8000/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // We now send the question in the new format
-        body: JSON.stringify({ question: input, chat_history: messages }),
+        body: JSON.stringify({ question: input, chat_history: history }),
         credentials: 'include'
       });
 
@@ -297,6 +311,11 @@ function App() {
         {activeView === 'chat' && currentUser && (
           <>
             <div className="panel middle-panel">
+              <FocusTray
+                activeFiles={activeFiles}
+                onRemoveFile={removeFileFromFocus}
+                onClearAll={() => setActiveFiles([])}
+              />
               <div className="chat-window">
                 <div className="messages">
                   {messages.map((msg, index) => (
@@ -321,7 +340,10 @@ function App() {
               <div className="citations-area">
                 {citations.map((sourceGroup, index) => (
                   <div key={index} className="source-card">
-                    <h4>{sourceGroup.fileName}</h4>
+                    <div className="source-card-header"> 
+                      <h4>{sourceGroup.fileName}</h4>
+                      <button onClick={() => addFileToFocus(sourceGroup)} className="button-pin" title="Add to Focus Context">📌</button>
+                    </div>
                     <p><strong>Location:</strong> {sourceGroup.sourceUrl}</p>
                     {sourceGroup.lastModified && (
                       <p><strong>Modified:</strong> {new Date(sourceGroup.lastModified * 1000).toLocaleString()}</p>
