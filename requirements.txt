@@ -1,0 +1,50 @@
+# === Python Project Dependencies ===
+
+# Core Web Framework
+fastapi
+uvicorn[standard]
+
+# Database and ORM
+sqlalchemy
+psycopg2-binary
+alembic
+
+# Asynchronous Task Queue
+celery
+redis
+
+# Authentication & Security
+python-jose[cryptography]
+google-auth-oauthlib
+cryptography
+
+# Vector DB & Object Storage
+qdrant-client
+minio
+
+# AI & Machine Learning
+google-generativeai
+openai-whisper
+torch
+torchvision
+torchaudio
+transformers
+sentence-transformers
+Pillow
+opencv-python
+
+# Data Ingestion & Parsing
+requests
+langchain
+langchain-community
+beautifulsoup4
+patool              # For archive file extraction (.zip, .rar)
+python-docx         # For .docx files
+openpyxl            # For .xlsx files
+python-pptx        # For .pptx files
+
+# Web & API Utilities
+sse-starlette
+gevent              # For running Celery on Windows
+python-dotenv
+python-multipart
