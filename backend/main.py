@@ -842,8 +842,8 @@ def get_user_tags(current_user: dict = Depends(get_google_credentials)):
 
     try:
         # 1. Build a filter to get all documents for only the current user
-        user_filter = models.Filter(
-            must=[models.FieldCondition(key="metadata.user_email", match=models.MatchValue(value=user_email))]
+        user_filter = rest.Filter(
+            must=[rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))]
         )
 
         # 2. Scroll through all points in the text collection for this user

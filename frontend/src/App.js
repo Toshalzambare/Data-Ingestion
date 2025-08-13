@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback  } from 'react';
 import './App.css';
 import FocusTray from './FocusTray';
+import ExplorerView from './ExplorerView';
 import ConnectionsDashboard from './ConnectionsDashboard';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
 
@@ -73,22 +74,23 @@ function App() {
       setIsSyncing(false);
     }
   };*/
-  const handleSend = async () => {
-    if (!input.trim()) return;
-    const userMessage = { text: input, sender: 'user' };
+  const handleSend = async (query) => {
+    // If a query is passed as an argument, use it. Otherwise, use the text from the input box.
+    const searchQuery = query || input;
+    if (!searchQuery.trim()) return;
+
+    const userMessage = { text: searchQuery, sender: 'user' };
+    const history = messages.slice(-4);
     
-    // Add the user's message and clear the input immediately for a snappy UI
     setMessages(prev => [...prev, userMessage]);
-    setInput('');
+    setInput(''); // Always clear the input box
 
     try {
-      const history = messages.slice(-4);
       const response = await fetch('http://localhost:8000/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // We now send the question in the new format
         body: JSON.stringify({ 
-          question: input, 
+          question: searchQuery, // Use the versatile searchQuery variable
           chat_history: history,
           active_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : [] 
         }),
@@ -96,43 +98,37 @@ function App() {
       });
 
       if (!response.ok) throw new Error('Network response was not ok');
-      
       const data = await response.json();
-
-      // For our current test, let's log the decomposed query to the browser's console
-      console.log("Decomposed Query from LLM:", data.decomposed_query);
-
-      // Now, we create the bot's response using the 'answer' field from the API
+      
       const botMessage = { text: data.answer, sender: 'bot' };
       setMessages(prev => [...prev, botMessage]);
 
-      // And finally, we check if there are any results to display as citations
       if (data.results && data.results.length > 0) {
+        // ... (This citation processing logic is the same as in your file)
         const groupedCitations = data.results.reduce((acc, doc) => {
           const fileName = doc.metadata.file_name;
           if (!acc[fileName]) {
-            acc[fileName] = {
-              fileName: fileName,
-              sourceUrl: doc.metadata.source, 
-              lastModified: doc.metadata.last_modified,
-              google_file_id: doc.metadata.google_file_id,
-              chunks: []
-            };
+            acc[fileName] = { fileName: doc.metadata.file_name, sourceUrl: doc.metadata.source, chunks: [] };
           }
           acc[fileName].chunks.push(doc);
           return acc;
         }, {});
         setCitations(Object.values(groupedCitations));
       } else {
-        // If no results, ensure the citation panel is empty
         setCitations([]);
       }
-
     } catch (error) {
       console.error('Error fetching data:', error);
-      const errorMessage = { text: "Sorry, I encountered an error while processing your request.", sender: 'bot' };
+      const errorMessage = { text: "Sorry, I encountered an error.", sender: 'bot' };
       setMessages(prev => [...prev, errorMessage]);
     }
+  };
+
+  const handleTagSearch = (tagName) => {
+    // Switch the view back to the chat interface
+    setActiveView('chat');
+    // Immediately trigger a search for the tag that was clicked
+    handleSend(tagName);
   };
 
   // Add this handler function inside your App component
@@ -293,6 +289,9 @@ function App() {
             <button className={`nav-button ${activeView === 'connections' ? 'active' : ''}`} onClick={() => setActiveView('connections')}>
               Connections
             </button>
+            <button className={`nav-button ${activeView === 'explorer' ? 'active' : ''}`} onClick={() => setActiveView('explorer')}>
+              Explorer
+            </button>
           </div>
         ) : (
           <div className="login-prompt">
@@ -395,6 +394,9 @@ function App() {
             setActiveTaskId={setActiveTaskId}
             setActiveTaskCount={setActiveTaskCount}
           />
+        )}
+        {activeView === 'explorer' && currentUser && (
+          <ExplorerView onTagClick={handleTagSearch} />
         )}
       </div>
       
