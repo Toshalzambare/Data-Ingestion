@@ -48,3 +48,4 @@ sse-starlette
 gevent              # For running Celery on Windows
 python-dotenv
 python-multipart
+pypdf
