@@ -1,0 +1,833 @@
+/* Define color variables for both themes */
+body {
+  --text-color: white;
+  --background-color: #1a1a1a;
+  --panel-background: #242424;
+  --middle-panel-background: #282c34;
+  --item-background: #3c4049;
+  --item-alt-background: #4a4e57;
+  --border-color: #444;
+  --primary-color: #007bff;
+  --primary-hover-color: #0056b3;
+  --danger-color: #dc3545;
+  --danger-hover-color: #c82333;
+  --user-message-background: #007bff;
+}
+
+body.light {
+  --text-color: #212529;
+  --background-color: #f8f9fa;
+  --panel-background: #ffffff;
+  --middle-panel-background: #fdfdfd;
+  --item-background: #e9ecef;
+  --item-alt-background: #dee2e6;
+  --border-color: #dee2e6;
+  --primary-color: #007bff;
+  --primary-hover-color: #0069d9;
+  --danger-color: #dc3545;
+  --danger-hover-color: #c82333;
+  --user-message-background: #007bff;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  background-color: var(--background-color);
+  color: var(--text-color);
+  transition: background-color 0.3s, color 0.3s;
+}
+
+.App {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+}
+
+.panel {
+  height: 100%;
+  padding: 20px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  transition: background-color 0.3s;
+}
+
+.left-panel {
+  width: 25%;
+  min-width: 280px; /* Set a minimum width */
+  background-color: var(--panel-background);
+  border-right: 1px solid var(--border-color);
+  overflow-y: auto;
+}
+
+.main-content-area {
+  width: 80%;
+  display: flex;
+  height: 100%;
+}
+
+.main-content-area .middle-panel {
+  width: 70%;
+  border-right: 1px solid var(--border-color);
+}
+.main-content-area .right-panel {
+  width: 30%;
+}
+
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 10px;
+  margin-bottom: 20px;
+}
+
+h2, h3 {
+  margin: 0;
+  border: none;
+  padding: 0;
+}
+
+/* --- Button Styles --- */
+.button-primary {
+  padding: 10px 15px;
+  font-size: 14px;
+  font-weight: bold;
+  border: none;
+  background-color: var(--primary-color);
+  color: white;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+  width: 100%;
+}
+.button-primary:hover {
+  background-color: var(--primary-hover-color);
+}
+
+.button-secondary {
+  flex-grow: 1;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--primary-color);
+  background-color: transparent;
+  border: 1px solid var(--primary-color);
+  border-radius: 5px;
+  cursor: pointer;
+  text-decoration: none;
+  text-align: center;
+  transition: background-color 0.2s, color 0.2s;
+}
+.button-secondary:hover {
+  background-color: var(--primary-color);
+  color: white;
+}
+
+.button-delete {
+  flex-grow: 1;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--danger-color);
+  background-color: transparent;
+  border: 1px solid var(--danger-color);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+.button-delete:hover {
+  background-color: var(--danger-color);
+  color: white;
+}
+
+.button-delete-small {
+  background-color: transparent;
+  border: 1px solid var(--danger-color);
+  color: var(--danger-color);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 3px 8px;
+  margin-left: 10px;
+  border-radius: 5px;
+}
+.button-delete-small:hover {
+  background-color: var(--danger-color);
+  color: white;
+}
+
+.button-clear {
+  padding: 10px;
+  font-size: 16px;
+  border: 1px solid var(--border-color);
+  background-color: transparent;
+  color: var(--text-color);
+  border-radius: 8px;
+  cursor: pointer;
+  line-height: 1;
+}
+.button-clear:hover {
+  background-color: var(--danger-color);
+  color: white;
+  border-color: var(--danger-color);
+}
+
+.input-area .button-clear {
+  margin-right: 10px;
+}
+
+/* --- Left Panel Specifics --- */
+.navigation {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.nav-button {
+  width: 100%;
+  padding: 12px;
+  font-size: 16px;
+  font-weight: bold;
+  text-align: left;
+  background-color: var(--item-background);
+  color: var(--text-color);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.nav-button:hover {
+  background-color: var(--item-alt-background);
+}
+
+.nav-button.active {
+  background-color: var(--primary-color);
+  border-color: var(--primary-hover-color);
+  color: white;
+}
+
+.login-prompt {
+  padding: 20px;
+  text-align: center;
+  margin-top: 20px;
+  background-color: var(--item-background);
+  border-radius: 8px;
+}
+
+/* --- Connections Dashboard --- */
+.connections-dashboard {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 20px;
+  box-sizing: border-box;
+}
+
+.dashboard-column {
+  width: 50%;
+  background-color: var(--middle-panel-background);
+  border-radius: 8px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  overflow: hidden; /* Allow internal scrolling */
+}
+
+.upload-area {
+  border: 2px dashed var(--border-color);
+  border-radius: 8px;
+  padding: 20px;
+  text-align: center;
+}
+.upload-area p {
+  margin-top: 10px;
+  color: #aaa;
+  font-size: 14px;
+}
+.upload-area.dragging {
+  border-color: #007bff;
+  background-color: #2a3a50;
+}
+
+.url-ingest-area {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.url-ingest-area input {
+  padding: 10px;
+  font-size: 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background-color: var(--item-alt-background);
+  color: var(--text-color);
+}
+
+.source-list {
+  flex-grow: 1;
+  overflow-y: auto;
+}
+.source-list-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background-color: var(--item-background);
+  padding: 10px;
+  border-radius: 5px;
+  margin-bottom: 10px;
+  word-break: break-word;
+}
+
+.sources-toggle-button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  background: none;
+  border: none;
+  color: var(--text-color);
+  font-size: 16px;
+  font-weight: bold;
+  padding: 0 5px 10px 5px;
+  cursor: pointer;
+  flex-shrink: 0; /* Prevent button from shrinking */
+}
+
+.arrow {
+  border: solid var(--text-color);
+  border-width: 0 2px 2px 0;
+  display: inline-block;
+  padding: 3px;
+  transition: transform 0.2s ease-in-out;
+}
+.arrow.right { transform: rotate(-45deg); }
+.arrow.down { transform: rotate(45deg); }
+
+.synced-sources-list.full-height {
+  flex-grow: 1;
+  overflow-y: auto;
+  max-height: none;
+}
+
+.synced-list-item, .synced-list-item-empty {
+  background-color: var(--item-background);
+  padding: 8px 10px;
+  border-radius: 5px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  word-break: break-word;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.synced-list-item-empty {
+  opacity: 0.6;
+  font-style: italic;
+}
+.synced-list-item.synced { color: #28a745; }
+.synced-list-item.not-synced { color: #dc3545; }
+.file-icon { font-size: 16px; }
+
+/* --- File Node Tree --- */
+.file-node { width: 100%; }
+.file-name {
+  flex-grow: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-children { padding-left: 20px; }
+.file-actions { margin-left: auto; }
+.action-button {
+  border: 1px solid var(--border-color);
+  background-color: var(--item-alt-background);
+  color: var(--text-color);
+  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.action-button.ingest { color: #28a745; border-color: #28a745; }
+.action-button.desync { color: #dc3545; border-color: #dc3545; }
+.loading-text { padding: 8px 10px; font-style: italic; opacity: 0.7; }
+
+/* --- Chat & Citations --- */
+.chat-window { display: flex; flex-direction: column; flex-grow: 1; overflow: hidden; }
+.messages { flex-grow: 1; overflow-y: auto; padding: 10px; border: 1px solid var(--border-color); border-radius: 8px; background-color: var(--item-background); display: flex; flex-direction: column; }
+.message { margin-bottom: 15px; display: flex; max-width: 85%; }
+.message p { margin: 0; padding: 10px 15px; border-radius: 18px; word-wrap: break-word; overflow-wrap: break-word; white-space: pre-wrap; }
+.message.bot { justify-content: flex-start; }
+.message.bot p { background-color: var(--item-alt-background); }
+.message.user { justify-content: flex-end; align-self: flex-end; }
+.message.user p { background-color: var(--user-message-background); color: white; }
+.input-area { display: flex; padding-top: 20px; }
+.input-area input { flex-grow: 1; padding: 10px; font-size: 16px; border: 1px solid var(--border-color); border-radius: 8px; background-color: var(--item-alt-background); color: var(--text-color); }
+.input-area .button-primary { margin-left: 10px; width: auto; }
+.citations-area { flex-grow: 1; overflow-y: auto; }
+.source-card { background-color: var(--item-background); border: 1px solid var(--border-color); border-radius: 8px; padding: 15px; margin-bottom: 15px; word-break: break-word; }
+.source-card h4 { margin-top: 0; margin-bottom: 10px; color: var(--primary-color); }
+.source-card p { margin: 0 0 10px 0; font-size: 14px; }
+.source-card .button-group { display: flex; gap: 10px; margin-top: 10px; }
+.citation-image { width: 100%; height: auto; border-radius: 5px; margin-bottom: 10px; }
+.citation-chunk { border-top: 1px solid var(--border-color); margin-top: 10px; padding-top: 10px; }
+.chunk-detail { font-size: 13px !important; color: var(--text-color); opacity: 0.8; margin: 0 !important; white-space: pre-wrap; word-break: break-word; }
+
+/* --- Profile Popup --- */
+.profile-container { position: relative; }
+.profile-button { background: none; border: none; cursor: pointer; padding: 0; border-radius: 50%; }
+.profile-button img { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--primary-color); }
+.profile-popup { position: absolute; top: 70px; right: 20px; width: 250px; background-color: var(--panel-background); border: 1px solid var(--border-color); border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2); padding: 15px; z-index: 100; display: flex; flex-direction: column; gap: 15px; }
+.popup-header { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--border-color); padding-bottom: 15px; }
+.popup-header img { width: 40px; height: 40px; border-radius: 50%; }
+.popup-user-info { display: flex; flex-direction: column; }
+.popup-user-info strong { font-weight: bold; }
+.popup-user-info span { font-size: 12px; opacity: 0.8; word-break: break-all; }
+.profile-popup .button-delete { width: 100%; }
+
+/* --- Progress Bar --- */
+.progress-container { padding: 10px; border-top: 1px solid var(--border-color); margin-top: auto; }
+.progress-message { font-size: 12px; opacity: 0.8; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.progress-bar-outer { width: 100%; height: 20px; background-color: var(--item-background); border-radius: 10px; overflow: hidden; }
+.progress-bar-inner { height: 100%; background-color: var(--primary-color); color: white; text-align: center; font-size: 12px; line-height: 20px; border-radius: 10px; transition: width 0.3s ease-in-out; }
+
+/* --- Settings View --- */
+.dashboard-tabs { display: flex; border-bottom: 1px solid var(--border-color); margin-bottom: 20px; }
+.tab-button { padding: 10px 20px; cursor: pointer; background: none; border: none; color: var(--text-color); opacity: 0.7; font-size: 16px; border-bottom: 3px solid transparent; }
+.tab-button.active { opacity: 1; border-bottom: 3px solid var(--primary-color); }
+.dashboard-content {
+  display: flex;
+  gap: 20px;
+  flex-grow: 1; /* <-- This tells it to fill the remaining vertical space */
+  overflow: hidden; /* This prevents content from spilling out */
+}
+.settings-view { width: 100%; padding: 10px; }
+.settings-view p { opacity: 0.8; margin-bottom: 20px; }
+.add-rule-form { display: flex; gap: 10px; margin-bottom: 30px; }
+.add-rule-form select, .add-rule-form input { padding: 10px; font-size: 14px; border: 1px solid var(--border-color); border-radius: 8px; background-color: var(--item-alt-background); color: var(--text-color); }
+.add-rule-form input { flex-grow: 1; }
+.add-rule-form button { width: 45px; }
+.rules-display { display: flex; gap: 20px; }
+.rule-column { width: 50%; }
+.rule-list { list-style: none; padding: 0; margin: 0; }
+.rule-list li { display: flex; justify-content: space-between; align-items: center; background-color: var(--item-background); padding: 10px; border-radius: 5px; margin-bottom: 10px; word-break: break-word; }
+
+
+
+.progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+}
+
+.button-stop-sync {
+  background: none;
+  border: 1px solid var(--danger-color);
+  color: var(--danger-color);
+  font-size: 12px;
+  font-weight: bold;
+  border-radius: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.button-stop-sync:hover {
+  background-color: var(--danger-color);
+  color: white;
+}
+
+.drive-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 15px; /* Add some space between the header and the list/button */
+}
+
+/* Make the toggle button take up the available space */
+.drive-header .sources-toggle-button {
+  flex-grow: 1;
+  padding: 0 5px 0 0; /* Adjust padding since it's inside a flex container now */
+}
+
+/* Style for the new, smaller re-sync button */
+.button-resync {
+  background: none;
+  border: 1px solid var(--border-color);
+  color: var(--text-color);
+  font-size: 16px;
+  border-radius: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  margin-left: 10px; /* Space between title and button */
+  flex-shrink: 0; /* Prevent the button from shrinking */
+  transition: all 0.2s ease;
+}
+
+.button-resync:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+  transform: rotate(180deg);
+}
+
+.drive-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 15px;
+}
+
+/* The title on the left */
+.drive-header-title {
+  color: var(--text-color);
+  font-size: 16px;
+  font-weight: bold;
+}
+
+/* A new container for the buttons on the right */
+.drive-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px; /* Adds a small space between the two buttons */
+}
+
+/* A shared base style for our small icon buttons */
+.button-resync,
+.button-toggle-drive {
+  background: none;
+  border: 1px solid var(--border-color);
+  color: var(--text-color);
+  font-size: 16px;
+  border-radius: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+}
+
+/* Hover effect for both buttons */
+.button-resync:hover,
+.button-toggle-drive:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+/* Specific animation for the re-sync button */
+.button-resync:hover {
+  transform: rotate(180deg);
+}
+
+/* Add these new styles to the end of App.css */
+
+.action-button {
+  border: none;
+  background-color: transparent;
+  cursor: pointer;
+  font-size: 16px;
+  padding: 0 4px;
+  opacity: 0.7;
+  transition: opacity 0.2s, transform 0.2s;
+}
+.action-button:hover {
+  opacity: 1;
+  transform: scale(1.2);
+}
+
+.action-loader {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-color);
+  border-top-color: var(--primary-color);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin: 0 4px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.focus-tray {
+  padding: 8px 15px;
+  background-color: var(--item-background);
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.focus-tray.empty {
+  font-style: italic;
+  opacity: 0.6;
+  font-size: 14px;
+}
+.focus-tray-label {
+  font-weight: bold;
+  white-space: nowrap;
+}
+.focus-tray-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.focus-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background-color: var(--primary-color);
+  color: white;
+  padding: 4px 8px;
+  border-radius: 15px;
+  font-size: 13px;
+}
+.remove-pill-button {
+  background: none;
+  border: none;
+  color: white;
+  font-size: 16px;
+  cursor: pointer;
+  opacity: 0.7;
+  padding: 0;
+  line-height: 1;
+}
+remove-pill-button:hover {
+  opacity: 1;
+}
+
+/* This button is now positioned next to the label */
+.button-clear-focus {
+  font-size: 12px;
+  padding: 3px 8px;
+  background: none;
+  border: 1px solid var(--border-color);
+  color: var(--text-color);
+  border-radius: 5px;
+  cursor: pointer;
+  margin-left: 10px; /* Add space between label and button */
+}
+
+.button-clear-focus:hover {
+  border-color: var(--danger-color);
+  color: var(--danger-color);
+}
+
+.source-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.button-pin {
+  background: none;
+  border: none;
+  font-size: 20px;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.7;
+  transition: all 0.2s ease;
+}
+.button-pin:hover {
+  opacity: 1;
+  transform: scale(1.2);
+}
+
+.focus-pill button[disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.button-clear-focus[disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.button-focus-toggle {
+  margin-left: auto; 
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: bold;
+  border: 1px solid var(--primary-color);
+  background-color: var(--primary-color);
+  color: white;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.button-focus-toggle.active {
+  background-color: transparent;
+  color: var(--primary-color);
+}
+
+.button-focus-toggle:hover {
+  opacity: 0.9;
+}
+.middle-panel.full-width {
+  width: 100%;
+  border-right: none;
+}
+
+
+/* Add these new styles to the end of App.css */
+
+.explorer-view {
+  padding: 20px;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.explorer-view h2 {
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 10px;
+}
+
+.explorer-view p {
+  opacity: 0.8;
+  margin-bottom: 30px;
+}
+
+.tag-group {
+  margin-bottom: 30px;
+}
+
+.tag-group h3 {
+  margin-bottom: 15px;
+}
+
+.tag-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tag-button {
+  padding: 8px 15px;
+  font-size: 14px;
+  border: 1px solid var(--border-color);
+  background-color: var(--item-background);
+  color: var(--text-color);
+  border-radius: 20px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.tag-button:hover {
+  background-color: var(--primary-color);
+  border-color: var(--primary-color);
+  color: white;
+  transform: translateY(-2px);
+}
+
+.no-tags-message {
+  font-style: italic;
+  opacity: 0.6;
+}
+
+/* Make the main view a flex container that takes up all available height */
+.email-explorer-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden; /* Prevent the whole page from scrolling */
+}
+
+.email-explorer-header,
+.email-category-filters,
+.pagination-controls {
+  flex-shrink: 0; /* Prevent these sections from shrinking */
+}
+
+/* This is the key for scrolling. It will grow to fill available space and scroll internally. */
+.email-list {
+  flex-grow: 1;
+  overflow-y: auto; /* Enable vertical scrolling ONLY when needed */
+  border-top: 1px solid #333;
+  border-bottom: 1px solid #333;
+}
+
+
+/* --- Email Item Styling (Bootstrap-like) --- */
+
+.email-node-item, .thread-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 15px;
+  border-bottom: 1px solid #333; /* Separator for each email */
+  transition: background-color 0.2s ease-in-out;
+}
+
+.email-node-item:hover, .thread-header:hover {
+  background-color: #2a2a2e; /* Subtle hover effect */
+  cursor: pointer;
+}
+
+.email-details {
+  display: flex;
+  flex-direction: column; /* Stack sender, subject, and snippet vertically */
+  gap: 2px;
+  overflow: hidden; /* Prevent long text from breaking the layout */
+  margin-right: 15px;
+}
+
+.email-sender {
+  font-weight: bold;
+  color: #e0e0e0;
+  white-space: nowrap;
+}
+
+.email-subject {
+  color: #c0c0c0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis; /* Add '...' for long subjects */
+}
+
+.email-snippet {
+  font-size: 0.85em;
+  color: #888;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis; /* Add '...' for long snippets */
+}
+
+.email-item-actions {
+  flex-shrink: 0; /* Prevent action buttons from wrapping */
+}
+
+
+.email-thread-node {
+  border-bottom: 1px solid #444; /* Thicker border for whole threads */
+}
+
+.thread-toggle {
+  background: #333;
+  border: 1px solid #555;
+  color: #eee;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  margin-left: 10px;
+}
+
+.thread-children {
+  margin-left: 25px; /* Indent replies in a thread */
+  border-left: 2px solid #4a4a50;
+  padding-left: 10px;
+}

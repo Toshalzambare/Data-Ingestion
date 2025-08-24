@@ -1,0 +1,479 @@
+import os
+import uuid
+import tempfile
+import re
+from urllib.parse import urlparse, unquote
+import requests
+import patoolib
+from bs4 import BeautifulSoup
+import whisper
+import torch
+import cv2
+from PIL import Image
+import io
+import redis as sync_redis
+import json
+
+from transformers import CLIPProcessor, CLIPModel
+from sentence_transformers import SentenceTransformer
+from langchain.docstore.document import Document
+from langchain_community.document_loaders import (
+    PyPDFLoader, TextLoader, Docx2txtLoader, UnstructuredExcelLoader, 
+    UnstructuredPowerPointLoader, CSVLoader, UnstructuredFileLoader,
+    UnstructuredEPubLoader,NotebookLoader
+)
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+from minio import Minio
+import qdrant_client
+from qdrant_client.http import models as rest
+
+from database import SessionLocal
+from models import User
+import json
+from llm_services import get_ollama_response
+from gmail_services import get_email_content,get_all_message_ids
+
+
+# --- Constants for File Extensions ---
+PLAIN_TEXT_EXTENSIONS = {
+    ".txt", ".md", ".py", ".js", ".css", ".html", ".sh", ".bat", ".json", 
+    ".xml", ".yaml", ".yml", ".sql", ".log", ".ini", ".cfg", ".go", ".java",
+    ".c", ".cpp", ".cs", ".rb", ".php", ".swift", ".kt", ".ts", ".pl", ".lua", ".r"
+}
+DOCUMENT_EXTENSIONS = {
+    ".pdf", ".docx", ".doc", ".rtf", ".odt", ".epub", ".ppt", ".pptx", 
+    ".xls", ".xlsx", ".csv",".ipynb"
+}
+ARCHIVE_EXTENSIONS = {
+    ".zip", ".rar", ".7z", ".tar", ".gz"
+}
+
+# --- CLIENTS & MODELS ---
+TEXT_COLLECTION_NAME = "sources_text"
+MEDIA_COLLECTION_NAME = "sources_media"
+
+text_embedder_model = SentenceTransformer('all-MiniLM-L6-v2')
+clip_model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
+clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+
+minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
+qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
+sync_redis_client = sync_redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
+
+
+def extract_metadata_with_llm(document_text: str) -> dict:
+    """
+    Uses a local LLM to extract structured metadata from a document's text.
+    """
+    # We use a slice of the text to keep the prompt efficient
+    text_slice = document_text[:4000]
+
+    # This prompt is engineered to force the LLM to return only JSON
+    prompt = f"""
+    You are an expert data analyst. Analyze the following document text and extract key metadata entities.
+    The possible entities are 'Authors', 'ProjectNames', and 'KeyTopics'.
+    Return ONLY a valid JSON object with these keys. The value for each key must be a list of strings.
+    If an entity is not found, return an empty list for that key. Do not add any commentary before or after the JSON.
+
+    Example Output:
+    {{"Authors": ["John Doe", "Jane Smith"], "ProjectNames": ["Project Phoenix"], "KeyTopics": ["Q3 Budget", "Marketing Strategy"]}}
+
+    Document Text to Analyze:
+    ---
+    {text_slice}
+    ---
+    JSON Output:
+    """
+
+    try:
+        # Call our new Ollama service, specifying we expect a JSON response
+        response_str = get_ollama_response(prompt, is_json=True)
+        # Safely parse the JSON string into a Python dictionary
+        return json.loads(response_str)
+    except Exception as e:
+        print(f"!!!!!! ERROR parsing LLM metadata response: {e} !!!!!!")
+        # Return a default empty structure on failure
+        return {"Authors": [], "ProjectNames": [], "KeyTopics": []}
+
+
+
+def check_for_cancellation(user_email: str, db: SessionLocal) -> bool:
+    """Checks the database to see if the user has requested cancellation."""
+    user = db.query(User).filter(User.email == user_email).first()
+    # Also check if status was reset to idle by another process
+    if user and user.sync_status == 'cancelling':
+        print(f"--- Cancellation detected for user {user_email}. Aborting task. ---")
+        if user.sync_status == 'cancelling':
+             publish_progress(user_email, 100, "Processing cancelled.", is_done=True, event="refresh_ui")
+        return True
+    return False
+
+def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False, event: str | None = None):
+    channel = f"progress:{user_email}"
+    data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event": event})
+    sync_redis_client.publish(channel, data)
+
+def process_archive(file_path: str, user_email: str):
+    with tempfile.TemporaryDirectory() as temp_dir:
+        print(f"--- Extracting archive: {os.path.basename(file_path)} to {temp_dir} ---")
+        try:
+            patoolib.extract_archive(file_path, outdir=temp_dir)
+            for root, _, files in os.walk(temp_dir):
+                for name in files:
+                    extracted_file_path = os.path.join(root, name)
+                    ingest_file(extracted_file_path, user_email)
+        except patoolib.util.PatoolError as e:
+            print(f"!!!!!! ERROR extracting archive {os.path.basename(file_path)}: {e} !!!!!!")
+
+
+def get_image_embedding(pil_image):
+    inputs = clip_processor(images=pil_image, return_tensors="pt")
+    with torch.no_grad():
+        outputs = clip_model.get_image_features(**inputs)
+    return outputs[0].numpy().tolist()
+
+def extract_key_frames(video_path, frame_interval=30):
+    cap = cv2.VideoCapture(video_path)
+    frames = []
+    i = 0
+    while cap.isOpened():
+        ret, frame = cap.read()
+        if not ret: break
+        if i % frame_interval == 0:
+            img = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            frames.append({"frame_number": i, "image": img})
+        i += 1
+    cap.release()
+    return frames
+
+def process_text_based_file(file_path):
+    file_ext = os.path.splitext(os.path.basename(file_path).lower())[1]
+    if file_ext in PLAIN_TEXT_EXTENSIONS:
+        loader = TextLoader(file_path, encoding='utf-8')
+    elif file_ext == ".pdf":
+        loader = PyPDFLoader(file_path)
+    elif file_ext in [".doc", ".docx"]:
+        loader = Docx2txtLoader(file_path)
+    elif file_ext in [".ppt", ".pptx"]:
+        loader = UnstructuredPowerPointLoader(file_path)
+    elif file_ext in [".xls", ".xlsx"]:
+        loader = UnstructuredExcelLoader(file_path)
+    elif file_ext == ".csv":
+        loader = CSVLoader(file_path)
+    elif file_ext == ".epub":
+        loader = UnstructuredEPubLoader(file_path)
+    elif file_ext == ".ipynb":
+        loader = NotebookLoader(file_path, include_outputs=True, remove_newline=True)
+    else:
+        loader = UnstructuredFileLoader(file_path)
+    return loader.load()
+
+def process_audio(file_path):
+    try:
+        model = whisper.load_model("base")
+        result = model.transcribe(file_path, fp16=False)
+        text = result.get("text", "").strip()
+        return [Document(page_content=text)] if text else []
+    except Exception as e:
+        print(f"!!!!!! AN ERROR OCCURRED IN process_audio: {e} !!!!!!")
+        return []
+
+def store_text_vectors(docs, source_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, extracted_metadata: dict | None = None, parent_email_id: str | None = None):
+    text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
+    chunked_docs = text_splitter.split_documents(docs)
+    if not chunked_docs: return
+    vectors = text_embedder_model.encode([doc.page_content for doc in chunked_docs]).tolist()
+    base_metadata = extracted_metadata or {}
+    payloads = [{
+        "page_content": doc.page_content, 
+        # Update the metadata payload creation
+        "metadata": {
+            "source": source_url, 
+            "file_name": source_name,
+            "google_file_id": google_file_id, 
+            "user_email": user_email,
+            "chunk_id": i, 
+            "content_type": "text", 
+            "last_modified": last_modified,
+            "parent_email_id": parent_email_id,
+            **base_metadata  # <-- ADD THIS LINE to unpack the new metadata
+        }
+    } for i, doc in enumerate(chunked_docs)]
+    qdrant_client_instance.upsert(collection_name=TEXT_COLLECTION_NAME, points=rest.Batch(ids=[str(uuid.uuid4()) for _ in payloads], vectors=vectors, payloads=payloads), wait=True)
+    print(f"Stored {len(chunked_docs)} text vectors for {source_name}")
+
+def store_media_vectors(file_path, file_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None):
+    file_ext = os.path.splitext(file_name.lower())[1]
+    if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
+        pil_image = None
+        if file_ext == ".svg":
+            try:
+                from cairosvg import svg2png
+                png_bytes = io.BytesIO()
+                svg2png(url=file_path, write_to=png_bytes)
+                png_bytes.seek(0)
+                pil_image = Image.open(png_bytes).convert("RGB")
+            except Exception as e:
+                print(f"!!!!!! ERROR converting SVG {file_name}: {e} !!!!!!")
+                return
+        else:
+            try:
+                pil_image = Image.open(file_path).convert("RGB")
+            except Exception as e:
+                print(f"!!!!!! ERROR opening image {file_name}: {e} !!!!!!")
+                return
+        if pil_image:
+            vector = get_image_embedding(pil_image)
+            payload = {"metadata": {"source": source_url, "file_name": file_name,"google_file_id": google_file_id, "user_email": user_email, "content_type": "image", "last_modified": last_modified, "parent_email_id": parent_email_id}}
+            qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=[rest.PointStruct(id=str(uuid.uuid5(uuid.NAMESPACE_URL, file_name)), vector=vector, payload=payload)], wait=True)
+            print(f"Stored image vector for {file_name}")
+
+    elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
+        frames = extract_key_frames(file_path)
+        points = []
+        for frame_data in frames:
+            vector = get_image_embedding(frame_data["image"])
+            payload = {"metadata": {"source": source_url, "file_name": file_name,"google_file_id": google_file_id, "user_email": user_email, "content_type": "video", "frame": frame_data["frame_number"], "last_modified": last_modified, "parent_email_id": parent_email_id}}
+            points.append(rest.PointStruct(id=str(uuid.uuid4()), vector=vector, payload=payload))
+        if points:
+            qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=points, wait=True)
+        print(f"Stored {len(frames)} video frame vectors for {file_name}")
+
+def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None):
+    db = SessionLocal()
+    try:
+        if check_for_cancellation(user_email, db): return
+        file_name = os.path.basename(file_path)
+        print(f"--- Starting ingestion for: {file_name} by user: {user_email} ---")
+        is_manual_upload = not google_file_id
+        
+        # --- ADDED: Publish starting progress for manual uploads ---
+        if is_manual_upload and not file_name.startswith('downloaded_file'):
+            publish_progress(user_email, 25, f"Processing: {file_name}", is_done=False)
+
+        file_ext = os.path.splitext(file_name.lower())[1]
+        
+        if file_ext in ARCHIVE_EXTENSIONS:
+            process_archive(file_path, user_email)
+            return
+
+        minio_object_name = f"{user_email}/{file_name}"
+        bucket_name = "documents"
+        minio_client.fput_object(bucket_name, minio_object_name, file_path)
+        source_url = f"http://localhost:9000/{bucket_name}/{minio_object_name}"
+        last_modified = os.path.getmtime(file_path)
+        
+        if check_for_cancellation(user_email, db): return
+
+        for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
+            qdrant_client_instance.delete(
+                collection_name=coll_name,
+                points_selector=rest.FilterSelector(filter=rest.Filter(must=[
+                    rest.FieldCondition(key="metadata.file_name", match=rest.MatchValue(value=file_name)),
+                    rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
+                ]))
+            )
+
+        if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
+            if check_for_cancellation(user_email, db): return
+            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
+        elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
+            if check_for_cancellation(user_email, db): return
+            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
+            documents = process_audio(file_path)
+            if documents:
+                full_transcript = " ".join([doc.page_content for doc in documents])
+                print(f"--- Extracting metadata from video transcript: {file_name} ---")
+                extracted_metadata = extract_metadata_with_llm(full_transcript)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata)
+        elif file_ext in {".mp3", ".wav", ".m4a"}:
+            if check_for_cancellation(user_email, db): return
+            documents = process_audio(file_path)
+            if documents:
+                full_transcript = " ".join([doc.page_content for doc in documents])
+                print(f"--- Extracting metadata from audio transcript: {file_name} ---")
+                extracted_metadata = extract_metadata_with_llm(full_transcript)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata)
+        elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
+            if check_for_cancellation(user_email, db): return
+            documents = process_text_based_file(file_path)
+            if not documents:
+                print(f"--- File is empty or unreadable, aborting ingestion: {file_name} ---")
+                # Clean up the empty file from Minio storage
+                minio_object_name = f"{user_email}/{file_name}"
+                minio_client.remove_object("documents", minio_object_name)
+                
+                # Send a specific error message to the user via the progress stream
+                publish_progress(user_email, 100, f"Error: '{file_name}' is empty or unreadable.", is_done=True, event="refresh_ui")
+                
+                # Exit the function early and close the database session
+                db.close()
+                return 
+            # --- ADD THIS NEW LOGIC BLOCK ---
+            # 1. Combine the text for metadata extraction.
+            full_text = " ".join([doc.page_content for doc in documents])
+            
+            # 2. Call our new LLM-powered extractor.
+            print(f"--- Extracting metadata from {file_name} with local LLM... ---")
+            extracted_metadata = extract_metadata_with_llm(full_text)
+            # --- END OF NEW LOGIC BLOCK ---
+            if documents:
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id,extracted_metadata=extracted_metadata,parent_email_id=parent_email_id)
+        else:
+            print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")
+        
+        # --- ADDED: Publish completion progress for manual uploads ---
+        if is_manual_upload:
+            publish_progress(user_email, 100, f"'{file_name}' is ready.", is_done=True, event="refresh_ui")
+
+    except Exception as e:
+        print(f"!!!!!! A CRITICAL ERROR occurred in ingest_file for {file_path}: {e} !!!!!!")
+        # --- ADDED: Publish error progress ---
+        # We check is_manual_upload again in case it was not defined due to an early error
+        if 'is_manual_upload' in locals() and is_manual_upload:
+             publish_progress(user_email, 100, f"Failed to process '{file_name}'.", is_done=True, event="refresh_ui")
+
+def ingest_url(url: str, user_email: str):
+    try:
+        publish_progress(user_email, 10, f"Downloading from URL...", is_done=False)
+        headers = {'User-Agent': 'Mozilla/5.0'}
+        with requests.get(url, headers=headers, allow_redirects=True, timeout=30, stream=True) as response:
+            response.raise_for_status()
+            content_type = response.headers.get('Content-Type', '')
+            with tempfile.TemporaryDirectory() as temp_dir:
+                parsed_url = urlparse(url)
+                original_filename = os.path.basename(unquote(parsed_url.path))
+                if 'text/html' in content_type:
+                    original_filename = re.sub(r'[\W_]+', '_', parsed_url.netloc + parsed_url.path) + ".txt"
+                elif 'application/pdf' in content_type and not original_filename.lower().endswith('.pdf'):
+                    original_filename += ".pdf"
+                if not original_filename or original_filename == ".pdf":
+                    original_filename = "downloaded_file.pdf" if 'application/pdf' in content_type else "scraped_page.txt"
+                temp_file_path = os.path.join(temp_dir, original_filename)
+                with open(temp_file_path, 'wb') as f:
+                    if 'text/html' in content_type:
+                        full_response = requests.get(url, headers=headers, timeout=30)
+                        soup = BeautifulSoup(full_response.content, 'html.parser')
+                        text_content = soup.body.get_text(separator='\n', strip=True) if soup.body else ""
+                        f.write(text_content.encode('utf-8'))
+                    else:
+                        for chunk in response.iter_content(chunk_size=8192):
+                            f.write(chunk)
+                publish_progress(user_email, 50, f"Processing downloaded file...", is_done=False, event="refresh_ui")
+                ingest_file(temp_file_path, user_email)
+                publish_progress(user_email, 100, "URL content processed successfully.", is_done=True, event="refresh_ui")
+    except requests.RequestException as e:
+        print(f"Could not process URL {url}: {e}")
+        publish_progress(user_email, 100, f"Failed to download from URL.", is_done=True, event="refresh_ui")
+
+
+def ingest_email(user_email: str, message_id: str):
+    """
+    Fetches an email from Gmail, ingests its body, and processes its attachments.
+    """
+    try:
+        publish_progress(user_email, 10, f"Fetching email...", is_done=False)
+        email_data = get_email_content(user_email, message_id)
+
+        if not email_data or email_data.get("error"):
+            raise Exception(f"Failed to retrieve email content: {email_data.get('error')}")
+
+        metadata = email_data.get("metadata", {})
+        body = email_data.get("body", "")
+        attachments = email_data.get("attachments", [])
+        
+        # 1. Ingest the email body
+        if body:
+            publish_progress(user_email, 30, f"Processing email body...", is_done=False)
+            vector = text_embedder_model.encode(body).tolist()
+            
+            # Use the Gmail message ID as a unique ID for the email body's vector
+            point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, message_id))
+
+            qdrant_client_instance.upsert(
+                collection_name=TEXT_COLLECTION_NAME,
+                points=[rest.PointStruct(
+                    id=point_id,
+                    vector=vector,
+                    payload={
+                        "page_content": body,
+                        "metadata": {
+                            "source": f"https://mail.google.com/mail/u/0/#inbox/{metadata.get('threadId')}",
+                            "source_type": "email",
+                            "file_name": metadata.get("subject", "Untitled Email"),
+                            "user_email": user_email,
+                            "email_id": message_id,
+                            "thread_id": metadata.get("threadId"),
+                            "sender": metadata.get("from"),
+                            "date": metadata.get("date"),
+                        }
+                    }
+                )],
+                wait=True
+            )
+            print(f"Stored text vector for email ID {message_id}")
+
+        # 2. Ingest attachments
+        total_attachments = len(attachments)
+        for i, attachment in enumerate(attachments):
+            filename = attachment.get("filename")
+            data = attachment.get("data")
+            
+            if not filename or not data:
+                continue
+
+            publish_progress(user_email, 50 + int((i/total_attachments) * 50), f"Processing attachment: {filename}", is_done=False)
+            
+            with tempfile.TemporaryDirectory() as temp_dir:
+                temp_file_path = os.path.join(temp_dir, filename)
+                with open(temp_file_path, "wb") as f:
+                    f.write(data)
+                
+                # Call existing ingest_file function, passing the parent email ID for linking
+                ingest_file(temp_file_path, user_email, parent_email_id=message_id)
+
+        publish_progress(user_email, 100, f"Email '{metadata.get('subject', '')}' processed.", is_done=True, event="refresh_ui")
+
+    except Exception as e:
+        print(f"!!!!!! A CRITICAL ERROR occurred in ingest_email for message {message_id}: {e} !!!!!!")
+        publish_progress(user_email, 100, f"Failed to process email.", is_done=True, event="refresh_ui")
+
+
+def bulk_ingest_emails(user_email: str, category: str):
+    """
+    Orchestrates the bulk ingestion of all emails in a category by dispatching Celery tasks.
+    """
+    from celery_worker import ingest_email_task
+    publish_progress(user_email, 0, f"Starting bulk sync for '{category}'...", is_done=False)
+    
+    all_ids = get_all_message_ids(user_email, category)
+    if not all_ids:
+        publish_progress(user_email, 100, "No emails found to sync.", is_done=True, event="refresh_ui")
+        return
+
+    # Check which emails are already synced
+    qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
+    points, _ = qdrant_client_instance.scroll(
+        collection_name=TEXT_COLLECTION_NAME,
+        scroll_filter=rest.Filter(must=[
+            rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),
+            rest.FieldCondition(key="metadata.email_id", match=rest.MatchAny(any=all_ids))
+        ]),
+        limit=len(all_ids), with_payload=["metadata.email_id"]
+    )
+    synced_ids = {p.payload["metadata"]["email_id"] for p in points}
+    
+    ids_to_ingest = [email_id for email_id in all_ids if email_id not in synced_ids]
+    
+    if not ids_to_ingest:
+        publish_progress(user_email, 100, "All emails are already up to date.", is_done=True, event="refresh_ui")
+        return
+
+    # Dispatch individual ingestion tasks
+    publish_progress(user_email, 5, f"Found {len(ids_to_ingest)} new emails. Queueing for ingestion...", is_done=False)
+    for i, email_id in enumerate(ids_to_ingest):
+        ingest_email_task.delay(user_email, email_id)
+    
+    # The final 'done' message will be sent by the last completing task, 
+    # but we can send a "Queueing complete" message.
+    publish_progress(user_email, 100, f"All {len(ids_to_ingest)} new emails have been queued.", is_done=False)
