@@ -105,6 +105,7 @@ def sync_selection_task(user_email: str, selected_file_ids: list, selected_file_
                 delete_drive_file_by_id(file_id, user_email)
 
         # Process additions: The ingest task will handle adding the file to the SyncedFile table on success.
+        # We no longer modify the SyncedFile table here for additions.
         if ids_to_add:
             publish_progress(user_email, 50, f"Syncing {len(ids_to_add)} new files...", is_done=False)
             for file_id in ids_to_add:
@@ -118,6 +119,7 @@ def sync_selection_task(user_email: str, selected_file_ids: list, selected_file_
             user.sync_status = 'idle'
             db.commit()
         db.close()
+
 
 @celery_app.task(name='apply_updates_task')
 def apply_updates_task(user_email: str, update_ids: list):
