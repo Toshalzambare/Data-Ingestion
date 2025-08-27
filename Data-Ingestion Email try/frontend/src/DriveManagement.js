@@ -1,0 +1,51 @@
+// In frontend/src/DriveManagement.js
+
+import React, { useState, useEffect } from 'react';
+import FileSelection from './FileSelection';
+import FileUpdates from './FileUpdates';
+import Settings from './Settings';
+
+export default function DriveManagement({ currentUser, setIsSyncing, refreshTrigger, setRefreshTrigger, initialTab }) {
+    const [activeTab, setActiveTab] = useState(initialTab || 'selection');
+
+  const handleUpdateComplete = () => {
+    setRefreshTrigger(prev => !prev);
+  };
+
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+
+  return (
+    <div className="drive-management-view">
+      <div className="dashboard-tabs">
+        <button
+          className={`tab-button ${activeTab === 'selection' ? 'active' : ''}`}
+          onClick={() => setActiveTab('selection')}
+        >
+          File Selection
+        </button>
+        <button
+          className={`tab-button ${activeTab === 'rules' ? 'active' : ''}`}
+          onClick={() => setActiveTab('rules')}
+        >
+          Rules
+        </button>
+        <button
+          className={`tab-button ${activeTab === 'updates' ? 'active' : ''}`}
+          onClick={() => setActiveTab('updates')}
+        >
+          File Updates
+        </button>
+      </div>
+
+      <div className="dashboard-content">
+        {activeTab === 'selection' && <FileSelection currentUser={currentUser} setIsSyncing={setIsSyncing} />}
+        {activeTab === 'rules' && <Settings currentUser={currentUser} />}
+        {activeTab === 'updates' && <FileUpdates currentUser={currentUser} refreshTrigger={refreshTrigger} onUpdateComplete={handleUpdateComplete} />}
+      </div>
+    </div>
+  );
+}

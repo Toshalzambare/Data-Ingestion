@@ -200,22 +200,7 @@ const handleDrop = (event) => {
         </div>
       ) : (
         // --- NORMAL VIEW for returning users ---
-        <>
-          <div className="dashboard-tabs">
-            <button
-              className={`tab-button ${activeTab === 'sources' ? 'active' : ''}`}
-              onClick={() => setActiveTab('sources')}
-            >
-              Data Sources
-            </button>
-            <button
-              className={`tab-button ${activeTab === 'settings' ? 'active' : ''}`}
-              onClick={() => setActiveTab('settings')}
-            >
-              Settings
-            </button>
-          </div>
-  
+        <> 
           {activeTab === 'sources' && (
             <div className="dashboard-content">
               <div className="dashboard-column">
@@ -305,12 +290,6 @@ const handleDrop = (event) => {
                   </div>
                 )}
               </div>
-            </div>
-          )}
-  
-          {activeTab === 'settings' && (
-            <div className="dashboard-content">
-              <Settings currentUser={currentUser} />
             </div>
           )}
         </>

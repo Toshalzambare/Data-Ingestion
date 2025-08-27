@@ -15,21 +15,21 @@ from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
 from fastapi import Request, Response, Depends, HTTPException, status, Header
 from datetime import datetime, timedelta, timezone
-from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive
+from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, get_all_drive_files,delete_drive_file_by_id
 from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from fastapi import Depends
 from database import SessionLocal
-from models import User, IngestionRule
+from models import User, IngestionRule, SyncedFile, PendingUpdate
 from security import encrypt_token
 from googleapiclient.discovery import build
 from celery_worker import (
     ingest_file_task, ingest_url_task, initial_drive_sync_task, 
     delta_drive_sync_task, ingest_single_drive_file_task,
-    ingest_email_task,bulk_ingest_emails_task, bulk_desync_emails_task
+    ingest_email_task,bulk_ingest_emails_task, bulk_desync_emails_task,
+    sync_selection_task, apply_updates_task
 )
 from gmail_services import list_emails, delete_email_by_id
-from google_services import delete_drive_file_by_id
 import asyncio
 import redis.asyncio as redis
 from sse_starlette.sse import EventSourceResponse
@@ -38,6 +38,7 @@ from celery_worker import celery_app
 from retrieval import decompose_query_with_llm, search_knowledge_hub, answer_from_focused_files
 from llm_services import get_ollama_response
 from ingest import publish_progress
+from typing import List, Dict
 
 load_dotenv()
 
@@ -117,6 +118,13 @@ class EmailStatusRequest(BaseModel):
 
 class SyncAllRequest(BaseModel):
     category: str
+
+class UpdateSelectionRequest(BaseModel):
+    selected_ids: List[str]
+    selected_names: Dict[str, str]
+
+class UpdateRequest(BaseModel):
+    update_ids: List[int]
 
 def get_clip_text_embedding(text):
     inputs = clip_processor(text=text, return_tensors="pt", padding=True)
@@ -1008,6 +1016,56 @@ def schedule_desync_all(current_user: dict = Depends(get_google_credentials)):
     user_email = current_user.get("email")
     task = bulk_desync_emails_task.delay(user_email)
     return {"status": "success", "message": "Bulk email de-sync has been scheduled.", "task_id": task.id}
+
+
+@app.get("/drive/all-files", tags=["Drive Management"])
+def list_all_drive_files(page_token: str = None, current_user: dict = Depends(get_google_credentials)):
+    user_email = current_user.get("email")
+    return get_all_drive_files(user_email=user_email, page_token=page_token)
+
+@app.get("/drive/synced-selection", tags=["Drive Management"])
+def get_synced_selection(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
+    user_email = current_user.get("email")
+    synced_files = db.query(SyncedFile.file_id).filter(SyncedFile.user_email == user_email).all()
+    synced_file_ids = [item[0] for item in synced_files]
+    return {"synced_file_ids": synced_file_ids}
+
+@app.post("/drive/update-selection", tags=["Drive Management"])
+def update_synced_selection(request: UpdateSelectionRequest, current_user: dict = Depends(get_google_credentials)):
+    user_email = current_user.get("email")
+    task = sync_selection_task.delay(user_email, request.selected_ids, request.selected_names)
+    return {"status": "success", "message": "Your file selection is being updated in the background.", "task_id": task.id}
+
+@app.get("/drive/pending-updates-count", tags=["Drive Management"])
+def get_pending_updates_count(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
+    user_email = current_user.get("email")
+    count = db.query(PendingUpdate).filter(PendingUpdate.user_email == user_email).count()
+    return {"count": count}
+
+@app.get("/drive/pending-updates", tags=["Drive Management"])
+def get_pending_updates(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
+    user_email = current_user.get("email")
+    updates = db.query(PendingUpdate).filter(PendingUpdate.user_email == user_email).all()
+    return {"updates": updates}
+
+@app.post("/drive/apply-updates", tags=["Drive Management"])
+def apply_pending_updates(request: UpdateRequest, current_user: dict = Depends(get_google_credentials)):
+    user_email = current_user.get("email")
+    task = apply_updates_task.delay(user_email, request.update_ids)
+    return {"status": "success", "message": "Updates are being applied in the background.", "task_id": task.id}
+
+@app.post("/drive/ignore-updates", tags=["Drive Management"])
+def ignore_pending_updates(request: UpdateRequest, current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
+    user_email = current_user.get("email")
+    
+    # Delete the specified pending updates from the database
+    db.query(PendingUpdate).filter(
+        PendingUpdate.user_email == user_email,
+        PendingUpdate.id.in_(request.update_ids)
+    ).delete(synchronize_session=False)
+    
+    db.commit()
+    return {"status": "success", "message": "Selected updates have been ignored."}
 
 @app.get("/")
 def read_root():

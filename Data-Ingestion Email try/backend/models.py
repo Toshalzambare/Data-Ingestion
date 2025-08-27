@@ -26,3 +26,24 @@ class IngestionRule(Base):
     user_email = Column(String, index=True, nullable=False)
     rule_type = Column(String, nullable=False)  # e.g., 'folder_exclude', 'filetype_exclude'
     value = Column(String, nullable=False)      # e.g., 'Archived Projects' or '.zip'
+
+
+class SyncedFile(Base):
+    """The master list of all file IDs a user has chosen to sync."""
+    __tablename__ = "synced_files"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_email = Column(String, index=True, nullable=False)
+    file_id = Column(String, index=True, nullable=False)
+    file_name = Column(String, nullable=False)
+
+
+class PendingUpdate(Base):
+    """A staging area for detected Drive changes awaiting user approval."""
+    __tablename__ = "pending_updates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_email = Column(String, index=True, nullable=False)
+    file_id = Column(String, index=True, nullable=False)
+    file_name = Column(String, nullable=False)
+    change_type = Column(String, nullable=False) # Will be 'added', 'modified', or 'deleted'

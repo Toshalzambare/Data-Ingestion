@@ -9,10 +9,11 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload
 from dotenv import load_dotenv
+from models import User, IngestionRule, PendingUpdate
 
 
 from database import SessionLocal
-from models import User,IngestionRule
+from models import User,IngestionRule,SyncedFile,PendingUpdate
 from security import decrypt_token
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as rest
@@ -150,6 +151,11 @@ def delete_drive_file_by_id(google_file_id: str, user_email: str):
                 qdrant_client_instance.delete(collection_name=coll_name, points_selector=rest.FilterSelector(filter=search_filter))
             minio_object_name = f"{user_email}/{file_name}"
             minio_client.remove_object("documents", minio_object_name)
+            db.query(SyncedFile).filter(
+                SyncedFile.user_email == user_email,
+                SyncedFile.file_id == google_file_id
+                ).delete(synchronize_session=False)
+            db.commit()
             print(f"--- Successfully deleted {file_name} from all systems. ---")
     finally:
         db.close()
@@ -158,61 +164,73 @@ def delete_drive_file_by_id(google_file_id: str, user_email: str):
 
 def perform_delta_drive_sync(user_email: str):
     publish_progress(user_email, 0, "Checking for updates in Google Drive...", is_done=False)
-    # ... (rest of the function is the same, but you could add more progress updates inside the loop) ...
     creds = _get_credentials_for_user(user_email)
     if not creds: return
+    
     db = SessionLocal()
     try:
-        rules = _get_user_rules(user_email, db)
-        excluded_folders = rules.get('folder_exclude', set())
-        excluded_filetypes = rules.get('filetype_exclude', set())
-        excluded_files = rules.get('file_exclude', set())
-
         user = db.query(User).filter(User.email == user_email).first()
         if not user or not user.google_drive_change_token:
-            print(f"--- No change token found for {user_email}, cannot perform delta sync. ---")
-            publish_progress(user_email, 100, "Delta sync check complete.", is_done=True, event="refresh_ui")
+            print(f"--- No change token for {user_email}, cannot perform delta sync. ---")
             return
+
         service = build('drive', 'v3', credentials=creds)
         page_token = user.google_drive_change_token
+        
         while page_token is not None:
-            response = service.changes().list(pageToken=page_token, fields="nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType, parents))").execute()
+            response = service.changes().list(
+                pageToken=page_token, 
+                fields="nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType))"
+            ).execute()
+            
             changes = response.get('changes', [])
-            for i, change in enumerate(changes):
-                print(f"DEBUG: Received change from Google: {change}")
-                user = db.query(User).filter(User.email == user_email).first()
-                if user.sync_status == 'cancelling':
-                    print(f"--- Delta sync cancelled by user {user_email}. Stopping. ---")
-                    user.sync_status = 'idle'
-                    db.commit()
-                    publish_progress(user_email, 100, "Sync cancelled.", is_done=True, event="refresh_ui")
-                    return
-                publish_progress(user_email, int((i + 1) / len(changes) * 100), f"Processing update {i+1}/{len(changes)}...")
+            for change in changes:
+                file_id = change.get('fileId')
+                
+                # --- THIS IS THE NEW, CORRECTED LOGIC ---
                 if change.get('removed'):
-                    delete_drive_file_by_id(change.get('fileId'), user_email)
+                    change_type = 'deleted'
+                    # Look up the deleted file's name in our own database
+                    synced_file_entry = db.query(SyncedFile).filter_by(user_email=user_email, file_id=file_id).first()
+                    if synced_file_entry:
+                        file_name = synced_file_entry.file_name
+                    else:
+                        # If we don't know about the file, we can't stage a deletion for it.
+                        continue
                 else:
                     file = change.get('file')
+                    if not file or file.get('mimeType') == 'application/vnd.google-apps.folder':
+                        continue # Skip folders
+                    
+                    change_type = 'modified' 
+                    file_name = file.get('name')
+                # --- END OF NEW LOGIC ---
 
-                    if _is_path_excluded(service, file, rules):
-                        print(f"--- Rule matched, skipping delta update for: {file.get('name')} ---")
-                        continue
+                exists = db.query(PendingUpdate).filter_by(user_email=user_email, file_id=file_id).first()
+                if not exists:
+                    new_update = PendingUpdate(
+                        user_email=user_email,
+                        file_id=file_id,
+                        file_name=file_name,
+                        change_type=change_type
+                    )
+                    db.add(new_update)
 
-                    if file.get('mimeType') == 'application/vnd.google-apps.folder':
-                        # ingest_drive_folder(file, user_email)
-                        continue
-                    else:
-                        from celery_worker import ingest_single_drive_file_task 
-                        ingest_single_drive_file_task.delay(user_email, file.get('id'))
+            db.commit()
+            
             if 'newStartPageToken' in response:
                 user.google_drive_change_token = response.get('newStartPageToken')
                 db.commit()
             page_token = response.get('nextPageToken', None)
-        print(f"--- Delta sync complete for {user_email} ---")
+            
+        print(f"--- Delta check complete for {user_email} ---")
+
     except HttpError as error:
         print(f'An error occurred during delta sync for {user_email}: {error}')
     finally:
         db.close()
-    publish_progress(user_email, 100, "Synchronization complete.", is_done=True, event="refresh_ui")
+    
+    publish_progress(user_email, 100, "Update check complete.", is_done=True)
 
 
 def download_google_drive_file(service, file_id, file_name):
@@ -499,3 +517,27 @@ def watch_google_drive(user_email: str):
         print(f"An error occurred subscribing to notifications: {error}")
     finally:
         db.close()
+
+def get_all_drive_files(user_email: str, page_token: str = None):
+    """
+    Fetches a paginated list of all files (non-folders) from a user's Google Drive.
+    """
+    creds = _get_credentials_for_user(user_email)
+    if not creds:
+        return {"error": "User credentials not found."}
+    
+    try:
+        service = build('drive', 'v3', credentials=creds)
+        
+        results = service.files().list(
+            q="mimeType != 'application/vnd.google-apps.folder' and trashed=false",
+            pageSize=100, # A larger page size for this view
+            fields="nextPageToken, files(id, name)",
+            pageToken=page_token
+        ).execute()
+        
+        return results
+
+    except HttpError as error:
+        print(f'An error occurred while calling Drive API: {error}')
+        return {"error": str(error)}

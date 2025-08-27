@@ -831,3 +831,112 @@ remove-pill-button:hover {
   border-left: 2px solid #4a4a50;
   padding-left: 10px;
 }
+
+/* In frontend/src/App.css */
+.update-notification-popup {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  background-color: #2d3748;
+  color: white;
+  padding: 15px;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  z-index: 1000;
+  border: 1px solid #4a5568;
+}
+
+.update-notification-popup p {
+  margin: 0 0 10px 0;
+}
+
+.popup-actions {
+  display: flex;
+  gap: 10px;
+}
+
+/* In frontend/src/App.css */
+
+/* --- Drive Management Shared Styles --- */
+.file-selection-header, .update-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 15px;
+  border-bottom: 1px solid #444;
+  gap: 15px;
+}
+
+.file-selection-header p {
+  margin: 0;
+  color: #aaa;
+}
+
+.search-bar {
+  background-color: #1e1e20;
+  border: 1px solid #444;
+  color: #eee;
+  padding: 8px 12px;
+  border-radius: 5px;
+  width: 300px;
+}
+
+.file-list-container {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.file-list-item {
+  display: flex;
+  align-items: center;
+  padding: 10px 15px;
+  border-bottom: 1px solid #333;
+  transition: background-color 0.2s ease;
+}
+
+.file-list-item:hover {
+  background-color: #2a2a2e;
+}
+
+.file-list-item input[type="checkbox"] {
+  margin-right: 15px;
+  transform: scale(1.2);
+  cursor: pointer;
+}
+
+.file-list-item label {
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.select-all-item {
+  font-weight: bold;
+  background-color: #282c34;
+}
+
+/* --- File Updates Specific Styles --- */
+.update-actions {
+  justify-content: flex-start;
+}
+
+.change-icon {
+  display: inline-block;
+  width: 20px;
+  font-weight: bold;
+  margin-right: 5px;
+}
+
+.update-added label {
+  color: #81c784; /* Green */
+}
+
+.update-modified label {
+  color: #ffd54f; /* Yellow */
+}
+
+.update-deleted label {
+  color: #e57373; /* Red */
+  text-decoration: line-through;
+}

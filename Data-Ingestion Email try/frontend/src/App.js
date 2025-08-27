@@ -5,7 +5,7 @@ import ExplorerView from './ExplorerView';
 import EmailExplorer from './EmailExplorer';
 import ConnectionsDashboard from './ConnectionsDashboard';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
-
+import DriveManagement from './DriveManagement';
 function App() {
   // --- Global State ---
   const [messages, setMessages] = useState(() => {
@@ -27,12 +27,14 @@ function App() {
   const [progressMessage, setProgressMessage] = useState('');
   const [activeView, setActiveView] = useState('chat');
   const [refreshTrigger, setRefreshTrigger] = useState(false);
-    // eslint-disable-next-line no-unused-vars
+  // eslint-disable-next-line no-unused-vars
   const [activeTaskId, setActiveTaskId] = useState(null);
   // eslint-disable-next-line no-unused-vars
   const [activeTaskCount, setActiveTaskCount] = useState(0);
   const [activeFiles, setActiveFiles] = useState([]);
   const [isFocusMode, setIsFocusMode] = useState(false);
+  const [initialDriveTab, setInitialDriveTab] = useState('selection');
+  const [pendingUpdateCount, setPendingUpdateCount] = useState(0);
 
   const messagesEndRef = useRef(null);
 
@@ -132,6 +134,13 @@ function App() {
     handleSend(tagName);
   };
 
+
+  const handleRedirectToUpdates = () => {
+    setInitialDriveTab('updates'); // Tell the component to open the 'updates' tab
+    setActiveView('drive_management');
+    setPendingUpdateCount(0);
+  };
+
   // Add this handler function inside your App component
 
   const handleDeleteFromCitation = async (citation) => {
@@ -209,6 +218,29 @@ function App() {
   useEffect(() => {
     checkCurrentUser();
   }, [checkCurrentUser]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const checkForUpdates = async () => {
+      try {
+        const response = await fetch('http://localhost:8000/drive/pending-updates-count', { credentials: 'include' });
+        if (response.ok) {
+          const data = await response.json();
+          setPendingUpdateCount(data.count || 0);
+        }
+      } catch (error) {
+        console.error("Failed to check for pending updates:", error);
+      }
+    };
+
+    checkForUpdates(); // Check immediately on load/login
+    const interval = setInterval(checkForUpdates, 120000); // And check every 2 minutes
+
+    return () => clearInterval(interval); // Cleanup on unmount
+  }, [currentUser, refreshTrigger]);
+
+
 
   useEffect(() => {
     if (currentUser && isSyncing) {
@@ -292,6 +324,14 @@ function App() {
             </button>
             <button className={`nav-button ${activeView === 'email' ? 'active' : ''}`} onClick={() => setActiveView('email')}>
               Email
+            </button>
+            <button 
+              className={`nav-button ${activeView === 'drive_management' ? 'active' : ''}`} 
+              onClick={() => {
+                setInitialDriveTab('selection'); // Always default to 'selection' tab
+                setActiveView('drive_management');
+              }}>
+              Drive Management
             </button>
             <button className={`nav-button ${activeView === 'explorer' ? 'active' : ''}`} onClick={() => setActiveView('explorer')}>
               Explorer
@@ -411,6 +451,15 @@ function App() {
           refreshTrigger={refreshTrigger}
         />
         )}
+        {activeView === 'drive_management' && currentUser && (
+          <DriveManagement 
+          currentUser={currentUser} 
+          setIsSyncing={setIsSyncing} 
+          refreshTrigger={refreshTrigger} 
+          setRefreshTrigger={setRefreshTrigger}
+          initialTab={initialDriveTab} 
+        />
+        )}
         {activeView === 'explorer' && currentUser && (
           <ExplorerView onTagClick={handleTagSearch} />
         )}
@@ -426,6 +475,19 @@ function App() {
             </div>
           </div>
           <button onClick={handleSignOut} className="button-delete">Sign Out</button>
+        </div>
+      )}
+      {pendingUpdateCount > 0 && (
+        <div className="update-notification-popup">
+          <p>You have {pendingUpdateCount} pending file updates from Google Drive.</p>
+          <div className="popup-actions">
+            <button className="button-primary" onClick={handleRedirectToUpdates}>
+              Review
+            </button>
+            <button className="button-secondary" onClick={() => setPendingUpdateCount(0)}>
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
     </div>
