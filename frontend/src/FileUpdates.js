@@ -87,6 +87,9 @@ export default function FileUpdates({ currentUser, refreshTrigger, onUpdateCompl
               <span className="change-icon">{getIconForChange(update.change_type)}</span>
               {update.file_name}
             </label>
+            <span className="update-timestamp">
+              {new Date(update.timestamp).toLocaleString()}
+            </span>
           </div>
         ))}
       </div>

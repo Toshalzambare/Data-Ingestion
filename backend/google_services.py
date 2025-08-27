@@ -211,7 +211,7 @@ def perform_delta_drive_sync(user_email: str):
                 pageToken=page_token, 
                 fields="nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType))"
             ).execute()
-            
+            print(f"--- GOOGLE API RESPONSE: {response} ---")
             changes = response.get('changes', [])
             for change in changes:
                 file_id = change.get('fileId')
@@ -221,27 +221,36 @@ def perform_delta_drive_sync(user_email: str):
                     continue
 
                 if change.get('removed'):
-                    # A file was deleted from Drive. Only stage this if we were tracking it.
+                    change_type = 'deleted'
                     synced_file_entry = db.query(SyncedFile).filter_by(user_email=user_email, file_id=file_id).first()
-                    if synced_file_entry:
-                        new_update = PendingUpdate(
-                            user_email=user_email, file_id=file_id,
-                            file_name=synced_file_entry.file_name, change_type='deleted'
-                        )
-                        db.add(new_update)
+                    if not synced_file_entry:
+                        continue 
+                    file_name = synced_file_entry.file_name
                 else:
-                    # A file was added or modified.
                     file = change.get('file')
                     if not file or 'folder' in file.get('mimeType', ''):
-                        continue # Ignore folders
+                        continue
+                    file_name = file.get('name')
+                existing_update = db.query(PendingUpdate).filter_by(user_email=user_email, file_name=file_name).first()
 
+                if existing_update:
+                    if existing_update.change_type == 'deleted' and not change.get('removed'):
+                        print(f"--- Coalescing delete/add for '{file_name}' into a modify. ---")
+                        existing_update.change_type = 'modified'
+                        existing_update.file_id = file_id 
+                    existing_update.file_id = file_id
+                else:
+                    # No existing update, so we create a new one.
                     is_currently_synced = db.query(SyncedFile).filter_by(user_email=user_email, file_id=file_id).first()
-                    
                     change_type = 'modified' if is_currently_synced else 'added'
                     
+                    # For "removed" events, we already confirmed it was synced, so change_type is correct.
+                    if change.get('removed'):
+                        change_type = 'deleted'
+
                     new_update = PendingUpdate(
                         user_email=user_email, file_id=file_id,
-                        file_name=file.get('name'), change_type=change_type
+                        file_name=file_name, change_type=change_type
                     )
                     db.add(new_update)
 

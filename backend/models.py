@@ -1,5 +1,7 @@
-from sqlalchemy import Column, Integer, String, LargeBinary, Boolean
+from sqlalchemy import Column, Integer, String, LargeBinary, Boolean, DateTime
 from sqlalchemy.ext.declarative import declarative_base
+from datetime import datetime
+from sqlalchemy.sql import func
 
 Base = declarative_base()
 
@@ -47,3 +49,4 @@ class PendingUpdate(Base):
     file_id = Column(String, index=True, nullable=False)
     file_name = Column(String, nullable=False)
     change_type = Column(String, nullable=False) # Will be 'added', 'modified', or 'deleted'
+    timestamp = Column(DateTime, server_default=func.now(), nullable=False)

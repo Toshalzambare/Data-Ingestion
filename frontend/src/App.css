@@ -983,3 +983,9 @@ remove-pill-button:hover {
   display: flex;
   gap: 10px; /* Adds a nice space between the buttons */
 }
+
+.update-timestamp {
+  margin-left: auto;
+  font-size: 0.8em;
+  opacity: 0.7;
+}
