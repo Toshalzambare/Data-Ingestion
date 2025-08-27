@@ -16,11 +16,11 @@ celery_app = Celery('tasks', broker='redis://localhost:6379/0', backend='redis:/
 
 
 @celery_app.task(name='delete_drive_file_task')
-def delete_drive_file_task(user_email: str, file_id: str):
+def delete_drive_file_task(user_email: str, file_id: str, task_index: int, total_tasks: int):
     """Background task for deleting a single Google Drive file from all systems."""
     print(f"Celery worker: Starting deletion for file {file_id} by {user_email}")
     # The delete_drive_file_by_id function already sends a final progress message with is_done=True
-    delete_drive_file_by_id(file_id, user_email)
+    delete_drive_file_by_id(file_id, user_email, task_index, total_tasks)
     return {"status": "success", "user": user_email, "deleted_file_id": file_id}
 
 
@@ -53,10 +53,10 @@ def delta_drive_sync_task(user_email: str):
     return {"status": "success", "user": user_email}
 
 @celery_app.task(name='ingest_single_drive_file_task')
-def ingest_single_drive_file_task(user_email: str, google_file_id: str):
+def ingest_single_drive_file_task(user_email: str, google_file_id: str, task_index: int, total_tasks: int):
     """Background task to ingest a single file from Google Drive."""
     print(f"Celery worker: Starting single file ingest for file {google_file_id} by {user_email}")
-    ingest_single_drive_file(user_email, google_file_id)
+    ingest_single_drive_file(user_email, google_file_id, task_index, total_tasks)
     return {"status": "success", "user": user_email, "file_id": google_file_id}
 
 @celery_app.task(name='ingest_email_task')
@@ -86,33 +86,37 @@ def bulk_desync_emails_task(user_email: str):
 
 @celery_app.task(name='sync_selection_task')
 def sync_selection_task(user_email: str, selected_file_ids: list, selected_file_names: dict):
-    """
-    This task now ONLY dispatches the individual worker tasks.
-    The total count is pre-calculated by the API endpoint.
-    """
     db = SessionLocal()
     try:
-        # ... (The locking logic remains the same) ...
         user = db.query(User).filter(User.email == user_email).first()
         if not user or user.sync_status == 'syncing':
             return
         user.sync_status = 'syncing'
         db.commit()
 
-        # Calculation logic is still needed here to know what to do.
         current_synced_files = db.query(SyncedFile).filter(SyncedFile.user_email == user_email).all()
         current_synced_ids = {file.file_id for file in current_synced_files}
         new_selection_ids = set(selected_file_ids)
-        ids_to_add = new_selection_ids - current_synced_ids
-        ids_to_remove = current_synced_ids - new_selection_ids
+        ids_to_add = list(new_selection_ids - current_synced_ids)
+        ids_to_remove = list(current_synced_ids - new_selection_ids)
 
-        # Dispatch deletion tasks
+        all_tasks_to_run = ids_to_add + ids_to_remove
+        total_tasks = len(all_tasks_to_run)
+
+        if total_tasks == 0:
+            publish_progress(user_email, 100, "Your selection is already up to date.", is_done=True, event="refresh_ui")
+            return
+
+        publish_progress(user_email, 0, f"Starting sync for {total_tasks} items...")
+
+        task_index = 0
         for file_id in ids_to_remove:
-            delete_drive_file_task.delay(user_email, file_id)
+            delete_drive_file_task.delay(user_email, file_id, task_index, total_tasks)
+            task_index += 1
 
-        # Dispatch ingestion tasks
         for file_id in ids_to_add:
-            ingest_single_drive_file_task.delay(user_email, file_id)
+            ingest_single_drive_file_task.delay(user_email, file_id, task_index, total_tasks)
+            task_index += 1
         
     finally:
         user = db.query(User).filter(User.email == user_email).first()

@@ -113,6 +113,14 @@ def publish_progress(user_email: str, progress: int, message: str, is_done: bool
     data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event": event})
     sync_redis_client.publish(channel, data)
 
+def _calculate_batch_progress(local_progress, task_index, total_tasks):
+    if total_tasks == 0:
+        return 100
+    slice_size = 100 / total_tasks
+    start_progress = task_index * slice_size
+    overall_progress = start_progress + (local_progress / 100 * slice_size)
+    return int(overall_progress)
+
 def process_archive(file_path: str, user_email: str):
     with tempfile.TemporaryDirectory() as temp_dir:
         print(f"--- Extracting archive: {os.path.basename(file_path)} to {temp_dir} ---")
@@ -239,15 +247,15 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
             qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=points, wait=True)
         print(f"Stored {len(frames)} video frame vectors for {file_name}")
 
-def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None):
+def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None, task_index: int = 0, total_tasks: int = 1):
     db = SessionLocal()
     try:
         if check_for_cancellation(user_email, db): return
         file_name = os.path.basename(file_path)
         print(f"--- Starting ingestion for: {file_name} by user: {user_email} ---")
         is_manual_upload = not google_file_id
-        
-        # --- ADDED: Publish starting progress for manual uploads ---
+        is_batch_mode = total_tasks > 1
+
         if is_manual_upload and not file_name.startswith('downloaded_file'):
             publish_progress(user_email, 25, f"Processing: {file_name}", is_done=False)
 
@@ -273,11 +281,13 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                     rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
                 ]))
             )
-        publish_progress(user_email, 40, f"Processing: {file_name}")
+        if is_batch_mode:
+            publish_progress(user_email, _calculate_batch_progress(40, task_index, total_tasks), f"Processing: {file_name}")
         if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
             if check_for_cancellation(user_email, db): return
             store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
-            publish_progress(user_email, 90, f"Analyzing image: {file_name}")
+            if is_batch_mode:
+                publish_progress(user_email, _calculate_batch_progress(90, task_index, total_tasks), f"Analyzing image: {file_name}")
         elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
             if check_for_cancellation(user_email, db): return
             store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
@@ -298,7 +308,8 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
         elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
             if check_for_cancellation(user_email, db): return
             documents = process_text_based_file(file_path)
-            publish_progress(user_email, 50, f"Extracted text from {file_name}")
+            if is_batch_mode:
+                publish_progress(user_email, _calculate_batch_progress(50, task_index, total_tasks), f"Extracted text from {file_name}")
             if not documents:
                 print(f"--- File is empty or unreadable, aborting ingestion: {file_name} ---")
                 # Clean up the empty file from Minio storage
@@ -314,14 +325,16 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             # --- ADD THIS NEW LOGIC BLOCK ---
             # 1. Combine the text for metadata extraction.
             full_text = " ".join([doc.page_content for doc in documents])
-            publish_progress(user_email, 65, "Analyzing content with AI...")
+            if is_batch_mode:
+                publish_progress(user_email, _calculate_batch_progress(65, task_index, total_tasks), "Analyzing content with AI...")
             # 2. Call our new LLM-powered extractor.
             print(f"--- Extracting metadata from {file_name} with local LLM... ---")
             extracted_metadata = extract_metadata_with_llm(full_text)
             # --- END OF NEW LOGIC BLOCK ---
             if documents:
-                publish_progress(user_email, 85, f"Saving insights for {file_name}")
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id,extracted_metadata=extracted_metadata,parent_email_id=parent_email_id)
+                if is_batch_mode:
+                    publish_progress(user_email, _calculate_batch_progress(85, task_index, total_tasks), f"Saving insights for {file_name}")
         else:
             print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")
         

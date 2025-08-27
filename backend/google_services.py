@@ -80,6 +80,15 @@ def _get_user_rules(user_email: str, db: Session):
             organized_rules[rule.rule_type].add(rule.value.lower())
     return organized_rules
 
+def _calculate_batch_progress(local_progress, task_index, total_tasks):
+    if total_tasks == 0:
+        return 100
+    slice_size = 100 / total_tasks
+    start_progress = task_index * slice_size
+    overall_progress = start_progress + (local_progress / 100 * slice_size)
+    return int(overall_progress)
+
+
 # --- Progress Publishing Utility ---
 def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False,event: str | None = None):
     channel = f"progress:{user_email}"
@@ -120,7 +129,7 @@ def _parse_google_app_script(service, file_id, file_name):
 
 # In backend/google_services.py
 
-def delete_drive_file_by_id(google_file_id: str, user_email: str):
+def delete_drive_file_by_id(google_file_id: str, user_email: str, task_index: int, total_tasks: int):
     """
     Deletes a file from Qdrant, MinIO, and the synced_files table.
     This version robustly fetches the filename from Qdrant.
@@ -169,7 +178,8 @@ def delete_drive_file_by_id(google_file_id: str, user_email: str):
     finally:
         db.close()
     
-    publish_progress(user_email, 100, "De-sync complete.", is_done=True, event="refresh_ui")
+    final_progress = 100 if task_index == total_tasks - 1 else _calculate_batch_progress(100, task_index, total_tasks)
+    publish_progress(user_email, final_progress, "De-sync complete.", is_done=True, event="refresh_ui")
 
 
 def perform_delta_drive_sync(user_email: str):
@@ -300,7 +310,7 @@ def ingest_drive_folder(folder_item, user_email: str):
     store_text_vectors([doc], folder_item.get('name'), source_url, None, user_email, folder_item.get('id'))
 
 
-def ingest_single_drive_file(user_email: str, google_file_id: str):
+def ingest_single_drive_file(user_email: str, google_file_id: str, task_index: int, total_tasks: int):
     """
     Downloads, ingests a single file from Drive, and updates the synced_files table.
     """
@@ -321,7 +331,7 @@ def ingest_single_drive_file(user_email: str, google_file_id: str):
         file_metadata = service.files().get(fileId=google_file_id, fields='id, name, mimeType').execute()
         file_name = file_metadata.get('name')
         
-        publish_progress(user_email, 25, f"Downloading: {file_name}")
+        publish_progress(user_email, _calculate_batch_progress(25, task_index, total_tasks), f"Downloading: {file_name}")
         temp_path = download_google_drive_file(service, google_file_id, file_name)
 
         db.refresh(user)
@@ -332,7 +342,7 @@ def ingest_single_drive_file(user_email: str, google_file_id: str):
             publish_progress(user_email, 100, "Sync cancelled.", is_done=True, event="refresh_ui")
             # The finally block will handle deleting the temp_path
             return
-        ingest_file(temp_path, user_email, google_file_id=google_file_id)
+        ingest_file(temp_path, user_email, google_file_id=google_file_id, task_index=task_index, total_tasks=total_tasks)
         
     
         exists = db.query(SyncedFile).filter_by(user_email=user_email, file_id=google_file_id).first()
@@ -346,12 +356,13 @@ def ingest_single_drive_file(user_email: str, google_file_id: str):
 
         user.sync_status = 'idle'
         db.commit()
-        publish_progress(user_email, 100, f"'{file_name}' synced.", is_done=True, event="refresh_ui")
+        final_progress = 100 if task_index == total_tasks - 1 else _calculate_batch_progress(100, task_index, total_tasks)
+        publish_progress(user_email, final_progress, f"'{file_name}' synced.", is_done=True, event="refresh_ui")
     
     except HttpError as error:
         print(f'An error occurred during single file ingest for {user_email}: {error}')
-        publish_progress(user_email, 100, f"Failed to sync '{file_name}'.", is_done=True, event="refresh_ui")
-        # Ensure status is reset on error
+        final_progress = 100 if task_index == total_tasks - 1 else _calculate_batch_progress(100, task_index, total_tasks)
+        publish_progress(user_email, final_progress, f"Failed to sync '{file_name}'.", is_done=True, event="refresh_ui")
         user = db.query(User).filter(User.email == user_email).first()
         if user:
             user.sync_status = 'idle'
