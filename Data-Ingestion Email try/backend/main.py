@@ -1089,10 +1089,33 @@ def get_synced_selection(current_user: dict = Depends(get_google_credentials), d
     return {"synced_file_ids": synced_file_ids}
 
 @app.post("/drive/update-selection", tags=["Drive Management"])
-def update_synced_selection(request: UpdateSelectionRequest, current_user: dict = Depends(get_google_credentials)):
+def update_synced_selection(
+    request: UpdateSelectionRequest, 
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db) # Add DB session dependency
+):
     user_email = current_user.get("email")
-    task = sync_selection_task.delay(user_email, request.selected_ids, request.selected_names)
-    return {"status": "success", "message": "Your file selection is being updated in the background.", "task_id": task.id}
+    
+    # Perform the calculation synchronously to get an immediate task count.
+    # This is fast because it's just a database query.
+    current_synced_files = db.query(SyncedFile).filter(SyncedFile.user_email == user_email).all()
+    current_synced_ids = {file.file_id for file in current_synced_files}
+    new_selection_ids = set(request.selected_ids)
+
+    ids_to_add = new_selection_ids - current_synced_ids
+    ids_to_remove = current_synced_ids - new_selection_ids
+    total_tasks = len(ids_to_add) + len(ids_to_remove)
+
+    # Now, dispatch the background task.
+    if total_tasks > 0:
+        task = sync_selection_task.delay(user_email, request.selected_ids, request.selected_names)
+    
+    # Return the total count to the frontend immediately.
+    return {
+        "status": "success", 
+        "message": "File selection update has started.", 
+        "total_tasks": total_tasks
+    }
 
 @app.get("/drive/pending-updates-count", tags=["Drive Management"])
 def get_pending_updates_count(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):

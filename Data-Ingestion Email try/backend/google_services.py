@@ -332,8 +332,6 @@ def ingest_single_drive_file(user_email: str, google_file_id: str):
             publish_progress(user_email, 100, "Sync cancelled.", is_done=True, event="refresh_ui")
             # The finally block will handle deleting the temp_path
             return
-
-        publish_progress(user_email, 75, f"Processing: {file_name}")
         ingest_file(temp_path, user_email, google_file_id=google_file_id)
         
     

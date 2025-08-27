@@ -273,10 +273,11 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                     rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
                 ]))
             )
-
+        publish_progress(user_email, 40, f"Processing: {file_name}")
         if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
             if check_for_cancellation(user_email, db): return
             store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
+            publish_progress(user_email, 90, f"Analyzing image: {file_name}")
         elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
             if check_for_cancellation(user_email, db): return
             store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
@@ -297,6 +298,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
         elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
             if check_for_cancellation(user_email, db): return
             documents = process_text_based_file(file_path)
+            publish_progress(user_email, 50, f"Extracted text from {file_name}")
             if not documents:
                 print(f"--- File is empty or unreadable, aborting ingestion: {file_name} ---")
                 # Clean up the empty file from Minio storage
@@ -312,12 +314,13 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             # --- ADD THIS NEW LOGIC BLOCK ---
             # 1. Combine the text for metadata extraction.
             full_text = " ".join([doc.page_content for doc in documents])
-            
+            publish_progress(user_email, 65, "Analyzing content with AI...")
             # 2. Call our new LLM-powered extractor.
             print(f"--- Extracting metadata from {file_name} with local LLM... ---")
             extracted_metadata = extract_metadata_with_llm(full_text)
             # --- END OF NEW LOGIC BLOCK ---
             if documents:
+                publish_progress(user_email, 85, f"Saving insights for {file_name}")
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id,extracted_metadata=extracted_metadata,parent_email_id=parent_email_id)
         else:
             print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")

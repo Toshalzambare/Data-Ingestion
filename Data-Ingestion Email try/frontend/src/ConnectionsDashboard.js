@@ -232,7 +232,7 @@ const handleDrop = (event) => {
                       ))
                     ) : (
                       <div className="synced-list-item-empty">
-                        Loading Drive files...
+                        Drive files will be here
                       </div>
                     )}
                   </div>

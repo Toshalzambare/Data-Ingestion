@@ -5,7 +5,7 @@ import FileSelection from './FileSelection';
 import FileUpdates from './FileUpdates';
 import Settings from './Settings';
 
-export default function DriveManagement({ currentUser, setIsSyncing, refreshTrigger, setRefreshTrigger, initialTab }) {
+export default function DriveManagement({ currentUser, setIsSyncing, setActiveTaskCount, refreshTrigger, setRefreshTrigger, initialTab }) {
     const [activeTab, setActiveTab] = useState(initialTab || 'selection');
 
   const handleUpdateComplete = () => {
@@ -42,7 +42,7 @@ export default function DriveManagement({ currentUser, setIsSyncing, refreshTrig
       </div>
 
       <div className="dashboard-content">
-        {activeTab === 'selection' && <FileSelection currentUser={currentUser} setIsSyncing={setIsSyncing} />}
+      {activeTab === 'selection' && <FileSelection currentUser={currentUser} setIsSyncing={setIsSyncing} setActiveTaskCount={setActiveTaskCount} />}
         {/*{activeTab === 'rules' && <Settings currentUser={currentUser} />} */}
         {activeTab === 'updates' && <FileUpdates currentUser={currentUser} refreshTrigger={refreshTrigger} onUpdateComplete={handleUpdateComplete} />}
       </div>

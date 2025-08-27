@@ -463,6 +463,7 @@ function App() {
           <DriveManagement 
           currentUser={currentUser} 
           setIsSyncing={setIsSyncing} 
+          setActiveTaskCount={setActiveTaskCount}
           refreshTrigger={refreshTrigger} 
           setRefreshTrigger={setRefreshTrigger}
           initialTab={initialDriveTab} 

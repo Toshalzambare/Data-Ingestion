@@ -4,7 +4,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import SelectionFileNode from './SelectionFileNode';
 
-export default function FileSelection({ currentUser, setIsSyncing }) {
+export default function FileSelection({ currentUser, setIsSyncing, setActiveTaskCount }) {
   const [driveTree, setDriveTree] = useState([]);
   const [selectedFileIds, setSelectedFileIds] = useState(new Set());
   const [isLoading, setIsLoading] = useState(true);
@@ -88,25 +88,38 @@ export default function FileSelection({ currentUser, setIsSyncing }) {
   };
 
   const handleSync = async () => {
-    setIsSyncing(true);
-    const selectedNamesMap = {};
-    selectedFileIds.forEach(id => {
-      if (itemMap.has(id)) {
-        selectedNamesMap[id] = itemMap.get(id).name;
-      }
-    });
-    try {
-      await fetch(`http://localhost:8000/drive/update-selection`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ selected_ids: Array.from(selectedFileIds), selected_names: selectedNamesMap }),
-        credentials: 'include'
-      });
-    } catch (error) {
-      console.error("Failed to start sync:", error);
-      setIsSyncing(false);
-    }
-  };
+       try {
+         const selectedNamesMap = {};
+         selectedFileIds.forEach(id => {
+           if (itemMap.has(id)) {
+             selectedNamesMap[id] = itemMap.get(id).name;
+           }
+         });
+    
+         const response = await fetch(`http://localhost:8000/drive/update-selection`, {
+           method: 'POST',
+           headers: { 'Content-Type': 'application/json' },
+           body: JSON.stringify({
+             selected_ids: Array.from(selectedFileIds),
+             selected_names: selectedNamesMap,
+           }),
+           credentials: 'include'
+         });
+         
+         const data = await response.json();
+    
+         if (data.total_tasks > 0) {
+           setActiveTaskCount(data.total_tasks);
+           setIsSyncing(true);
+         } else {
+           alert("Your file selection is already up to date.");
+         }
+    
+       } catch (error) {
+         console.error("Failed to start sync:", error);
+         alert("An error occurred while starting the sync process.");
+       }
+     };
 
   const handleSelectAll = () => {
     const allFileIds = Array.from(itemMap.values())

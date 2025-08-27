@@ -10,7 +10,19 @@ from database import SessionLocal
 from googleapiclient.discovery import build
 from google_services import _get_credentials_for_user, watch_google_drive
 
+
 celery_app = Celery('tasks', broker='redis://localhost:6379/0', backend='redis://localhost:6379/0')
+
+
+
+@celery_app.task(name='delete_drive_file_task')
+def delete_drive_file_task(user_email: str, file_id: str):
+    """Background task for deleting a single Google Drive file from all systems."""
+    print(f"Celery worker: Starting deletion for file {file_id} by {user_email}")
+    # The delete_drive_file_by_id function already sends a final progress message with is_done=True
+    delete_drive_file_by_id(file_id, user_email)
+    return {"status": "success", "user": user_email, "deleted_file_id": file_id}
+
 
 @celery_app.task(name='ingest_file_task')
 def ingest_file_task(file_path: str, user_email: str):
@@ -75,44 +87,33 @@ def bulk_desync_emails_task(user_email: str):
 @celery_app.task(name='sync_selection_task')
 def sync_selection_task(user_email: str, selected_file_ids: list, selected_file_names: dict):
     """
-    Compares the new user selection with the old, and dispatches ingest/delete tasks.
-    Additions are handled by the ingest task itself. Deletions are handled here.
+    This task now ONLY dispatches the individual worker tasks.
+    The total count is pre-calculated by the API endpoint.
     """
     db = SessionLocal()
     try:
+        # ... (The locking logic remains the same) ...
         user = db.query(User).filter(User.email == user_email).first()
         if not user or user.sync_status == 'syncing':
-            print(f"--- Sync already in progress for {user_email}. Aborting new selection sync. ---")
             return
         user.sync_status = 'syncing'
         db.commit()
 
-        publish_progress(user_email, 0, "Processing your new file selection...", is_done=False)
-
+        # Calculation logic is still needed here to know what to do.
         current_synced_files = db.query(SyncedFile).filter(SyncedFile.user_email == user_email).all()
         current_synced_ids = {file.file_id for file in current_synced_files}
-        
         new_selection_ids = set(selected_file_ids)
-
         ids_to_add = new_selection_ids - current_synced_ids
         ids_to_remove = current_synced_ids - new_selection_ids
 
-        # Process removals: The delete function handles removing the file from all systems,
-        # including the SyncedFile table.
-        if ids_to_remove:
-            publish_progress(user_email, 25, f"De-syncing {len(ids_to_remove)} files...", is_done=False)
-            for file_id in ids_to_remove:
-                delete_drive_file_by_id(file_id, user_email)
+        # Dispatch deletion tasks
+        for file_id in ids_to_remove:
+            delete_drive_file_task.delay(user_email, file_id)
 
-        # Process additions: The ingest task will handle adding the file to the SyncedFile table on success.
-        # We no longer modify the SyncedFile table here for additions.
-        if ids_to_add:
-            publish_progress(user_email, 50, f"Syncing {len(ids_to_add)} new files...", is_done=False)
-            for file_id in ids_to_add:
-                ingest_single_drive_file_task.delay(user_email, file_id)
+        # Dispatch ingestion tasks
+        for file_id in ids_to_add:
+            ingest_single_drive_file_task.delay(user_email, file_id)
         
-        publish_progress(user_email, 100, "Your file selection update is in progress.", is_done=True, event="refresh_ui")
-
     finally:
         user = db.query(User).filter(User.email == user_email).first()
         if user:
