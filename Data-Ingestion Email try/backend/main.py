@@ -15,7 +15,7 @@ from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
 from fastapi import Request, Response, Depends, HTTPException, status, Header
 from datetime import datetime, timedelta, timezone
-from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, get_all_drive_files,delete_drive_file_by_id,get_full_drive_tree, get_drive_folder_contents
+from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, get_all_drive_files,delete_drive_file_by_id,get_full_drive_tree, get_drive_folder_contents, get_folder_descendant_files
 from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from fastapi import Depends
@@ -1078,9 +1078,14 @@ def schedule_desync_all(current_user: dict = Depends(get_google_credentials)):
 
 
 @app.get("/drive/folder/{folder_id}", tags=["Drive Management"])
-def list_drive_folder_contents(folder_id: str, current_user: dict = Depends(get_google_credentials)):
+def list_drive_folder_contents(folder_id: str, current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
      user_email = current_user.get("email")
-     return get_drive_folder_contents(user_email=user_email, folder_id=folder_id)
+     return get_drive_folder_contents(user_email=user_email, folder_id=folder_id, db=db)
+
+@app.get("/drive/folder-descendants/{folder_id}", tags=["Drive Management"])
+def get_folder_descendants(folder_id: str, current_user: dict = Depends(get_google_credentials)):
+    user_email = current_user.get("email")
+    return get_folder_descendant_files(user_email=user_email, folder_id=folder_id)
 
 @app.get("/drive/synced-selection", tags=["Drive Management"])
 def get_synced_selection(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):

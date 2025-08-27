@@ -95,14 +95,15 @@ export default function FileSelection({ currentUser, setIsSyncing }) {
     setDriveTree(newTree);
   };
 
-  const getDescendantFiles = (itemId) => {
+
+  const getKnownDescendantFiles = (itemId) => {
     const descendants = [];
     const item = itemMap.get(itemId);
     const traverse = (node) => {
-      if (node.children === null) { // It's a file if children is null
+      if (node.children === null) { // This is a file
         descendants.push(node.id);
       }
-      if (node.children) {
+      if (Array.isArray(node.children)) { // This is a folder
         node.children.forEach(traverse);
       }
     };
@@ -110,30 +111,66 @@ export default function FileSelection({ currentUser, setIsSyncing }) {
     return descendants;
   };
 
-  const handleSelectionChange = (item, isChecked, isQuery = false) => {
-    const newSelection = new Set(selectedFileIds);
-    const descendantFiles = getDescendantFiles(item.id);
+  const getNodeSelectionState = (item) => {
+    // For a single file, the state is simple.
+    if (!item.mimeType.includes('folder')) {
+      return { isChecked: selectedFileIds.has(item.id), isIndeterminate: false };
+    }
 
-    if (isQuery) {
-      if (descendantFiles.length === 0 && item.children !== null) { // An empty or unloaded folder
-         return { isChecked: false, isIndeterminate: false };
-      }
-      const selectedCount = descendantFiles.filter(id => newSelection.has(id)).length;
+    // For a folder, we calculate its state based on its children.
+    const knownDescendants = getKnownDescendantFiles(item.id);
+
+    // If a folder's children are not loaded yet, we must rely on the initial
+    // status from the API to display it correctly on first load.
+    if (!item.is_loaded) {
       return {
-        isChecked: selectedCount === descendantFiles.length && descendantFiles.length > 0,
-        isIndeterminate: selectedCount > 0 && selectedCount < descendantFiles.length,
+        isChecked: item.sync_status === 'checked',
+        isIndeterminate: item.sync_status === 'indeterminate',
       };
     }
     
-    if (isChecked) {
-      descendantFiles.forEach(id => newSelection.add(id));
-      if (item.children === null) newSelection.add(item.id);
-    } else {
-      descendantFiles.forEach(id => newSelection.delete(id));
-      if (item.children === null) newSelection.delete(item.id);
+    // If children are loaded but there are none, it's simply unchecked.
+    if (knownDescendants.length === 0) {
+      return { isChecked: false, isIndeterminate: false };
     }
+
+    const selectedCount = knownDescendants.filter(id => selectedFileIds.has(id)).length;
+    
+    return {
+      isChecked: selectedCount === knownDescendants.length,
+      isIndeterminate: selectedCount > 0 && selectedCount < knownDescendants.length,
+    };
+  };
+
+  const handleSelectionChange = async (item, isChecked) => {
+    const newSelection = new Set(selectedFileIds);
+    let idsToUpdate = [];
+
+    if (item.mimeType.includes('folder')) {
+      // For folders, we must ask the backend for all descendant files
+      try {
+        const response = await fetch(`http://localhost:8000/drive/folder-descendants/${item.id}`, { credentials: 'include' });
+        const data = await response.json();
+        idsToUpdate = data.descendant_file_ids || [];
+      } catch (error) {
+        console.error("Failed to fetch folder descendants:", error);
+        // Prevent selection change on error
+        return;
+      }
+    } else {
+      // For single files, the ID is just the item's own ID
+      idsToUpdate = [item.id];
+    }
+
+    if (isChecked) {
+      idsToUpdate.forEach(id => newSelection.add(id));
+    } else {
+      idsToUpdate.forEach(id => newSelection.delete(id));
+    }
+    
     setSelectedFileIds(newSelection);
   };
+  
 
   const handleSync = async () => {
     setIsSyncing(true);
@@ -181,11 +218,12 @@ export default function FileSelection({ currentUser, setIsSyncing }) {
             <SelectionFileNode
               key={item.id}
               item={item}
-              selectionState={handleSelectionChange(item, null, true)}
               onSelectionChange={handleSelectionChange}
               onToggle={handleToggleNode}
               openNodes={openNodes}
               loadingNodes={loadingNodes}
+              selectionState={getNodeSelectionState(item)}
+              getNodeSelectionState={getNodeSelectionState}
             />
           ))
         )}
