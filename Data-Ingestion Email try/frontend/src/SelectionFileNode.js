@@ -1,27 +1,26 @@
-import React, { useRef, useEffect } from 'react';
+// --- CHANGE START ---
+// REPLACE the entire content of this file with the code below.
 
-export default function SelectionFileNode({ item, onSelectionChange, onToggle, openNodes, loadingNodes, selectionState, getNodeSelectionState }) {
+import React, { useState, useRef, useEffect } from 'react';
+
+export default function SelectionFileNode({ item, selectionState, onSelectionChange, getNodeSelectionState }) {
+  const [isOpen, setIsOpen] = useState(false);
   const checkboxRef = useRef(null);
 
   const isFolder = item.mimeType.includes('folder');
-  
-  // The component receives its state directly from the parent via the selectionState prop.
   const { isChecked, isIndeterminate } = selectionState;
-  
+
   useEffect(() => {
     if (checkboxRef.current) {
       checkboxRef.current.indeterminate = isIndeterminate;
     }
   }, [isIndeterminate]);
 
-  const isOpen = !!openNodes[item.id];
-  const isLoading = !!loadingNodes[item.id];
-
   return (
     <div className="file-node-container">
       <div className="file-list-item">
         {isFolder && (
-          <button className="arrow-toggle" onClick={() => onToggle(item.id)}>
+          <button className="arrow-toggle" onClick={() => setIsOpen(!isOpen)}>
             <span className={`arrow ${isOpen ? 'down' : 'right'}`}></span>
           </button>
         )}
@@ -36,18 +35,13 @@ export default function SelectionFileNode({ item, onSelectionChange, onToggle, o
       </div>
       {isFolder && isOpen && (
         <div className="file-children">
-          {isLoading && <div className="loading-text">Loading...</div>}
-          
-          {!isLoading && item.children.map(child => (
-            // The recursive call is now much simpler as the parent handles all calculations
+          {item.children.map(child => (
             <SelectionFileNode
               key={child.id}
               item={child}
+              selectionState={getNodeSelectionState(child)}
               onSelectionChange={onSelectionChange}
-              onToggle={onToggle}
-              openNodes={openNodes}
-              loadingNodes={loadingNodes}
-              selectionState={getNodeSelectionState(child)} 
+              getNodeSelectionState={getNodeSelectionState}
             />
           ))}
         </div>
@@ -55,3 +49,4 @@ export default function SelectionFileNode({ item, onSelectionChange, onToggle, o
     </div>
   );
 }
+// --- CHANGE END ---

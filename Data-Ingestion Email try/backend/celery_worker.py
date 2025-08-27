@@ -76,54 +76,41 @@ def bulk_desync_emails_task(user_email: str):
 def sync_selection_task(user_email: str, selected_file_ids: list, selected_file_names: dict):
     """
     Compares the new user selection with the old, and dispatches ingest/delete tasks.
+    Additions are handled by the ingest task itself. Deletions are handled here.
     """
     db = SessionLocal()
     try:
         user = db.query(User).filter(User.email == user_email).first()
         if not user or user.sync_status == 'syncing':
-             print(f"--- Sync already in progress for {user_email}. Aborting new selection sync. ---")
-             return
+            print(f"--- Sync already in progress for {user_email}. Aborting new selection sync. ---")
+            return
         user.sync_status = 'syncing'
         db.commit()
+
         publish_progress(user_email, 0, "Processing your new file selection...", is_done=False)
 
-        # Get the current state from the database
         current_synced_files = db.query(SyncedFile).filter(SyncedFile.user_email == user_email).all()
         current_synced_ids = {file.file_id for file in current_synced_files}
         
         new_selection_ids = set(selected_file_ids)
 
-        # Calculate what needs to be added and what needs to be removed
         ids_to_add = new_selection_ids - current_synced_ids
         ids_to_remove = current_synced_ids - new_selection_ids
 
-        # Process removals
+        # Process removals: The delete function handles removing the file from all systems,
+        # including the SyncedFile table.
         if ids_to_remove:
             publish_progress(user_email, 25, f"De-syncing {len(ids_to_remove)} files...", is_done=False)
             for file_id in ids_to_remove:
                 delete_drive_file_by_id(file_id, user_email)
 
-        # Process additions
+        # Process additions: The ingest task will handle adding the file to the SyncedFile table on success.
         if ids_to_add:
             publish_progress(user_email, 50, f"Syncing {len(ids_to_add)} new files...", is_done=False)
             for file_id in ids_to_add:
-                # We need to re-import the task here for Celery to avoid circular dependencie
                 ingest_single_drive_file_task.delay(user_email, file_id)
         
-        # Update the database to reflect the new state
-        publish_progress(user_email, 90, "Finalizing selection...", is_done=False)
-        db.query(SyncedFile).filter(SyncedFile.user_email == user_email).delete()
-        
-        new_synced_entries = []
-        for file_id in new_selection_ids:
-            new_synced_entries.append(
-                SyncedFile(user_email=user_email, file_id=file_id, file_name=selected_file_names.get(file_id, "Unknown Name"))
-            )
-        
-        db.bulk_save_objects(new_synced_entries)
-        db.commit()
-
-        publish_progress(user_email, 100, "Your file selection has been updated.", is_done=True, event="refresh_ui")
+        publish_progress(user_email, 100, "Your file selection update is in progress.", is_done=True, event="refresh_ui")
 
     finally:
         user = db.query(User).filter(User.email == user_email).first()

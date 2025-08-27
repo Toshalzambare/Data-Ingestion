@@ -180,11 +180,20 @@ def perform_delta_drive_sync(user_email: str):
     db = SessionLocal()
     try:
         user = db.query(User).filter(User.email == user_email).first()
-        if not user or not user.google_drive_change_token:
-            print(f"--- No change token for {user_email}, cannot perform delta sync. ---")
-            return
+        if not user: return
 
         service = build('drive', 'v3', credentials=creds)
+
+        if not user.google_drive_change_token:
+            print(f"--- No change token for {user_email}. Fetching initial start token. ---")
+            response = service.changes().getStartPageToken().execute()
+            start_token = response.get('startPageToken')
+            user.google_drive_change_token = start_token
+            db.commit()
+            print(f"--- Initial token saved for {user_email}. Next sync will detect changes. ---")
+            publish_progress(user_email, 100, "Initial sync point established.", is_done=True)
+            return
+
         page_token = user.google_drive_change_token
         
         while page_token is not None:
@@ -197,32 +206,32 @@ def perform_delta_drive_sync(user_email: str):
             for change in changes:
                 file_id = change.get('fileId')
                 
-                # --- THIS IS THE NEW, CORRECTED LOGIC ---
+                # Check if this change is already pending to avoid duplicates
+                if db.query(PendingUpdate).filter_by(user_email=user_email, file_id=file_id).first():
+                    continue
+
                 if change.get('removed'):
-                    change_type = 'deleted'
-                    # Look up the deleted file's name in our own database
+                    # A file was deleted from Drive. Only stage this if we were tracking it.
                     synced_file_entry = db.query(SyncedFile).filter_by(user_email=user_email, file_id=file_id).first()
                     if synced_file_entry:
-                        file_name = synced_file_entry.file_name
-                    else:
-                        # If we don't know about the file, we can't stage a deletion for it.
-                        continue
+                        new_update = PendingUpdate(
+                            user_email=user_email, file_id=file_id,
+                            file_name=synced_file_entry.file_name, change_type='deleted'
+                        )
+                        db.add(new_update)
                 else:
+                    # A file was added or modified.
                     file = change.get('file')
-                    if not file or file.get('mimeType') == 'application/vnd.google-apps.folder':
-                        continue # Skip folders
-                    
-                    change_type = 'modified' 
-                    file_name = file.get('name')
-                # --- END OF NEW LOGIC ---
+                    if not file or 'folder' in file.get('mimeType', ''):
+                        continue # Ignore folders
 
-                exists = db.query(PendingUpdate).filter_by(user_email=user_email, file_id=file_id).first()
-                if not exists:
+                    is_currently_synced = db.query(SyncedFile).filter_by(user_email=user_email, file_id=file_id).first()
+                    
+                    change_type = 'modified' if is_currently_synced else 'added'
+                    
                     new_update = PendingUpdate(
-                        user_email=user_email,
-                        file_id=file_id,
-                        file_name=file_name,
-                        change_type=change_type
+                        user_email=user_email, file_id=file_id,
+                        file_name=file.get('name'), change_type=change_type
                     )
                     db.add(new_update)
 
@@ -458,189 +467,46 @@ def get_all_drive_files(user_email: str, page_token: str = None):
     
 
 def get_full_drive_tree(user_email: str):
-    """
-    Fetches all files and folders from a user's Drive and builds a
-    hierarchical tree structure.
-    """
-    creds = _get_credentials_for_user(user_email)
-    if not creds: return {"error": "User credentials not found."}
-    
-    try:
-        service = build('drive', 'v3', credentials=creds)
-        all_drive_items = []
-        page_token = None
-        
-        # Fetch all items (files and folders)
-        while True:
-            response = service.files().list(
-                q="trashed=false",
-                pageSize=1000,
-                fields="nextPageToken, files(id, name, mimeType, parents)",
-                pageToken=page_token
-            ).execute()
-            all_drive_items.extend(response.get('files', []))
-            page_token = response.get('nextPageToken', None)
-            if not page_token: break
-        
-        # Build a map for easy lookup and initialize children list
-        item_map = {item['id']: item for item in all_drive_items}
-        for item in item_map.values():
-            item['children'] = []
+     """
+     Fetches all files and folders from a user's Drive and builds a
+     hierarchical tree structure.
+     """
+     creds = _get_credentials_for_user(user_email)
+     if not creds: return {"error": "User credentials not found."}
+     
+     try:
+         service = build('drive', 'v3', credentials=creds)
+         all_drive_items = []
+         page_token = None
+         
+         while True:
+             response = service.files().list(
+                 q="trashed=false",
+                 pageSize=1000,
+                 fields="nextPageToken, files(id, name, mimeType, parents)",
+                 pageToken=page_token
+             ).execute()
+             all_drive_items.extend(response.get('files', []))
+             page_token = response.get('nextPageToken', None)
+             if not page_token: break
+         
+         item_map = {item['id']: item for item in all_drive_items}
+         for item in item_map.values():
+             item['children'] = []
 
-        # Assemble the tree structure
-        root_items = []
-        for item in item_map.values():
-            if item.get('parents'):
-                parent_id = item['parents'][0]
-                if parent_id in item_map:
-                    item_map[parent_id]['children'].append(item)
-                else:
-                    root_items.append(item)
-            else:
+         root_items = []
+         for item in item_map.values():
+             if item.get('parents'):
+                 parent_id = item['parents'][0]
+                 if parent_id in item_map:
+                     item_map[parent_id]['children'].append(item)
+                 else:
+                     root_items.append(item)
+             else:
                 root_items.append(item)
-        
-        return {"tree": root_items}
+         
+         return {"tree": root_items}
 
-    except HttpError as error:
-        print(f'An error occurred while building Drive tree: {error}')
-        return {"error": str(error)}
-
-
-def _get_drive_map_from_cache_or_api(user_email: str, service):
-    """
-    Retrieves the user's full Drive file map from Redis cache.
-    If not cached, it fetches from the Google Drive API and caches it for 10 minutes.
-    """
-    cache_key = f"drive_map:{user_email}"
-    try:
-        cached_map = sync_redis_client.get(cache_key)
-        if cached_map:
-            print(f"--- Found Drive map in cache for user {user_email} ---")
-            return json.loads(cached_map)
-    except Exception as e:
-        print(f"--- Redis cache read error: {e}. Fetching from API. ---")
-
-    print(f"--- No cache found for {user_email}. Fetching full Drive map from API. ---")
-    all_drive_items_map = {}
-    page_token = None
-    while True:
-        response = service.files().list(
-            q="trashed=false", pageSize=1000,
-            fields="nextPageToken, files(id, name, mimeType, parents)",
-            pageToken=page_token
-        ).execute()
-        for item in response.get('files', []):
-            all_drive_items_map[item['id']] = item
-        page_token = response.get('nextPageToken', None)
-        if not page_token: break
-    
-    try:
-        # Cache the result for 10 minutes (600 seconds)
-        sync_redis_client.set(cache_key, json.dumps(all_drive_items_map), ex=600)
-    except Exception as e:
-        print(f"--- Redis cache write error: {e} ---")
-
-    return all_drive_items_map
-
-def get_drive_folder_contents(user_email: str, folder_id: str, db: Session):
-    """
-    Fetches immediate children of a folder and calculates the sync status for any subfolders.
-    """
-    creds = _get_credentials_for_user(user_email)
-    if not creds:
-        return {"error": "User credentials not found."}
-
-    try:
-        service = build('drive', 'v3', credentials=creds)
-
-        # Step 1: Get the master list of all currently synced file IDs for the user.
-        synced_files_from_db = db.query(SyncedFile.file_id).filter(SyncedFile.user_email == user_email).all()
-        synced_file_ids_set = {item[0] for item in synced_files_from_db}
-        
-        # Step 2: Use our new caching function to get the full Drive map efficiently.
-        all_drive_items_map = _get_drive_map_from_cache_or_api(user_email, service)
-
-        # The rest of the function (helper, logic) remains the same...
-        def get_all_descendant_files(start_folder_id):
-            # ... (no changes inside this helper)
-            descendants = []
-            queue = [start_folder_id]
-            while queue:
-                current_id = queue.pop(0)
-                for item in all_drive_items_map.values():
-                    if item.get('parents') and current_id in item['parents']:
-                        if 'folder' in item['mimeType']:
-                            queue.append(item['id'])
-                        else:
-                            descendants.append(item['id'])
-            return descendants
-
-        # Step 3: Fetch the immediate children of the requested folder_id.
-        query = f"'{folder_id}' in parents and trashed=false"
-        # ... (the rest of the function from here is unchanged)
-        results = service.files().list(
-            q=query, pageSize=1000,
-            fields="files(id, name, mimeType)",
-        ).execute()
-        
-        items_to_return = []
-        for item in results.get('files', []):
-            if 'folder' in item['mimeType']:
-                descendant_files = get_all_descendant_files(item['id'])
-                if not descendant_files:
-                    item['sync_status'] = 'none'
-                else:
-                    selected_count = sum(1 for file_id in descendant_files if file_id in synced_file_ids_set)
-                    if selected_count == len(descendant_files):
-                        item['sync_status'] = 'checked'
-                    elif selected_count > 0:
-                        item['sync_status'] = 'indeterminate'
-                    else:
-                        item['sync_status'] = 'none'
-            else:
-                item['sync_status'] = 'checked' if item['id'] in synced_file_ids_set else 'none'
-            
-            items_to_return.append(item)
-
-        items_to_return.sort(key=lambda x: (not 'folder' in x['mimeType'], x['name'].lower()))
-        
-        return {"items": items_to_return}
-
-    except HttpError as error:
-        print(f'An error occurred while fetching folder contents: {error}')
-        return {"error": str(error)}
-
-
-# 2. Update 'get_folder_descendant_files'
-#    REPLACE the existing function with this refactored version.
-
-def get_folder_descendant_files(user_email: str, folder_id: str):
-    """
-    Efficiently fetches a list of all descendant file IDs for a given folder using a cache.
-    """
-    creds = _get_credentials_for_user(user_email)
-    if not creds:
-        return {"error": "User credentials not found."}
-
-    try:
-        service = build('drive', 'v3', credentials=creds)
-
-        # Use our new caching function to get the full Drive map efficiently.
-        all_drive_items_map = _get_drive_map_from_cache_or_api(user_email, service)
-
-        descendant_file_ids = []
-        queue = [folder_id]
-        while queue:
-            current_id = queue.pop(0)
-            for item in all_drive_items_map.values():
-                if item.get('parents') and current_id in item['parents']:
-                    if 'folder' in item['mimeType']:
-                        queue.append(item['id'])
-                    else:
-                        descendant_file_ids.append(item['id'])
-        
-        return {"descendant_file_ids": descendant_file_ids}
-
-    except HttpError as error:
-        print(f'An error occurred while fetching descendants: {error}')
-        return {"error": str(error)}
+     except HttpError as error:
+         print(f'An error occurred while building Drive tree: {error}')
+         return {"error": str(error)}
