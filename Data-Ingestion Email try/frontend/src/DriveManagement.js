@@ -27,12 +27,12 @@ export default function DriveManagement({ currentUser, setIsSyncing, refreshTrig
         >
           File Selection
         </button>
-        <button
+        {/*<button
           className={`tab-button ${activeTab === 'rules' ? 'active' : ''}`}
           onClick={() => setActiveTab('rules')}
         >
           Rules
-        </button>
+        </button> */}
         <button
           className={`tab-button ${activeTab === 'updates' ? 'active' : ''}`}
           onClick={() => setActiveTab('updates')}
@@ -43,7 +43,7 @@ export default function DriveManagement({ currentUser, setIsSyncing, refreshTrig
 
       <div className="dashboard-content">
         {activeTab === 'selection' && <FileSelection currentUser={currentUser} setIsSyncing={setIsSyncing} />}
-        {activeTab === 'rules' && <Settings currentUser={currentUser} />}
+        {/*{activeTab === 'rules' && <Settings currentUser={currentUser} />} */}
         {activeTab === 'updates' && <FileUpdates currentUser={currentUser} refreshTrigger={refreshTrigger} onUpdateComplete={handleUpdateComplete} />}
       </div>
     </div>

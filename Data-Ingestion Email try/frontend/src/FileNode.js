@@ -13,7 +13,7 @@ export default function FileNode({ file, onActionComplete, setIsSyncing, setActi
     if (!isOpen && children.length === 0) {
       setIsLoading(true);
       try {
-        const response = await fetch(`http://localhost:8000/drive/tree/${file.id}`, { credentials: 'include' });
+        const response = await fetch(`http://localhost:8000/drive/synced-tree/${file.id}`, { credentials: 'include' });
         if (response.ok) {
           const data = await response.json();
           const sortedChildren = (data.files || []).sort((a, b) => {
@@ -67,7 +67,7 @@ export default function FileNode({ file, onActionComplete, setIsSyncing, setActi
   return (
     <div className="file-node">
       <div 
-        className={`synced-list-item ${file.is_synced ? 'synced' : 'not-synced'}`}
+        className={`synced-list-item ${isFolder ? '' : (file.is_synced ? 'synced' : 'not-synced')}`}
         onClick={handleToggle}
         style={{ cursor: isFolder ? 'pointer' : 'default' }}
       >

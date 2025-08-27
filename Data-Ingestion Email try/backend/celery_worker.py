@@ -1,12 +1,14 @@
 from celery import Celery
 import os
 from ingest import ingest_file, ingest_url, ingest_email, publish_progress, bulk_ingest_emails
-from google_services import perform_initial_drive_sync, perform_delta_drive_sync, ingest_single_drive_file
+from google_services import perform_delta_drive_sync, ingest_single_drive_file
 from gmail_services import get_all_message_ids, delete_all_emails
 
 from google_services import delete_drive_file_by_id
-from models import SyncedFile, PendingUpdate
+from models import User, SyncedFile, PendingUpdate
 from database import SessionLocal
+from googleapiclient.discovery import build
+from google_services import _get_credentials_for_user, watch_google_drive
 
 celery_app = Celery('tasks', broker='redis://localhost:6379/0', backend='redis://localhost:6379/0')
 
@@ -30,12 +32,6 @@ def ingest_url_task(url: str, user_email: str):
     ingest_url(url, user_email) # Pass user_email
     return {"status": "success", "processed_url": url}
 
-@celery_app.task(name='initial_drive_sync_task')
-def initial_drive_sync_task(user_email: str):
-    """Background task to perform the initial, full sync of a user's Google Drive."""
-    print(f"Celery worker: Starting initial Drive sync for {user_email}")
-    perform_initial_drive_sync(user_email)
-    return {"status": "success", "user": user_email}
 
 @celery_app.task(name='delta_drive_sync_task')
 def delta_drive_sync_task(user_email: str):
@@ -83,6 +79,12 @@ def sync_selection_task(user_email: str, selected_file_ids: list, selected_file_
     """
     db = SessionLocal()
     try:
+        user = db.query(User).filter(User.email == user_email).first()
+        if not user or user.sync_status == 'syncing':
+             print(f"--- Sync already in progress for {user_email}. Aborting new selection sync. ---")
+             return
+        user.sync_status = 'syncing'
+        db.commit()
         publish_progress(user_email, 0, "Processing your new file selection...", is_done=False)
 
         # Get the current state from the database
@@ -99,7 +101,7 @@ def sync_selection_task(user_email: str, selected_file_ids: list, selected_file_
         if ids_to_remove:
             publish_progress(user_email, 25, f"De-syncing {len(ids_to_remove)} files...", is_done=False)
             for file_id in ids_to_remove:
-                delete_drive_file_by_id(user_email, file_id)
+                delete_drive_file_by_id(file_id, user_email)
 
         # Process additions
         if ids_to_add:
@@ -124,6 +126,10 @@ def sync_selection_task(user_email: str, selected_file_ids: list, selected_file_
         publish_progress(user_email, 100, "Your file selection has been updated.", is_done=True, event="refresh_ui")
 
     finally:
+        user = db.query(User).filter(User.email == user_email).first()
+        if user:
+            user.sync_status = 'idle'
+            db.commit()
         db.close()
 
 @celery_app.task(name='apply_updates_task')
@@ -133,6 +139,12 @@ def apply_updates_task(user_email: str, update_ids: list):
     """
     db = SessionLocal()
     try:
+        user = db.query(User).filter(User.email == user_email).first()
+        if not user or user.sync_status == 'syncing':
+             print(f"--- Sync already in progress for {user_email}. Aborting new selection sync. ---")
+             return
+        user.sync_status = 'syncing'
+        db.commit()
         updates_to_process = db.query(PendingUpdate).filter(
             PendingUpdate.user_email == user_email,
             PendingUpdate.id.in_(update_ids)
@@ -150,20 +162,10 @@ def apply_updates_task(user_email: str, update_ids: list):
 
             if update.change_type == 'deleted':
                 # This function already handles deletion from Qdrant, MinIO, and our synced_files table.
-                delete_drive_file_by_id(user_email, update.file_id)
+                delete_drive_file_by_id(update.file_id, user_email)
             else: # 'added' or 'modified'
                 # Ingest the file
                 ingest_single_drive_file_task.delay(user_email, update.file_id)
-                # Ensure it's in our master synced list
-                exists = db.query(SyncedFile).filter_by(user_email=user_email, file_id=update.file_id).first()
-                if not exists:
-                    new_synced_file = SyncedFile(
-                        user_email=user_email,
-                        file_id=update.file_id,
-                        file_name=update.file_name
-                    )
-                    db.add(new_synced_file)
-            
             # Remove the processed update from the pending list
             db.delete(update)
 
@@ -171,4 +173,8 @@ def apply_updates_task(user_email: str, update_ids: list):
         publish_progress(user_email, 100, "All approved updates have been applied.", is_done=True, event="refresh_ui")
 
     finally:
+        user = db.query(User).filter(User.email == user_email).first()
+        if user:
+            user.sync_status = 'idle'
+            db.commit()
         db.close()

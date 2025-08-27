@@ -27,33 +27,12 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
     }
   }, [currentUser]);
 
-  const handleStartInitialSync = async () => {
-    if (!window.confirm("This will start syncing your entire Google Drive based on your current rules. Continue?")) {
-      return;
-    }
-    try {
-      setIsSyncing(true);
-      const response = await fetch('http://localhost:8000/sync/start-initial', { // <-- ADD 'response ='
-        method: 'POST',
-        credentials: 'include'
-      });
-      const data = await response.json(); // <-- ADD THIS LINE
-      if (data.task_id) {
-        setActiveTaskId(data.task_id); // <-- ADD THIS LINE
-      }
-    } catch (error) {
-      console.error("Failed to start initial sync:", error);
-      alert("Failed to start initial sync.");
-      setIsSyncing(false);
-    }
-  };
-
-  
   const fetchDriveTree = useCallback(async () => {
     if (!currentUser) return;
     setDriveFiles([]); 
+
     try {
-      const response = await fetch('http://localhost:8000/drive/tree/root', { credentials: 'include' });
+      const response = await fetch('http://localhost:8000/drive/synced-tree/root', { credentials: 'include' });
       if (response.ok) {
         const data = await response.json();
         const sortedFiles = (data.files || []).sort((a, b) => {
@@ -108,23 +87,9 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
     // when the last task reports it is done.
 };
 
-  const handleForceSync = async () => {
-    try {
-      setIsSyncing(true);
-      const response = await fetch('http://localhost:8000/drive/trigger-sync', {
-        method: 'POST',
-        credentials: 'include'
-      });
-      const data = await response.json();
-      if (data.task_id) {
-        setActiveTaskId(data.task_id); // <-- ADD THIS LINE
-      }
-    } catch (error) {
-      console.error("Failed to trigger sync:", error);
-      alert("Failed to start the re-sync process.");
-      setIsSyncing(false);
-    }
-  };
+const handleRefresh = async () => {
+  fetchDriveTree();
+};
 
 
   const handleUrlIngest = async () => {
@@ -184,23 +149,6 @@ const handleDrop = (event) => {
 
   return (
     <div className="connections-dashboard">
-      {!currentUser.is_initial_sync_complete ? (
-        // --- ONBOARDING VIEW for new users ---
-        <div className="dashboard-content single-column">
-          <Settings currentUser={currentUser} />
-          <div className="onboarding-footer">
-            <p>Once you are happy with your exclusion rules, start your first sync.</p>
-            <button
-              className="button-primary large-button"
-              onClick={handleStartInitialSync}
-            >
-              Start Initial Sync
-            </button>
-          </div>
-        </div>
-      ) : (
-        // --- NORMAL VIEW for returning users ---
-        <> 
           {activeTab === 'sources' && (
             <div className="dashboard-content">
               <div className="dashboard-column">
@@ -260,7 +208,7 @@ const handleDrop = (event) => {
                 <div className="drive-header">
                   <span className="drive-header-title">Synced from Google Drive</span>
                   <div className="drive-header-actions">
-                    <button className="button-resync" onClick={handleForceSync} title="Force Re-Sync">
+                    <button className="button-resync" onClick={handleRefresh} title="Refresh">
                       🔄
                     </button>
                     <button className="button-toggle-drive" onClick={() => setIsDriveListOpen(!isDriveListOpen)} title="Toggle list view">
@@ -277,7 +225,7 @@ const handleDrop = (event) => {
                         <FileNode
                           key={file.id}
                           file={file}
-                          onActionComplete={fetchDriveTree}
+                          onActionComplete={() => fetchDriveTree()}
                           setIsSyncing={setIsSyncing}
                           setActiveTaskId={setActiveTaskId}
                         />
@@ -292,8 +240,6 @@ const handleDrop = (event) => {
               </div>
             </div>
           )}
-        </>
-      )}
     </div>
   );
   

@@ -15,7 +15,7 @@ from google_auth import get_google_auth_url, get_google_tokens
 from jose import jwt, JOSEError
 from fastapi import Request, Response, Depends, HTTPException, status, Header
 from datetime import datetime, timedelta, timezone
-from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, get_all_drive_files,delete_drive_file_by_id
+from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, get_all_drive_files,delete_drive_file_by_id,get_full_drive_tree, get_drive_folder_contents
 from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from fastapi import Depends
@@ -24,7 +24,7 @@ from models import User, IngestionRule, SyncedFile, PendingUpdate
 from security import encrypt_token
 from googleapiclient.discovery import build
 from celery_worker import (
-    ingest_file_task, ingest_url_task, initial_drive_sync_task, 
+    ingest_file_task, ingest_url_task,
     delta_drive_sync_task, ingest_single_drive_file_task,
     ingest_email_task,bulk_ingest_emails_task, bulk_desync_emails_task,
     sync_selection_task, apply_updates_task
@@ -293,21 +293,6 @@ def trigger_sync(
     return {"status": "success", "message": "Delta sync has been triggered.", "task_id": task.id}
 
 
-@app.post("/sync/start-initial", tags=["Google Drive"])
-def start_initial_sync(
-    current_user: dict = Depends(get_google_credentials),
-    db: Session = Depends(get_db)
-):
-    """
-    Manually triggers the initial Google Drive sync for the logged-in user.
-    """
-    user_email = current_user.get("email")
-    
-    # Trigger the task
-    task = initial_drive_sync_task.delay(user_email)
-    return {"status": "success", "message": "Initial sync has started in the background.", "task_id": task.id}
-
-
 @app.get("/settings/rules", tags=["Settings"])
 def get_rules(
     current_user: dict = Depends(get_google_credentials), 
@@ -523,154 +508,228 @@ def get_drive_files(google_creds: dict = Depends(get_google_credentials)):
     files = list_drive_files(user_email=user_email)
     return files
 
-@app.get("/drive/synced-files", tags=["Google Drive"])
-def get_synced_drive_files(current_user: dict = Depends(get_google_credentials)):
-    """
-    Gets a list of all Google Drive files that have been synced for the
-    currently logged-in user.
-    """
-    user_email = current_user.get("email")
-    if not user_email:
-        raise HTTPException(status_code=401, detail="Could not validate credentials")
+# @app.get("/drive/synced-files", tags=["Google Drive"])
+# def get_synced_drive_files(current_user: dict = Depends(get_google_credentials)):
+#     """
+#     Gets a list of all Google Drive files that have been synced for the
+#     currently logged-in user.
+#     """
+#     user_email = current_user.get("email")
+#     if not user_email:
+#         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
-    # This filter will find all vector points that belong to the current user
-    # AND have a 'google_file_id', indicating they came from Google Drive.
-    user_drive_filter = rest.Filter(must=[
-        rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),
-        # This clause checks that the 'google_file_id' key exists and is not null/empty.
-        rest.Filter(
-            must_not=[
-                # CHANGE 'IsEmpty' to 'PayloadField' on the next line
-                rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.google_file_id"))
-            ]
-        )
-    ])
-    # --- END REPLACEMENT ---
+#     # This filter will find all vector points that belong to the current user
+#     # AND have a 'google_file_id', indicating they came from Google Drive.
+#     user_drive_filter = rest.Filter(must=[
+#         rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),
+#         # This clause checks that the 'google_file_id' key exists and is not null/empty.
+#         rest.Filter(
+#             must_not=[
+#                 # CHANGE 'IsEmpty' to 'PayloadField' on the next line
+#                 rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.google_file_id"))
+#             ]
+#         )
+#     ])
+#     # --- END REPLACEMENT ---
+
+#     try:
+#         # We need to scan both collections
+#         text_points, _ = qdrant_client_instance.scroll(
+#             collection_name=TEXT_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000
+#         )
+#         media_points, _ = qdrant_client_instance.scroll(
+#             collection_name=MEDIA_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000
+#         )
+
+#         all_points = text_points + media_points
+        
+#         # We use a dictionary to get a unique list of files based on their Google fileId.
+#         unique_files = {}
+#         for point in all_points:
+#             metadata = point.payload.get("metadata", {})
+#             file_id = metadata.get("google_file_id")
+#             if file_id and file_id not in unique_files:
+#                 unique_files[file_id] = {
+#                     "id": file_id,
+#                     "name": metadata.get("file_name"),
+#                     "type": metadata.get("content_type", "document") # We can use this for icons later
+#                 }
+        
+#         # Return the unique files as a list
+#         return {"files": list(unique_files.values())}
+
+#     except Exception as e:
+#         print(f"ERROR getting synced files for user {user_email}: {e}")
+#         raise HTTPException(status_code=500, detail="Error retrieving synced files.")
+
+
+# # In backend/main.py
+
+# # In backend/main.py
+
+@app.get("/drive/synced-tree/{folder_id}", tags=["Google Drive"])
+def get_synced_drive_tree(folder_id: str, current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
+    user_email = current_user.get("email")
+    creds = _get_credentials_for_user(user_email)
+    if not creds: raise HTTPException(status_code=404, detail="User credentials not found.")
 
     try:
-        # We need to scan both collections
-        text_points, _ = qdrant_client_instance.scroll(
-            collection_name=TEXT_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000
-        )
-        media_points, _ = qdrant_client_instance.scroll(
-            collection_name=MEDIA_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000
-        )
+        # Step 1: Get the set of all synced file IDs from our database
+        synced_files_from_db = db.query(SyncedFile.file_id).filter(SyncedFile.user_email == user_email).all()
+        synced_file_ids = {item[0] for item in synced_files_from_db}
 
-        all_points = text_points + media_points
-        
-        # We use a dictionary to get a unique list of files based on their Google fileId.
-        unique_files = {}
-        for point in all_points:
-            metadata = point.payload.get("metadata", {})
-            file_id = metadata.get("google_file_id")
-            if file_id and file_id not in unique_files:
-                unique_files[file_id] = {
-                    "id": file_id,
-                    "name": metadata.get("file_name"),
-                    "type": metadata.get("content_type", "document") # We can use this for icons later
-                }
-        
-        # Return the unique files as a list
-        return {"files": list(unique_files.values())}
+        if not synced_file_ids:
+            return {"files": []}
 
-    except Exception as e:
-        print(f"ERROR getting synced files for user {user_email}: {e}")
-        raise HTTPException(status_code=500, detail="Error retrieving synced files.")
-
-
-# --- REPLACE your entire 'get_drive_tree' function with this new, advanced version ---
-
-# --- REPLACE your entire 'get_drive_tree' function with this ---
-
-@app.get("/drive/tree/{folder_id}", tags=["Google Drive"])
-def get_drive_tree(folder_id: str, current_user: dict = Depends(get_google_credentials)):
-    user_email = current_user.get("email")
-    if not user_email:
-        raise HTTPException(status_code=401, detail="Could not validate credentials")
-
-    try:
-        # Step 1: Get the set of all synced file IDs from Qdrant
-        user_drive_filter = rest.Filter(must=[
-            rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),
-            rest.Filter(must_not=[rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.google_file_id"))])
-        ])
-        text_points, _ = qdrant_client_instance.scroll(collection_name=TEXT_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000, with_payload=["metadata.google_file_id"])
-        media_points, _ = qdrant_client_instance.scroll(collection_name=MEDIA_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000, with_payload=["metadata.google_file_id"])
-        synced_file_ids = {p.payload["metadata"]["google_file_id"] for p in text_points + media_points}
-
-        # Step 2: Get all files and folders from Google Drive at once
-        creds = _get_credentials_for_user(user_email)
-        if not creds: raise HTTPException(status_code=404, detail="User credentials not found.")
+        # Step 2: Fetch ALL files and folders from Google Drive to build a complete map
         service = build('drive', 'v3', credentials=creds)
-        
         all_drive_items = []
         page_token = None
         while True:
             response = service.files().list(
                 q="trashed=false", pageSize=1000,
-                fields="nextPageToken, files(id, name, mimeType, parents)", pageToken=page_token
+                fields="files(id, name, mimeType, parents)",
+                pageToken=page_token
             ).execute()
             all_drive_items.extend(response.get('files', []))
             page_token = response.get('nextPageToken', None)
-            if page_token is None: break
-
-        # Step 3: Build the tree structure and calculate sync status
+            if not page_token: break
+        
         item_map = {item['id']: item for item in all_drive_items}
-        for item in item_map.values():
-            item['children'] = []
-            is_folder = 'folder' in item['mimeType']
-            item['is_synced'] = not is_folder and item['id'] in synced_file_ids
+        
+        # Step 3: Determine the necessary items (synced files + their parent folders)
+        items_to_include = set()
+        for file_id in synced_file_ids:
+            if file_id in item_map:
+                items_to_include.add(file_id)
+                current_item = item_map[file_id]
+                while current_item and current_item.get('parents'):
+                    parent_id = current_item['parents'][0]
+                    if parent_id in item_map:
+                        items_to_include.add(parent_id)
+                        current_item = item_map[parent_id]
+                    else: break
 
+        # Step 4: Filter the original list, add sync status, and build the tree
+        filtered_items = [item for item in all_drive_items if item['id'] in items_to_include]
+        for item in filtered_items:
+            item['is_synced'] = item['id'] in synced_file_ids
+            item['children'] = [] # Initialize children list
+
+        # Assemble the parent-child relationships for the filtered items
         root_items = []
-        for item in item_map.values():
-            # An item is in the root if its parent is not in our map of items
+        filtered_item_map = {item['id']: item for item in filtered_items}
+        for item in filtered_items:
             if item.get('parents'):
                 parent_id = item['parents'][0]
-                if parent_id in item_map:
-                    item_map[parent_id]['children'].append(item)
-                else: # Parent is not in the map, so it's a root-level shared file/folder
-                    root_items.append(item)
-            else: # No parent means it's a root item
-                root_items.append(item)
-        
-        # This function recursively determines a folder's sync status
-        def calculate_folder_status(folder):
-            if 'folder_status_calculated' in folder: return folder['is_synced']
-            
-            is_fully_synced = True
-            for child in folder['children']:
-                is_child_synced = False
-                if 'folder' in child['mimeType']:
-                    is_child_synced = calculate_folder_status(child)
+                if parent_id in filtered_item_map:
+                    filtered_item_map[parent_id]['children'].append(item)
                 else:
-                    is_child_synced = child['is_synced']
-                
-                if not is_child_synced:
-                    is_fully_synced = False
-            
-            folder['is_synced'] = is_fully_synced
-            folder['folder_status_calculated'] = True
-            return is_fully_synced
+                    root_items.append(item)
+            else:
+                root_items.append(item)
 
-        # Calculate status for all top-level folders
-        for item in root_items:
-            if 'folder' in item['mimeType']:
-                calculate_folder_status(item)
-
-        # Find and return the children of the requested folder_id
+        # Step 5: Return the correct part of the tree
         if folder_id == 'root':
             return {"files": root_items}
-        elif folder_id in item_map:
-            for child_folder in item_map[folder_id]['children']:
-                if 'folder' in child_folder['mimeType']:
-                    calculate_folder_status(child_folder)
-            return {"files": item_map[folder_id]['children']}
+        elif folder_id in filtered_item_map:
+            return {"files": filtered_item_map[folder_id]['children']}
         else:
             return {"files": []}
 
     except Exception as e:
-        print(f"ERROR getting drive tree for user {user_email}, folder {folder_id}: {e}")
+        print(f"ERROR getting synced drive tree for user {user_email}: {e}")
         raise HTTPException(status_code=500, detail="Error retrieving drive tree.")
+
+# @app.get("/drive/tree/{folder_id}", tags=["Google Drive"])
+# def get_drive_tree(folder_id: str, current_user: dict = Depends(get_google_credentials)):
+#     user_email = current_user.get("email")
+#     if not user_email:
+#         raise HTTPException(status_code=401, detail="Could not validate credentials")
+
+#     try:
+#         # Step 1: Get the set of all synced file IDs from Qdrant
+#         user_drive_filter = rest.Filter(must=[
+#             rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),
+#             rest.Filter(must_not=[rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.google_file_id"))])
+#         ])
+#         text_points, _ = qdrant_client_instance.scroll(collection_name=TEXT_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000, with_payload=["metadata.google_file_id"])
+#         media_points, _ = qdrant_client_instance.scroll(collection_name=MEDIA_COLLECTION_NAME, scroll_filter=user_drive_filter, limit=10000, with_payload=["metadata.google_file_id"])
+#         synced_file_ids = {p.payload["metadata"]["google_file_id"] for p in text_points + media_points}
+
+#         # Step 2: Get all files and folders from Google Drive at once
+#         creds = _get_credentials_for_user(user_email)
+#         if not creds: raise HTTPException(status_code=404, detail="User credentials not found.")
+#         service = build('drive', 'v3', credentials=creds)
+        
+#         all_drive_items = []
+#         page_token = None
+#         while True:
+#             response = service.files().list(
+#                 q="trashed=false", pageSize=1000,
+#                 fields="nextPageToken, files(id, name, mimeType, parents)", pageToken=page_token
+#             ).execute()
+#             all_drive_items.extend(response.get('files', []))
+#             page_token = response.get('nextPageToken', None)
+#             if page_token is None: break
+
+#         # Step 3: Build the tree structure and calculate sync status
+#         item_map = {item['id']: item for item in all_drive_items}
+#         for item in item_map.values():
+#             item['children'] = []
+#             is_folder = 'folder' in item['mimeType']
+#             item['is_synced'] = not is_folder and item['id'] in synced_file_ids
+
+#         root_items = []
+#         for item in item_map.values():
+#             # An item is in the root if its parent is not in our map of items
+#             if item.get('parents'):
+#                 parent_id = item['parents'][0]
+#                 if parent_id in item_map:
+#                     item_map[parent_id]['children'].append(item)
+#                 else: # Parent is not in the map, so it's a root-level shared file/folder
+#                     root_items.append(item)
+#             else: # No parent means it's a root item
+#                 root_items.append(item)
+        
+#         # This function recursively determines a folder's sync status
+#         def calculate_folder_status(folder):
+#             if 'folder_status_calculated' in folder: return folder['is_synced']
+            
+#             is_fully_synced = True
+#             for child in folder['children']:
+#                 is_child_synced = False
+#                 if 'folder' in child['mimeType']:
+#                     is_child_synced = calculate_folder_status(child)
+#                 else:
+#                     is_child_synced = child['is_synced']
+                
+#                 if not is_child_synced:
+#                     is_fully_synced = False
+            
+#             folder['is_synced'] = is_fully_synced
+#             folder['folder_status_calculated'] = True
+#             return is_fully_synced
+
+#         # Calculate status for all top-level folders
+#         for item in root_items:
+#             if 'folder' in item['mimeType']:
+#                 calculate_folder_status(item)
+
+#         # Find and return the children of the requested folder_id
+#         if folder_id == 'root':
+#             return {"files": root_items}
+#         elif folder_id in item_map:
+#             for child_folder in item_map[folder_id]['children']:
+#                 if 'folder' in child_folder['mimeType']:
+#                     calculate_folder_status(child_folder)
+#             return {"files": item_map[folder_id]['children']}
+#         else:
+#             return {"files": []}
+
+#     except Exception as e:
+#         print(f"ERROR getting drive tree for user {user_email}, folder {folder_id}: {e}")
+#         raise HTTPException(status_code=500, detail="Error retrieving drive tree.")
 
 @app.post("/drive/files/{google_file_id}/ingest", tags=["Google Drive"])
 def ingest_drive_file(google_file_id: str, current_user: dict = Depends(get_google_credentials)):
@@ -1018,10 +1077,10 @@ def schedule_desync_all(current_user: dict = Depends(get_google_credentials)):
     return {"status": "success", "message": "Bulk email de-sync has been scheduled.", "task_id": task.id}
 
 
-@app.get("/drive/all-files", tags=["Drive Management"])
-def list_all_drive_files(page_token: str = None, current_user: dict = Depends(get_google_credentials)):
-    user_email = current_user.get("email")
-    return get_all_drive_files(user_email=user_email, page_token=page_token)
+@app.get("/drive/folder/{folder_id}", tags=["Drive Management"])
+def list_drive_folder_contents(folder_id: str, current_user: dict = Depends(get_google_credentials)):
+     user_email = current_user.get("email")
+     return get_drive_folder_contents(user_email=user_email, folder_id=folder_id)
 
 @app.get("/drive/synced-selection", tags=["Drive Management"])
 def get_synced_selection(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):

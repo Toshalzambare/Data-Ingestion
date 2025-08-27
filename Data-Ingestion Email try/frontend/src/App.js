@@ -219,6 +219,14 @@ function App() {
     checkCurrentUser();
   }, [checkCurrentUser]);
 
+
+  useEffect(() => {
+    // This effect redirects new users to the Drive Management screen for their initial setup.
+    if (currentUser && !currentUser.is_initial_sync_complete) {
+      setActiveView('drive_management');
+    }
+  }, [currentUser]);
+  
   useEffect(() => {
     if (!currentUser) return;
 

@@ -940,3 +940,46 @@ remove-pill-button:hover {
   color: #e57373; /* Red */
   text-decoration: line-through;
 }
+.file-node-container .file-list-item {
+  /* Give the list item a little less padding on the left to make room for the arrow */
+  padding: 10px 15px 10px 5px;
+}
+
+/* Styles for the collapse/expand button */
+.arrow-toggle {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch; /* Make the button fill the height of the item */
+}
+
+/* Indentation for nested items */
+.file-children {
+  padding-left: 25px;
+  border-left: 1px solid #333;
+  margin-left: 15px;
+}
+
+/* We can reuse the arrow style from the Connections view */
+.arrow {
+  border: solid var(--text-color);
+  border-width: 0 2px 2px 0;
+  display: inline-block;
+  padding: 3px;
+  transition: transform 0.2s ease-in-out;
+}
+
+.arrow.right {
+  transform: rotate(-45deg);
+}
+.arrow.down {
+  transform: rotate(45deg);
+}
+.header-actions {
+  display: flex;
+  gap: 10px; /* Adds a nice space between the buttons */
+}
