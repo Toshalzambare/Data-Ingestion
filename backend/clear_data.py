@@ -5,11 +5,14 @@ from sqlalchemy.orm import sessionmaker
 from qdrant_client import QdrantClient, models
 from minio import Minio
 from minio.deleteobjects import DeleteObject
+from models import Base
+from database import engine
 
 # --- IMPORTANT: Ensure this script can find your models ---
 # This assumes the script is in the 'backend' directory with your other files.
 from models import User, IngestionRule
 from ingest import TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME
+from models import SyncedFile, PendingUpdate
 
 # Load environment variables from .env file
 print("Loading environment variables...")
@@ -34,17 +37,26 @@ MINIO_BUCKET_NAME = "documents"
 
 # --- Main Functions ---
 
-def clear_postgresql(session):
-    """Deletes all data from User and IngestionRule tables."""
-    print("--- Clearing PostgreSQL data ---")
+def clear_postgresql():
+    """
+    Deletes all data from all tables by dropping and then recreating them.
+    """
+    print("--- ⚠️  RESETTING POSTGRESQL DATABASE ---")
     try:
-        num_users = session.query(User).delete()
-        num_rules = session.query(IngestionRule).delete()
-        session.commit()
-        print(f"✅ Successfully deleted {num_users} users and {num_rules} rules.")
+        print("Dropping all tables...")
+        # This command tells SQLAlchemy to delete all tables it knows about.
+        Base.metadata.drop_all(bind=engine)
+        print("✅ All tables dropped successfully.")
+
+        print("Recreating all tables...")
+        # This command tells SQLAlchemy to create all tables based on your models.
+        Base.metadata.create_all(bind=engine)
+        print("✅ All tables recreated successfully.")
+        print("🎉 Database has been reset to a clean state.")
+
     except Exception as e:
-        print(f"❌ Error clearing PostgreSQL: {e}")
-        session.rollback()
+        print(f"❌ Error resetting PostgreSQL database: {e}")
+
 
 def clear_qdrant():
     """Deletes and recreates the Qdrant collections."""
@@ -103,6 +115,99 @@ def clear_minio():
         print(f"❌ Error clearing MinIO: {e}")
 
 
+def cleanup_cancelled_sync(user_email: str, file_ids: list = None):
+    """
+    Cleans up all data for cancelled sync operations for a specific user.
+    If file_ids is provided, only those files are cleaned up.
+    Otherwise, all incomplete files for the user are cleaned.
+    """
+    print(f"--- Cleaning up cancelled sync for user: {user_email} ---")
+    
+    try:
+        # Connect to databases
+        from database import SessionLocal
+        db = SessionLocal()
+        qdrant_client = QdrantClient(url=QDRANT_URL)
+        minio_client = Minio(MINIO_URL, access_key=MINIO_ACCESS_KEY, secret_key=MINIO_SECRET_KEY, secure=False)
+        
+        # If no specific files provided, find all synced files
+        if not file_ids:
+            synced_files = db.query(SyncedFile).filter(SyncedFile.user_email == user_email).all()
+            file_ids = [f.file_id for f in synced_files]
+            file_names = {f.file_id: f.file_name for f in synced_files}
+        else:
+            # Get file names for provided IDs
+            synced_files = db.query(SyncedFile).filter(
+                SyncedFile.user_email == user_email,
+                SyncedFile.file_id.in_(file_ids)
+            ).all()
+            file_names = {f.file_id: f.file_name for f in synced_files}
+        
+        cleaned_count = 0
+        
+        for file_id in file_ids:
+            file_name = file_names.get(file_id, "Unknown")
+            
+            # 1. Delete from Qdrant
+            search_filter = models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="metadata.google_file_id",
+                        match=models.MatchValue(value=file_id)
+                    ),
+                    models.FieldCondition(
+                        key="metadata.user_email",
+                        match=models.MatchValue(value=user_email)
+                    )
+                ]
+            )
+            
+            for collection in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
+                try:
+                    qdrant_client.delete(
+                        collection_name=collection,
+                        points_selector=models.FilterSelector(filter=search_filter)
+                    )
+                except:
+                    pass
+            
+            # 2. Delete from MinIO
+            if file_name != "Unknown":
+                try:
+                    minio_object_name = f"{user_email}/{file_name}"
+                    minio_client.remove_object(MINIO_BUCKET_NAME, minio_object_name)
+                except:
+                    pass
+            
+            # 3. Delete from database
+            db.query(SyncedFile).filter(
+                SyncedFile.user_email == user_email,
+                SyncedFile.file_id == file_id
+            ).delete(synchronize_session=False)
+            
+            cleaned_count += 1
+        
+        # Also clear any pending updates for this user
+        db.query(PendingUpdate).filter(
+            PendingUpdate.user_email == user_email
+        ).delete(synchronize_session=False)
+        
+        # Reset user sync status
+        user = db.query(User).filter(User.email == user_email).first()
+        if user:
+            user.sync_status = 'idle'
+        
+        db.commit()
+        db.close()
+        
+        print(f"✅ Successfully cleaned up {cleaned_count} files for user {user_email}")
+        return True
+        
+    except Exception as e:
+        print(f"❌ Error during cleanup for user {user_email}: {e}")
+        return False
+
+
 if __name__ == "__main__":
     print("\n" + "="*50)
     print("⚠️  DATA WIPE SCRIPT ⚠️")
@@ -118,17 +223,16 @@ if __name__ == "__main__":
     if confirmation == "DELETE":
         print("\nStarting data wipe process...")
         
-        # Connect to PostgreSQL
-        engine = create_engine(DATABASE_URL)
-        Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-        db_session = Session()
-
-        # Run cleanup functions
-        clear_postgresql(db_session)
+        # REMOVED: The engine and session are no longer created here.
+        # The functions now handle their own connections internally.
+        
+        # Run cleanup functions without any arguments
+        clear_postgresql()
         clear_qdrant()
         clear_minio()
         
-        db_session.close()
+        # REMOVED: The db_session.close() is no longer needed.
+        
         print("\nData wipe complete. Your application is now in a fresh state.")
     else:
         print("\nConfirmation not received. Aborting data wipe.")

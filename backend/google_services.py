@@ -80,20 +80,29 @@ def _get_user_rules(user_email: str, db: Session):
             organized_rules[rule.rule_type].add(rule.value.lower())
     return organized_rules
 
-def _calculate_batch_progress(local_progress, task_index, total_tasks):
-    if total_tasks == 0:
-        return 100
-    slice_size = 100 / total_tasks
-    start_progress = task_index * slice_size
-    overall_progress = start_progress + (local_progress / 100 * slice_size)
-    return int(overall_progress)
+def _calculate_weighted_progress(local_progress, start_weight, task_weight, total_weight):
+     if total_weight == 0: return 100
+     # How much progress this task contributes to the total
+     progress_contribution = (local_progress / 100) * task_weight
+     # The final percentage is the sum of previous tasks' weights plus this task's contribution
+     overall_percentage = ((start_weight + progress_contribution) / total_weight) * 100
+     return int(overall_percentage)
 
 
 # --- Progress Publishing Utility ---
-def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False,event: str | None = None):
+def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False, event: str | None = None, task_index: int = None, total_tasks: int = None):
     channel = f"progress:{user_email}"
-    data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event":event })
-    sync_redis_client.publish(channel, data)
+    
+    if task_index is not None and total_tasks is not None and total_tasks > 1:
+        message = f"[{task_index + 1}/{total_tasks}] {message}"
+
+    data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event": event})
+    
+    try:
+        result = sync_redis_client.publish(channel, data)
+        print(f"Progress published to {channel}: {message} (listeners: {result})")
+    except Exception as e:
+        print(f"Error publishing progress: {e}")
 
 # --- (Parser functions _parse_google_form, _parse_google_app_script are unchanged) ---
 def _parse_google_form(service, file_id, file_name):
@@ -129,7 +138,7 @@ def _parse_google_app_script(service, file_id, file_name):
 
 # In backend/google_services.py
 
-def delete_drive_file_by_id(google_file_id: str, user_email: str, task_index: int, total_tasks: int):
+def delete_drive_file_by_id(google_file_id: str, user_email: str, start_weight: int, task_weight: int, total_weight: int, task_index: int, total_tasks: int, is_cancellation: bool = False):
     """
     Deletes a file from Qdrant, MinIO, and the synced_files table.
     This version robustly fetches the filename from Qdrant.
@@ -178,8 +187,24 @@ def delete_drive_file_by_id(google_file_id: str, user_email: str, task_index: in
     finally:
         db.close()
     
-    final_progress = 100 if task_index == total_tasks - 1 else _calculate_batch_progress(100, task_index, total_tasks)
-    publish_progress(user_email, final_progress, "De-sync complete.", is_done=True, event="refresh_ui")
+    # Update progress tracker for concurrent execution
+    from progress_tracker import progress_tracker
+    result = progress_tracker.update_task_progress(user_email, task_weight, is_complete=True)
+    
+    if result:
+        final_message = "Sync cancelled." if is_cancellation else f"[{result['completed_tasks']}/{result['total_tasks']}] File removed."
+        publish_progress(
+            user_email, 
+            result['progress'], 
+            final_message,
+            is_done=result['is_complete'],
+            event="refresh_ui" if result['is_complete'] else None
+        )
+    else:
+        # Fallback to old method
+        final_progress = _calculate_weighted_progress(100, start_weight, task_weight, total_weight)
+        final_message = "Sync cancelled." if is_cancellation else "De-sync complete."
+        publish_progress(user_email, final_progress, final_message, is_done=False, task_index=task_index, total_tasks=total_tasks)
 
 
 def perform_delta_drive_sync(user_email: str):
@@ -207,50 +232,49 @@ def perform_delta_drive_sync(user_email: str):
         page_token = user.google_drive_change_token
         
         while page_token is not None:
+            # Request the 'trashed' field to correctly detect deletions
             response = service.changes().list(
                 pageToken=page_token, 
-                fields="nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType))"
+                fields="nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType, trashed))"
             ).execute()
-            print(f"--- GOOGLE API RESPONSE: {response} ---")
+            print(f"--- GOOGLE API RESPONSE (Move to Bin Test): {response} ---")
             changes = response.get('changes', [])
             for change in changes:
                 file_id = change.get('fileId')
                 
-                # Check if this change is already pending to avoid duplicates
+                # If a change for this file is already pending, skip it.
                 if db.query(PendingUpdate).filter_by(user_email=user_email, file_id=file_id).first():
                     continue
 
-                if change.get('removed'):
-                    change_type = 'deleted'
-                    synced_file_entry = db.query(SyncedFile).filter_by(user_email=user_email, file_id=file_id).first()
-                    if not synced_file_entry:
-                        continue 
-                    file_name = synced_file_entry.file_name
-                else:
-                    file = change.get('file')
-                    if not file or 'folder' in file.get('mimeType', ''):
-                        continue
-                    file_name = file.get('name')
-                existing_update = db.query(PendingUpdate).filter_by(user_email=user_email, file_name=file_name).first()
+                is_removed_forever = change.get('removed')
+                file_metadata = change.get('file')
+                is_trashed = file_metadata.get('trashed') if file_metadata else False
 
-                if existing_update:
-                    if existing_update.change_type == 'deleted' and not change.get('removed'):
-                        print(f"--- Coalescing delete/add for '{file_name}' into a modify. ---")
-                        existing_update.change_type = 'modified'
-                        existing_update.file_id = file_id 
-                    existing_update.file_id = file_id
-                else:
-                    # No existing update, so we create a new one.
+                # Determine if the file is considered 'deleted' in our system
+                if is_removed_forever or is_trashed:
+                    # File was moved to bin or deleted forever.
+                    # Only stage this if we were tracking the file.
+                    synced_file_entry = db.query(SyncedFile).filter_by(user_email=user_email, file_id=file_id).first()
+                    if synced_file_entry:
+                        new_update = PendingUpdate(
+                            user_email=user_email, file_id=file_id,
+                            file_name=synced_file_entry.file_name, change_type='deleted'
+                        )
+                        db.add(new_update)
+                elif file_metadata:
+                    # File was added, modified, or restored.
+                    if 'folder' in file_metadata.get('mimeType', ''):
+                        continue # Ignore folders
+
                     is_currently_synced = db.query(SyncedFile).filter_by(user_email=user_email, file_id=file_id).first()
+                    
+                    # If a file is not trashed and not in our sync list, it's 'added'.
+                    # This correctly handles both brand new files and files restored from the bin.
                     change_type = 'modified' if is_currently_synced else 'added'
                     
-                    # For "removed" events, we already confirmed it was synced, so change_type is correct.
-                    if change.get('removed'):
-                        change_type = 'deleted'
-
                     new_update = PendingUpdate(
                         user_email=user_email, file_id=file_id,
-                        file_name=file_name, change_type=change_type
+                        file_name=file_metadata.get('name'), change_type=change_type
                     )
                     db.add(new_update)
 
@@ -262,6 +286,8 @@ def perform_delta_drive_sync(user_email: str):
             page_token = response.get('nextPageToken', None)
             
         print(f"--- Delta check complete for {user_email} ---")
+        if any(db.new):
+           publish_progress(user_email, 0, "", is_done=False, event="updates_pending")
 
     except HttpError as error:
         print(f'An error occurred during delta sync for {user_email}: {error}')
@@ -319,13 +345,20 @@ def ingest_drive_folder(folder_item, user_email: str):
     store_text_vectors([doc], folder_item.get('name'), source_url, None, user_email, folder_item.get('id'))
 
 
-def ingest_single_drive_file(user_email: str, google_file_id: str, task_index: int, total_tasks: int):
+def ingest_single_drive_file(user_email: str, google_file_id: str, start_weight: int, task_weight: int, total_weight: int, task_index: int, total_tasks: int):
     """
     Downloads, ingests a single file from Drive, and updates the synced_files table.
     """
+    print(f"Starting ingest_single_drive_file for {google_file_id} by {user_email}")
     from ingest import ingest_file
+    from progress_tracker import progress_tracker
+    
     creds = _get_credentials_for_user(user_email)
-    if not creds: return
+    if not creds:
+        print(f"No credentials found for {user_email}")
+        # Mark task as complete even if failed
+        progress_tracker.update_task_progress(user_email, task_weight, is_complete=True)
+        return
 
     db = SessionLocal()
     temp_path = None
@@ -340,18 +373,39 @@ def ingest_single_drive_file(user_email: str, google_file_id: str, task_index: i
         file_metadata = service.files().get(fileId=google_file_id, fields='id, name, mimeType').execute()
         file_name = file_metadata.get('name')
         
-        publish_progress(user_email, _calculate_batch_progress(25, task_index, total_tasks), f"Downloading: {file_name}")
+        # Report file download starting (25% of this file's progress)
+        result = progress_tracker.update_task_progress(
+            user_email, task_weight, file_name, is_complete=False, progress_percent=25
+        )
+        if result:
+            msg = f"Downloading: {file_name}"
+            if result['in_progress_files']:
+                msg += f" (Processing: {', '.join(result['in_progress_files'][:2])}...)"
+            publish_progress(user_email, result['progress'], msg, is_done=False)
+        
         temp_path = download_google_drive_file(service, google_file_id, file_name)
 
         db.refresh(user)
         if user.sync_status == 'cancelling':
-            print(f"--- Sync cancelled by user after download. Cleaning up {file_name}. ---")
-            user.sync_status = 'idle'
-            db.commit()
-            publish_progress(user_email, 100, "Sync cancelled.", is_done=True, event="refresh_ui")
-            # The finally block will handle deleting the temp_path
+            print(f"--- Sync cancelled by user. Deleting all data for {file_name}. ---")
+            
+            # Clean up the downloaded file and any partial data
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except:
+                    pass
+            
+            # Delete from all systems with cancellation flag
+            delete_drive_file_by_id(google_file_id, user_email, start_weight, task_weight, total_weight, task_index, total_tasks, is_cancellation=True)
             return
-        ingest_file(temp_path, user_email, google_file_id=google_file_id, task_index=task_index, total_tasks=total_tasks)
+        
+        # Use the actual downloaded file name which has the correct extension
+        actual_file_name = os.path.basename(temp_path)
+        
+        # Pass file name for progress tracking
+        ingest_file(temp_path, user_email, google_file_id=google_file_id, 
+                   file_name=actual_file_name, task_weight=task_weight)
         
     
         exists = db.query(SyncedFile).filter_by(user_email=user_email, file_id=google_file_id).first()
@@ -363,14 +417,28 @@ def ingest_single_drive_file(user_email: str, google_file_id: str, task_index: i
             )
             db.add(new_synced_file)
 
-        user.sync_status = 'idle'
+        # Don't set sync_status to idle here - let the completion callback handle it
         db.commit()
-        final_progress = 100 if task_index == total_tasks - 1 else _calculate_batch_progress(100, task_index, total_tasks)
-        publish_progress(user_email, final_progress, f"'{file_name}' synced.", is_done=True, event="refresh_ui")
+        
+        # Mark this file as complete (100% of this file's progress)
+        result = progress_tracker.update_task_progress(
+            user_email, task_weight, file_name, is_complete=True, progress_percent=100
+        )
+        if result:
+            msg = f"[{result['completed_tasks']}/{result['total_tasks']}] '{file_name}' completed"
+            if result['in_progress_files']:
+                msg += f" (Still processing: {', '.join(result['in_progress_files'])})"
+            publish_progress(
+                user_email, 
+                result['progress'], 
+                msg,
+                is_done=result['is_complete'],
+                event="refresh_ui" if result['is_complete'] else None
+            )
     
     except HttpError as error:
         print(f'An error occurred during single file ingest for {user_email}: {error}')
-        final_progress = 100 if task_index == total_tasks - 1 else _calculate_batch_progress(100, task_index, total_tasks)
+        final_progress = _calculate_weighted_progress(100, start_weight, task_weight, total_weight)
         publish_progress(user_email, final_progress, f"Failed to sync '{file_name}'.", is_done=True, event="refresh_ui")
         user = db.query(User).filter(User.email == user_email).first()
         if user:

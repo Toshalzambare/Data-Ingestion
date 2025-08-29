@@ -96,30 +96,84 @@ def extract_metadata_with_llm(document_text: str) -> dict:
         return {"Authors": [], "ProjectNames": [], "KeyTopics": []}
 
 
+def delete_file_from_all_systems(user_email: str, file_name: str, google_file_id: str = None):
+    """
+    Deletes all traces of a file (Qdrant vectors, MinIO object, database entries) for a specific user.
+    """
+    try:
+        print(f"--- Deleting '{file_name}' from all systems for user {user_email} ---")
+        
+        # 1. Delete from Qdrant
+        if google_file_id:
+            # If we have a Google file ID, use that for more precise deletion
+            user_file_filter = rest.Filter(must=[
+                rest.FieldCondition(key="metadata.google_file_id", match=rest.MatchValue(value=google_file_id)),
+                rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
+            ])
+        else:
+            # Otherwise use file name
+            user_file_filter = rest.Filter(must=[
+                rest.FieldCondition(key="metadata.file_name", match=rest.MatchValue(value=file_name)),
+                rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
+            ])
+        
+        for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
+            qdrant_client_instance.delete(
+                collection_name=coll_name,
+                points_selector=rest.FilterSelector(filter=user_file_filter)
+            )
+
+        # 2. Delete from MinIO
+        try:
+            minio_object_name = f"{user_email}/{file_name}"
+            minio_client.remove_object("documents", minio_object_name)
+        except Exception as minio_error:
+            print(f"MinIO deletion error (may not exist): {minio_error}")
+        
+        # 3. Delete from database if it's a Google Drive file
+        if google_file_id:
+            from models import SyncedFile
+            db = SessionLocal()
+            try:
+                db.query(SyncedFile).filter(
+                    SyncedFile.user_email == user_email,
+                    SyncedFile.file_id == google_file_id
+                ).delete(synchronize_session=False)
+                db.commit()
+            finally:
+                db.close()
+
+    except Exception as e:
+        print(f"Error during full deletion of '{file_name}' for user {user_email}: {e}")
+
 
 def check_for_cancellation(user_email: str, db: SessionLocal) -> bool:
     """Checks the database to see if the user has requested cancellation."""
     user = db.query(User).filter(User.email == user_email).first()
-    # Also check if status was reset to idle by another process
     if user and user.sync_status == 'cancelling':
         print(f"--- Cancellation detected for user {user_email}. Aborting task. ---")
-        if user.sync_status == 'cancelling':
-             publish_progress(user_email, 100, "Processing cancelled.", is_done=True, event="refresh_ui")
         return True
     return False
 
-def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False, event: str | None = None):
+def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False, event: str | None = None, task_index: int = None, total_tasks: int = None):
     channel = f"progress:{user_email}"
-    data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event": event})
-    sync_redis_client.publish(channel, data)
+    
+    if task_index is not None and total_tasks is not None and total_tasks > 1:
+        message = f"[{task_index + 1}/{total_tasks}] {message}"
 
-def _calculate_batch_progress(local_progress, task_index, total_tasks):
-    if total_tasks == 0:
-        return 100
-    slice_size = 100 / total_tasks
-    start_progress = task_index * slice_size
-    overall_progress = start_progress + (local_progress / 100 * slice_size)
-    return int(overall_progress)
+    data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event": event})
+    
+    try:
+        result = sync_redis_client.publish(channel, data)
+        print(f"Progress published to {channel}: {message} (listeners: {result})")
+    except Exception as e:
+        print(f"Error publishing progress: {e}")
+
+def _calculate_weighted_progress(local_progress, start_weight, task_weight, total_weight):
+     if total_weight == 0: return 100
+     progress_contribution = (local_progress / 100) * task_weight
+     overall_percentage = ((start_weight + progress_contribution) / total_weight) * 100
+     return int(overall_percentage)
 
 def process_archive(file_path: str, user_email: str):
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -247,14 +301,26 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
             qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=points, wait=True)
         print(f"Stored {len(frames)} video frame vectors for {file_name}")
 
-def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None, task_index: int = 0, total_tasks: int = 1):
+def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None, 
+                file_name: str = None, start_weight: int = 0, task_weight: int = 100, total_weight: int = 100, task_index: int = 0, total_tasks: int = 1):
     db = SessionLocal()
     try:
-        if check_for_cancellation(user_email, db): return
-        file_name = os.path.basename(file_path)
+        if not file_name:
+            file_name = os.path.basename(file_path)
+        if check_for_cancellation(user_email, db):
+            # Clean up on cancellation
+            delete_file_from_all_systems(user_email, file_name, google_file_id)
+            # Delete temp file if it exists
+            if os.path.exists(file_path) and "temp_files" in file_path:
+                try:
+                    os.remove(file_path)
+                except:
+                    pass
+            return
+        
         print(f"--- Starting ingestion for: {file_name} by user: {user_email} ---")
         is_manual_upload = not google_file_id
-        is_batch_mode = total_tasks > 1
+        is_batch_mode = total_weight > task_weight
 
         if is_manual_upload and not file_name.startswith('downloaded_file'):
             publish_progress(user_email, 25, f"Processing: {file_name}", is_done=False)
@@ -271,7 +337,14 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
         source_url = f"http://localhost:9000/{bucket_name}/{minio_object_name}"
         last_modified = os.path.getmtime(file_path)
         
-        if check_for_cancellation(user_email, db): return
+        if check_for_cancellation(user_email, db):
+            delete_file_from_all_systems(user_email, file_name, google_file_id)
+            if os.path.exists(file_path) and "temp_files" in file_path:
+                try:
+                    os.remove(file_path)
+                except:
+                    pass
+            return
 
         for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
             qdrant_client_instance.delete(
@@ -281,43 +354,76 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                     rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
                 ]))
             )
-        if is_batch_mode:
-            publish_progress(user_email, _calculate_batch_progress(40, task_index, total_tasks), f"Processing: {file_name}")
+        # Report progress for this file if using progress tracker
+        if google_file_id and task_weight:
+            from progress_tracker import progress_tracker
+            result = progress_tracker.update_task_progress(
+                user_email, task_weight, file_name, is_complete=False, progress_percent=60
+            )
+            if result:
+                publish_progress(user_email, result['progress'], f"Analyzing: {file_name}", is_done=False)
+        elif is_batch_mode:
+            publish_progress(user_email, _calculate_weighted_progress(40, start_weight, task_weight, total_weight), f"Processing: {file_name}")
         if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
-            if check_for_cancellation(user_email, db): return
+            if check_for_cancellation(user_email, db):
+                delete_file_from_all_systems(user_email, file_name)
+                return
+            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
+            # Report 90% progress for images
+            if google_file_id and task_weight:
+                result = progress_tracker.update_task_progress(
+                    user_email, task_weight, file_name, is_complete=False, progress_percent=90
+                )
+                if result:
+                    publish_progress(user_email, result['progress'], f"Finalizing image: {file_name}", is_done=False)
+            elif is_batch_mode:
+                publish_progress(user_email, _calculate_weighted_progress(90, start_weight, task_weight, total_weight), f"Analyzing image: {file_name}")
+        elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
+            if check_for_cancellation(user_email, db):
+                delete_file_from_all_systems(user_email, file_name)
+                return
+            if is_batch_mode:
+                publish_progress(user_email, _calculate_weighted_progress(50, start_weight, task_weight, total_weight), f"Analyzing video frames: {file_name}")
             store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
             if is_batch_mode:
-                publish_progress(user_email, _calculate_batch_progress(90, task_index, total_tasks), f"Analyzing image: {file_name}")
-        elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
-            if check_for_cancellation(user_email, db): return
-            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
+                publish_progress(user_email, _calculate_weighted_progress(65, start_weight, task_weight, total_weight), f"Transcribing audio from: {file_name}")
             documents = process_audio(file_path)
             if documents:
                 full_transcript = " ".join([doc.page_content for doc in documents])
                 print(f"--- Extracting metadata from video transcript: {file_name} ---")
                 extracted_metadata = extract_metadata_with_llm(full_transcript)
+                if is_batch_mode:
+                    publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving transcript: {file_name}")
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata)
         elif file_ext in {".mp3", ".wav", ".m4a"}:
-            if check_for_cancellation(user_email, db): return
+            if check_for_cancellation(user_email, db):
+                delete_file_from_all_systems(user_email, file_name)
+                return
+            if is_batch_mode:
+                publish_progress(user_email, _calculate_weighted_progress(50, start_weight, task_weight, total_weight), f"Transcribing audio: {file_name}")
             documents = process_audio(file_path)
             if documents:
                 full_transcript = " ".join([doc.page_content for doc in documents])
                 print(f"--- Extracting metadata from audio transcript: {file_name} ---")
                 extracted_metadata = extract_metadata_with_llm(full_transcript)
+                if is_batch_mode:
+                    publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving transcript: {file_name}")
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata)
         elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
-            if check_for_cancellation(user_email, db): return
+            if check_for_cancellation(user_email, db):
+                delete_file_from_all_systems(user_email, file_name)
+                return
             documents = process_text_based_file(file_path)
             if is_batch_mode:
-                publish_progress(user_email, _calculate_batch_progress(50, task_index, total_tasks), f"Extracted text from {file_name}")
+                publish_progress(user_email, _calculate_weighted_progress(50, start_weight, task_weight, total_weight), f"Extracted text from {file_name}")
             if not documents:
                 print(f"--- File is empty or unreadable, aborting ingestion: {file_name} ---")
                 # Clean up the empty file from Minio storage
                 minio_object_name = f"{user_email}/{file_name}"
                 minio_client.remove_object("documents", minio_object_name)
                 
-                # Send a specific error message to the user via the progress stream
-                publish_progress(user_email, 100, f"Error: '{file_name}' is empty or unreadable.", is_done=True, event="refresh_ui")
+                final_progress = 100 if not is_batch_mode else _calculate_weighted_progress(100, start_weight, task_weight, total_weight)
+                publish_progress(user_email, final_progress, f"Error: '{file_name}' is empty or unreadable.", is_done=True, event="refresh_ui")
                 
                 # Exit the function early and close the database session
                 db.close()
@@ -326,28 +432,25 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             # 1. Combine the text for metadata extraction.
             full_text = " ".join([doc.page_content for doc in documents])
             if is_batch_mode:
-                publish_progress(user_email, _calculate_batch_progress(65, task_index, total_tasks), "Analyzing content with AI...")
-            # 2. Call our new LLM-powered extractor.
+                publish_progress(user_email, _calculate_weighted_progress(65, start_weight, task_weight, total_weight), "Analyzing content with AI...")
+            if check_for_cancellation(user_email, db):
+                delete_file_from_all_systems(user_email, file_name)
+                return
             print(f"--- Extracting metadata from {file_name} with local LLM... ---")
             extracted_metadata = extract_metadata_with_llm(full_text)
-            # --- END OF NEW LOGIC BLOCK ---
             if documents:
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id,extracted_metadata=extracted_metadata,parent_email_id=parent_email_id)
                 if is_batch_mode:
-                    publish_progress(user_email, _calculate_batch_progress(85, task_index, total_tasks), f"Saving insights for {file_name}")
+                    publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving insights for {file_name}")
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id,extracted_metadata=extracted_metadata,parent_email_id=parent_email_id)
         else:
             print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")
-        
-        # --- ADDED: Publish completion progress for manual uploads ---
         if is_manual_upload:
             publish_progress(user_email, 100, f"'{file_name}' is ready.", is_done=True, event="refresh_ui")
 
     except Exception as e:
         print(f"!!!!!! A CRITICAL ERROR occurred in ingest_file for {file_path}: {e} !!!!!!")
-        # --- ADDED: Publish error progress ---
-        # We check is_manual_upload again in case it was not defined due to an early error
         if 'is_manual_upload' in locals() and is_manual_upload:
-             publish_progress(user_email, 100, f"Failed to process '{file_name}'.", is_done=True, event="refresh_ui")
+            publish_progress(user_email, 100, f"Failed to process '{file_name}'.", is_done=True, event="refresh_ui")
 
 def ingest_url(url: str, user_email: str):
     try:

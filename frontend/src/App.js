@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback  } from 'react';
 import './App.css';
+import './UpdateNotification.css';
 import FocusTray from './FocusTray';
 import ExplorerView from './ExplorerView';
 import EmailExplorer from './EmailExplorer';
@@ -31,10 +32,15 @@ function App() {
   const [activeTaskId, setActiveTaskId] = useState(null);
   // eslint-disable-next-line no-unused-vars
   const [activeTaskCount, setActiveTaskCount] = useState(0);
+   // eslint-disable-next-line no-unused-vars
+  const [completedTaskCount, setCompletedTaskCount] = useState(0);
   const [activeFiles, setActiveFiles] = useState([]);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [initialDriveTab, setInitialDriveTab] = useState('selection');
   const [pendingUpdateCount, setPendingUpdateCount] = useState(0);
+  const [showUpdateNotification, setShowUpdateNotification] = useState(false);
+  const [notificationDismissed, setNotificationDismissed] = useState(false);
+  const notificationTimeoutRef = useRef(null);
 
   const messagesEndRef = useRef(null);
 
@@ -60,23 +66,29 @@ function App() {
     setMessages([{ text: `Focus mode ${!isFocusMode ? 'activated' : 'deactivated'}.`, sender: 'bot' }]);
   };
   
-  /*const handleStopSync = async () => {
+  const handleStopSync = async () => {
     try {
-      setIsSyncing(true);
+      // This function can only be called when isSyncing is already true,
+      // so we don't need to set it again.
       await fetch('http://localhost:8000/sync/stop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // Send the active task ID if it exists, otherwise send nothing
         body: JSON.stringify({ task_id: activeTaskId }),
         credentials: 'include'
       });
-      // Clear the task ID after requesting a stop
       setActiveTaskId(null);
+      // We intentionally DO NOT call setIsSyncing(false) here.
+      // We will let the background task send its final "cancelled" message,
+      // and our existing SSE listener will correctly close the progress bar.
+      // This prevents the UI from closing the bar before the backend has confirmed the cancellation.
     } catch (error) {
-      console.error("Failed to stop sync:", error);
+      console.error("Failed to send stop sync request:", error);
+      // If the API call itself fails, then we should hide the bar.
       setIsSyncing(false);
     }
-  };*/
+  };
+
+
   const handleSend = async (query) => {
     // If a query is passed as an argument, use it. Otherwise, use the text from the input box.
     const searchQuery = query || input;
@@ -139,6 +151,17 @@ function App() {
     setInitialDriveTab('updates'); // Tell the component to open the 'updates' tab
     setActiveView('drive_management');
     setPendingUpdateCount(0);
+    setShowUpdateNotification(false);
+    setNotificationDismissed(false);
+  };
+  
+  const handleDismissNotification = () => {
+    setShowUpdateNotification(false);
+    setNotificationDismissed(true);
+    // Reset dismissed state after 5 minutes
+    setTimeout(() => {
+      setNotificationDismissed(false);
+    }, 300000);
   };
 
   // Add this handler function inside your App component
@@ -204,7 +227,7 @@ function App() {
           if (!userData.is_initial_sync_complete) {
             setActiveView('connections');
           }
-          setIsSyncing(true); 
+          // Don't automatically set syncing to true 
         }
       }
     } catch (error) {
@@ -251,7 +274,7 @@ function App() {
 
 
   useEffect(() => {
-    if (currentUser && isSyncing) {
+    if (currentUser) {  // Remove isSyncing check to always listen for progress
       const abortController = new AbortController();
       fetchEventSource('http://localhost:8000/progress/stream', {
         credentials: 'include',
@@ -267,30 +290,41 @@ function App() {
           if (data.event === "refresh_ui") {
             setRefreshTrigger(prev => !prev); // This triggers the UI refresh
           }
+
+          if (data.event === "updates_pending") {
+            setRefreshTrigger(prev => !prev);
+            // Show notification popup for new updates
+            if (!notificationDismissed) {
+              setShowUpdateNotification(true);
+              // Auto-hide after 10 seconds
+              if (notificationTimeoutRef.current) {
+                clearTimeout(notificationTimeoutRef.current);
+              }
+              notificationTimeoutRef.current = setTimeout(() => {
+                setShowUpdateNotification(false);
+              }, 10000);
+            }
+          }
           if (data.message && data.message.toLowerCase().startsWith("error:")) {
             alert(data.message);
         }
+          // Only show progress bar if we're actually processing something
+          if (!data.is_done && (data.progress > 0 || data.message)) {
+            if (!isSyncing) setIsSyncing(true);
+          }
+          
           setProgress(data.progress);
           setProgressMessage(data.message);
-          if (data.is_done) {
-            setActiveTaskCount(prevCount => {
-              const newCount = Math.max(0, prevCount - 1); // Decrement count, ensuring it doesn't go below zero
           
-              if (newCount === 0) {
-                // This was the LAST active task. Now it's safe to hide the progress bar.
-                 // Refresh the UI
-                setTimeout(() => {
-                  setRefreshTrigger(prev => !prev);
-                  setIsSyncing(false);
-                  setActiveTaskId(null);
-                }, 1000); // Keep bar visible for 1s for the final message
-                
-                // We only abort the connection when all tasks are truly done
-                abortController.abort();
-              }
-              
-              return newCount; // Return the new count for the state
-            });
+          if (data.is_done) {
+            // Always hide the progress bar when a task is done
+            setTimeout(() => {
+              setRefreshTrigger(prev => !prev);
+              setIsSyncing(false);
+              setActiveTaskId(null);
+              setActiveTaskCount(0);
+              setCompletedTaskCount(0);
+            }, 1000); // Keep bar visible for 1s for the final message
           }
         },
         onerror(err) {
@@ -303,7 +337,7 @@ function App() {
         abortController.abort();
       };
     }
-  }, [currentUser, isSyncing,checkCurrentUser]);
+  }, [currentUser, checkCurrentUser, isSyncing]);
 
   useEffect(() => { localStorage.setItem('chatHistory', JSON.stringify(messages)); }, [messages]);
   useEffect(() => { const savedTheme = localStorage.getItem('theme') || 'dark'; document.body.className = savedTheme; }, []);
@@ -359,7 +393,7 @@ function App() {
           <div className="progress-container">
             <div className="progress-header">
               <div className="progress-message">{progressMessage}</div>
-              {/*<button onClick={handleStopSync} className="button-stop-sync">Stop</button>*/}
+              <button onClick={handleStopSync} className="button-stop-sync">Stop</button>
             </div>
             <div className="progress-bar-outer">
               <div className="progress-bar-inner" style={{ width: `${progress}%` }}>
@@ -464,6 +498,7 @@ function App() {
           currentUser={currentUser} 
           setIsSyncing={setIsSyncing} 
           setActiveTaskCount={setActiveTaskCount}
+          setCompletedTaskCount={setCompletedTaskCount}
           refreshTrigger={refreshTrigger} 
           setRefreshTrigger={setRefreshTrigger}
           initialTab={initialDriveTab} 
@@ -473,6 +508,27 @@ function App() {
           <ExplorerView onTagClick={handleTagSearch} />
         )}
       </div>
+      
+      {/* Update Notification Popup */}
+      {showUpdateNotification && pendingUpdateCount > 0 && (
+        <div className="update-notification-popup">
+          <div className="notification-content">
+            <button onClick={handleDismissNotification} className="notification-close">×</button>
+            <div className="notification-text">
+              <strong>Drive Updates</strong>
+              <p>{pendingUpdateCount} pending file update{pendingUpdateCount > 1 ? 's' : ''} from Google Drive</p>
+            </div>
+            <div className="notification-actions">
+              <button onClick={handleRedirectToUpdates} className="notification-btn-primary">
+                Review
+              </button>
+              <button onClick={handleDismissNotification} className="notification-btn-secondary">
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       
       {isProfileOpen && currentUser && (
         <div className="profile-popup">

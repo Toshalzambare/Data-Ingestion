@@ -39,6 +39,8 @@ from retrieval import decompose_query_with_llm, search_knowledge_hub, answer_fro
 from llm_services import get_ollama_response
 from ingest import publish_progress
 from typing import List, Dict
+import threading
+import time
 
 load_dotenv()
 
@@ -246,34 +248,67 @@ def stop_sync(
     current_user: dict = Depends(get_google_credentials),
     db: Session = Depends(get_db)
 ):
-    """
-    Stops an in-progress sync. This function now uses a unified approach:
-    1. It revokes the task in Celery to prevent it from starting or to terminate it.
-    2. It sets a 'cancelling' flag in the database as a robust backup.
-    """
+    """Stop sync and clean up all associated data."""
     user_email = current_user.get("email")
     task_id = request.task_id
 
-    if not task_id:
-        raise HTTPException(status_code=400, detail="A task_id is required to stop a process.")
-
-    print(f"--- Received stop request for task {task_id} from user {user_email} ---")
-
-    # Always try to revoke the task directly. Using SIGKILL is more forceful.
-    celery_app.control.revoke(task_id, terminate=True, signal='SIGTERM')
-    print(f"--- Revocation command sent for task {task_id} ---")
-
-    # Always set the database flag as a fallback
+    # Set the database flag first to signal cancellation
     user = db.query(User).filter(User.email == user_email).first()
     if user:
         user.sync_status = 'cancelling'
         db.commit()
         print(f"--- Set sync_status to 'cancelling' for user {user_email} ---")
 
-    # REMOVED: The conflicting progress update is gone.
-    # The worker itself will send the final "cancelled" message.
+    # If a specific task ID is provided, try to revoke it directly
+    if task_id:
+        print(f"--- Revoking task {task_id} ---")
+        celery_app.control.revoke(task_id, terminate=True, signal='SIGTERM')
     
-    return {"status": "success", "message": "Cancellation request processed."}
+    # Cancel progress tracking
+    from progress_tracker import progress_tracker
+    progress_tracker.cancel_sync(user_email)
+    
+    # Get all active tasks for this user and revoke them
+    inspect = celery_app.control.inspect()
+    active_tasks = inspect.active()
+    
+    if active_tasks:
+        for worker, tasks in active_tasks.items():
+            for task in tasks:
+                # Check if this task belongs to the current user
+                # Tasks might have user_email in different positions based on task type
+                task_args = task.get('args', [])
+                task_kwargs = task.get('kwargs', {})
+                
+                # Check if user_email is in args or kwargs
+                if (task_args and user_email in str(task_args)) or (task_kwargs and user_email in str(task_kwargs)):
+                    print(f"--- Revoking user task: {task['id']} ({task.get('name', 'unknown')}) ---")
+                    celery_app.control.revoke(task['id'], terminate=True, signal='SIGTERM')
+    
+    # Clean up any partially synced files that were in progress
+    # This will be handled by the individual tasks checking the cancellation flag
+    
+    # Send immediate feedback to user
+    publish_progress(user_email, 100, "Stopping sync and cleaning up...", is_done=False)
+    
+    # Reset sync status after a brief delay to allow tasks to clean up
+    def reset_status():
+        time.sleep(2)  # Give tasks time to clean up
+        db_thread = SessionLocal()
+        try:
+            user_thread = db_thread.query(User).filter(User.email == user_email).first()
+            if user_thread and user_thread.sync_status == 'cancelling':
+                user_thread.sync_status = 'idle'
+                db_thread.commit()
+                publish_progress(user_email, 100, "Sync stopped and cleaned up.", is_done=True, event="refresh_ui")
+        finally:
+            db_thread.close()
+    
+    cleanup_thread = threading.Thread(target=reset_status)
+    cleanup_thread.daemon = True
+    cleanup_thread.start()
+    
+    return {"status": "success", "message": "Cancellation initiated. Cleaning up..."}
 
 
 
@@ -1108,14 +1143,23 @@ def update_synced_selection(
 
     # Now, dispatch the background task.
     if total_tasks > 0:
+        print(f"Dispatching sync_selection_task for {user_email} with {total_tasks} tasks")
         task = sync_selection_task.delay(user_email, request.selected_ids, request.selected_names)
-    
-    # Return the total count to the frontend immediately.
-    return {
-        "status": "success", 
-        "message": "File selection update has started.", 
-        "total_tasks": total_tasks
-    }
+        print(f"Task dispatched with ID: {task.id}")
+        
+        # Return the total count and task ID to the frontend immediately.
+        return {
+            "status": "success", 
+            "message": "File selection update has started.", 
+            "total_tasks": total_tasks,
+            "task_id": task.id
+        }
+    else:
+        return {
+            "status": "success", 
+            "message": "No changes to sync.", 
+            "total_tasks": 0
+        }
 
 @app.get("/drive/pending-updates-count", tags=["Drive Management"])
 def get_pending_updates_count(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
@@ -1130,10 +1174,16 @@ def get_pending_updates(current_user: dict = Depends(get_google_credentials), db
     return {"updates": updates}
 
 @app.post("/drive/apply-updates", tags=["Drive Management"])
-def apply_pending_updates(request: UpdateRequest, current_user: dict = Depends(get_google_credentials)):
+def apply_pending_updates(request: UpdateRequest, current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
     user_email = current_user.get("email")
-    task = apply_updates_task.delay(user_email, request.update_ids)
-    return {"status": "success", "message": "Updates are being applied in the background.", "task_id": task.id}
+    updates_to_process = db.query(PendingUpdate).filter(
+       PendingUpdate.user_email == user_email,
+       PendingUpdate.id.in_(request.update_ids)
+    ).count()
+
+    if updates_to_process > 0:
+       apply_updates_task.delay(user_email, request.update_ids)
+    return {"status": "success", "total_tasks": updates_to_process}
 
 @app.post("/drive/ignore-updates", tags=["Drive Management"])
 def ignore_pending_updates(request: UpdateRequest, current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):

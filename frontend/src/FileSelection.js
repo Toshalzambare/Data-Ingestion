@@ -96,6 +96,8 @@ export default function FileSelection({ currentUser, setIsSyncing, setActiveTask
            }
          });
     
+         console.log('Starting sync with', Array.from(selectedFileIds).length, 'files');
+         
          const response = await fetch(`http://localhost:8000/drive/update-selection`, {
            method: 'POST',
            headers: { 'Content-Type': 'application/json' },
@@ -106,18 +108,24 @@ export default function FileSelection({ currentUser, setIsSyncing, setActiveTask
            credentials: 'include'
          });
          
+         if (!response.ok) {
+           throw new Error(`HTTP error! status: ${response.status}`);
+         }
+         
          const data = await response.json();
+         console.log('Sync response:', data);
     
          if (data.total_tasks > 0) {
            setActiveTaskCount(data.total_tasks);
            setIsSyncing(true);
+           console.log('Sync started with task ID:', data.task_id);
          } else {
            alert("Your file selection is already up to date.");
          }
     
        } catch (error) {
          console.error("Failed to start sync:", error);
-         alert("An error occurred while starting the sync process.");
+         alert("An error occurred while starting the sync process: " + error.message);
        }
      };
 

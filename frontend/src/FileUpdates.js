@@ -1,19 +1,169 @@
-// In frontend/src/FileUpdates.js
+// FileUpdates.js - Comprehensive update management with categorization
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import './FileUpdates.css';
 
-export default function FileUpdates({ currentUser, refreshTrigger, onUpdateComplete }) {
+// Update type icons and colors
+const UPDATE_ICONS = {
+  added: '➕',      // New file
+  modified: '✏️',   // Modified/edited file  
+  deleted: '🗑️',    // Deleted file (in recycle bin)
+  restored: '♻️',   // Restored from recycle bin
+  renamed: '✒️',    // Renamed file
+  moved: '📁'      // Moved to different folder
+};
+
+const UPDATE_COLORS = {
+  added: '#28a745',      // Green
+  modified: '#ffc107',   // Yellow/Amber
+  deleted: '#dc3545',    // Red
+  restored: '#17a2b8',   // Cyan
+  renamed: '#6f42c1',    // Purple
+  moved: '#fd7e14'       // Orange
+};
+
+// Helper function to categorize updates by date
+function categorizeUpdatesByDate(updates) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  
+  const categories = {
+    today: [],
+    yesterday: [],
+    older: {} // Grouped by date string
+  };
+  
+  updates.forEach(update => {
+    const updateDate = new Date(update.timestamp);
+    const updateDateOnly = new Date(updateDate.getFullYear(), updateDate.getMonth(), updateDate.getDate());
+    
+    if (updateDateOnly.getTime() === today.getTime()) {
+      categories.today.push(update);
+    } else if (updateDateOnly.getTime() === yesterday.getTime()) {
+      categories.yesterday.push(update);
+    } else {
+      // Group older updates by date
+      const dateKey = updateDateOnly.toLocaleDateString('en-US', { 
+        month: 'short', 
+        day: 'numeric',
+        year: updateDateOnly.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
+      });
+      if (!categories.older[dateKey]) {
+        categories.older[dateKey] = [];
+      }
+      categories.older[dateKey].push(update);
+    }
+  });
+  
+  // Sort updates within each category by timestamp (newest first)
+  categories.today.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  categories.yesterday.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  Object.keys(categories.older).forEach(dateKey => {
+    categories.older[dateKey].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  });
+  
+  return categories;
+}
+
+// Collapsible category component
+function UpdateCategory({ title, updates, selectedIds, onCheckboxChange, isExpanded, onToggle }) {
+  if (updates.length === 0) return null;
+  
+  return (
+    <div className="update-category">
+      <div className="category-header" onClick={onToggle}>
+        <span className="category-toggle">{isExpanded ? '▼' : '▶'}</span>
+        <span className="category-title">{title}</span>
+        <span className="category-count">({updates.length})</span>
+      </div>
+      {isExpanded && (
+        <div className="category-content">
+          {updates.map(update => (
+            <UpdateItem 
+              key={update.id} 
+              update={update} 
+              isSelected={selectedIds.has(update.id)}
+              onCheckboxChange={onCheckboxChange}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Individual update item
+function UpdateItem({ update, isSelected, onCheckboxChange }) {
+  const icon = UPDATE_ICONS[update.change_type] || '📄';
+  const color = UPDATE_COLORS[update.change_type] || '#6c757d';
+  
+  return (
+    <div className={`update-item ${update.change_type}`} style={{ borderLeftColor: color }}>
+      <input 
+        type="checkbox"
+        id={`update-${update.id}`}
+        checked={isSelected}
+        onChange={() => onCheckboxChange(update.id)}
+      />
+      <label htmlFor={`update-${update.id}`} className="update-item-content">
+        <span className="update-icon" style={{ color }}>{icon}</span>
+        <span className="update-filename">{update.file_name}</span>
+        <span className="update-type-badge" style={{ backgroundColor: color }}>
+          {update.change_type}
+        </span>
+        <span className="update-time">
+          {new Date(update.timestamp).toLocaleTimeString('en-US', { 
+            hour: 'numeric', 
+            minute: '2-digit',
+            hour12: true 
+          })}
+        </span>
+      </label>
+    </div>
+  );
+}
+
+// Main FileUpdates component
+export default function FileUpdates({ 
+  currentUser, 
+  refreshTrigger, 
+  onUpdateComplete, 
+  setIsSyncing, 
+  setActiveTaskCount, 
+  setCompletedTaskCount 
+}) {
   const [updates, setUpdates] = useState([]);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [isLoading, setIsLoading] = useState(true);
+  const [expandedCategories, setExpandedCategories] = useState({
+    today: true,
+    yesterday: false,
+    older: {} // Track expanded state for each older date
+  });
+  const [filterType, setFilterType] = useState('all'); // all, added, modified, deleted
 
+  // Fetch updates from backend
   const fetchUpdates = useCallback(async () => {
     if (!currentUser) return;
     setIsLoading(true);
     try {
-      const response = await fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' });
+      const response = await fetch('http://localhost:8000/drive/pending-updates', { 
+        credentials: 'include' 
+      });
       const data = await response.json();
-      setUpdates(data.updates || []);
+      
+      // Group updates by file to keep only the latest
+      const latestUpdates = {};
+      (data.updates || []).forEach(update => {
+        const key = update.file_id;
+        if (!latestUpdates[key] || new Date(update.timestamp) > new Date(latestUpdates[key].timestamp)) {
+          latestUpdates[key] = update;
+        }
+      });
+      
+      setUpdates(Object.values(latestUpdates));
     } catch (error) {
       console.error("Failed to fetch updates:", error);
     } finally {
@@ -25,6 +175,37 @@ export default function FileUpdates({ currentUser, refreshTrigger, onUpdateCompl
     fetchUpdates();
   }, [fetchUpdates, refreshTrigger]);
 
+  // Filter updates based on selected type
+  const filteredUpdates = useMemo(() => {
+    if (filterType === 'all') return updates;
+    return updates.filter(update => update.change_type === filterType);
+  }, [updates, filterType]);
+
+  // Categorize filtered updates
+  const categorizedUpdates = useMemo(() => {
+    return categorizeUpdatesByDate(filteredUpdates);
+  }, [filteredUpdates]);
+
+  // Toggle category expansion
+  const toggleCategory = (category, dateKey = null) => {
+    setExpandedCategories(prev => {
+      if (dateKey) {
+        return {
+          ...prev,
+          older: {
+            ...prev.older,
+            [dateKey]: !prev.older[dateKey]
+          }
+        };
+      }
+      return {
+        ...prev,
+        [category]: !prev[category]
+      };
+    });
+  };
+
+  // Handle checkbox changes
   const handleCheckboxChange = (id) => {
     const newSelection = new Set(selectedIds);
     if (newSelection.has(id)) {
@@ -35,63 +216,194 @@ export default function FileUpdates({ currentUser, refreshTrigger, onUpdateCompl
     setSelectedIds(newSelection);
   };
 
-  const handleAction = async (action) => {
+  // Select/Deselect all
+  const handleSelectAll = () => {
+    if (selectedIds.size === filteredUpdates.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredUpdates.map(u => u.id)));
+    }
+  };
+
+  // Handle accept action
+  const handleAccept = async () => {
     if (selectedIds.size === 0) {
-      alert(`Please select updates to ${action}.`);
+      alert('Please select updates to accept');
       return;
     }
     
-    const endpoint = action === 'apply' ? '/drive/apply-updates' : '/drive/ignore-updates';
-    
     try {
-      await fetch(`http://localhost:8000${endpoint}`, {
+      const response = await fetch('http://localhost:8000/drive/apply-updates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ update_ids: Array.from(selectedIds) }),
         credentials: 'include'
       });
-      setSelectedIds(new Set()); // Clear selection
-      onUpdateComplete(); // Trigger global refresh
+      
+      const data = await response.json();
+      if (data.total_tasks > 0) {
+        setCompletedTaskCount(0);
+        setActiveTaskCount(data.total_tasks);
+        setIsSyncing(true);
+      }
+      
+      // Clear selection and refresh
+      setSelectedIds(new Set());
+      onUpdateComplete();
     } catch (error) {
-      alert(`Failed to ${action} updates.`);
+      console.error('Failed to apply updates:', error);
+      alert('Failed to apply updates. Please try again.');
     }
   };
 
-  const getIconForChange = (changeType) => {
-    if (changeType === 'deleted') return '–';
-    if (changeType === 'modified') return '~';
-    return '+';
+  // Handle ignore action
+  const handleIgnore = async () => {
+    if (selectedIds.size === 0) {
+      alert('Please select updates to ignore');
+      return;
+    }
+    
+    if (!window.confirm(`Are you sure you want to ignore ${selectedIds.size} update(s)?`)) {
+      return;
+    }
+    
+    try {
+      await fetch('http://localhost:8000/drive/ignore-updates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ update_ids: Array.from(selectedIds) }),
+        credentials: 'include'
+      });
+      
+      // Clear selection and refresh
+      setSelectedIds(new Set());
+      onUpdateComplete();
+    } catch (error) {
+      console.error('Failed to ignore updates:', error);
+      alert('Failed to ignore updates. Please try again.');
+    }
   };
 
   return (
-    <div>
-      <div className="file-selection-header">
-        <p>Review changes from your Google Drive. Select the updates you want to apply or ignore.</p>
-        <div className="update-actions">
-          <button className="button-primary" onClick={() => handleAction('apply')}>Apply Selected</button>
-          <button className="button-secondary" onClick={() => handleAction('ignore')}>Ignore Selected</button>
+    <div className="file-updates-container">
+      {/* Header with legend */}
+      <div className="updates-header">
+        <h3>Google Drive Updates</h3>
+        <p className="updates-description">
+          Review changes from your Google Drive. Files are automatically detected when edited, deleted, or added.
+        </p>
+        
+        {/* Legend */}
+        <div className="updates-legend">
+          <span className="legend-title">Legend:</span>
+          {Object.entries(UPDATE_ICONS).map(([type, icon]) => (
+            <span key={type} className="legend-item">
+              <span style={{ color: UPDATE_COLORS[type] }}>{icon}</span>
+              <span className="legend-label">{type}</span>
+            </span>
+          ))}
         </div>
       </div>
-      <div className="file-list-container">
-        {isLoading && <p>Loading updates...</p>}
-        {!isLoading && updates.length === 0 && <p>No pending updates from Google Drive.</p>}
-        {updates.map(update => (
-          <div key={update.id} className={`file-list-item update-${update.change_type}`}>
-            <input 
-              type="checkbox"
-              id={`update-${update.id}`}
-              checked={selectedIds.has(update.id)}
-              onChange={() => handleCheckboxChange(update.id)}
-            />
-            <label htmlFor={`update-${update.id}`}>
-              <span className="change-icon">{getIconForChange(update.change_type)}</span>
-              {update.file_name}
-            </label>
-            <span className="update-timestamp">
-              {new Date(update.timestamp).toLocaleString()}
-            </span>
+
+      {/* Filter buttons */}
+      <div className="updates-filters">
+        <button 
+          className={`filter-btn ${filterType === 'all' ? 'active' : ''}`}
+          onClick={() => setFilterType('all')}
+        >
+          All ({updates.length})
+        </button>
+        <button 
+          className={`filter-btn ${filterType === 'added' ? 'active' : ''}`}
+          onClick={() => setFilterType('added')}
+        >
+          New ({updates.filter(u => u.change_type === 'added').length})
+        </button>
+        <button 
+          className={`filter-btn ${filterType === 'modified' ? 'active' : ''}`}
+          onClick={() => setFilterType('modified')}
+        >
+          Modified ({updates.filter(u => u.change_type === 'modified').length})
+        </button>
+        <button 
+          className={`filter-btn ${filterType === 'deleted' ? 'active' : ''}`}
+          onClick={() => setFilterType('deleted')}
+        >
+          Deleted ({updates.filter(u => u.change_type === 'deleted').length})
+        </button>
+      </div>
+
+      {/* Action buttons */}
+      <div className="updates-actions">
+        <button className="btn-select-all" onClick={handleSelectAll}>
+          {selectedIds.size === filteredUpdates.length ? 'Deselect All' : 'Select All'}
+        </button>
+        <div className="action-buttons">
+          <button 
+            className="btn-accept" 
+            onClick={handleAccept}
+            disabled={selectedIds.size === 0}
+          >
+            ✓ Accept Selected ({selectedIds.size})
+          </button>
+          <button 
+            className="btn-ignore" 
+            onClick={handleIgnore}
+            disabled={selectedIds.size === 0}
+          >
+            ✗ Ignore Selected ({selectedIds.size})
+          </button>
+        </div>
+      </div>
+
+      {/* Updates list */}
+      <div className="updates-list">
+        {isLoading ? (
+          <div className="loading-message">Loading updates...</div>
+        ) : filteredUpdates.length === 0 ? (
+          <div className="no-updates-message">
+            {filterType === 'all' 
+              ? 'No pending updates from Google Drive.' 
+              : `No ${filterType} updates found.`}
           </div>
-        ))}
+        ) : (
+          <>
+            {/* Today's updates */}
+            <UpdateCategory
+              title="Today"
+              updates={categorizedUpdates.today}
+              selectedIds={selectedIds}
+              onCheckboxChange={handleCheckboxChange}
+              isExpanded={expandedCategories.today}
+              onToggle={() => toggleCategory('today')}
+            />
+            
+            {/* Yesterday's updates */}
+            <UpdateCategory
+              title="Yesterday"
+              updates={categorizedUpdates.yesterday}
+              selectedIds={selectedIds}
+              onCheckboxChange={handleCheckboxChange}
+              isExpanded={expandedCategories.yesterday}
+              onToggle={() => toggleCategory('yesterday')}
+            />
+            
+            {/* Older updates grouped by date */}
+            {Object.entries(categorizedUpdates.older)
+              .sort((a, b) => new Date(b[1][0].timestamp) - new Date(a[1][0].timestamp))
+              .map(([dateKey, dateUpdates]) => (
+                <UpdateCategory
+                  key={dateKey}
+                  title={dateKey}
+                  updates={dateUpdates}
+                  selectedIds={selectedIds}
+                  onCheckboxChange={handleCheckboxChange}
+                  isExpanded={expandedCategories.older[dateKey] || false}
+                  onToggle={() => toggleCategory('older', dateKey)}
+                />
+              ))}
+          </>
+        )}
       </div>
     </div>
   );

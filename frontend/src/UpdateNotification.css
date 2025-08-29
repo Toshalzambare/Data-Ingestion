@@ -1,0 +1,119 @@
+/* Update Notification Popup - Clean Toast */
+.update-notification-popup {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  background: #2a2e35;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+  width: auto;
+  min-width: 300px;
+  max-width: 350px;
+  max-height: 150px;
+  z-index: 1000;
+  animation: slideUp 0.3s ease;
+  border: 1px solid #3a3f47;
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.notification-content {
+  padding: 16px 20px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.notification-text {
+  padding-right: 20px;
+}
+
+.notification-text strong {
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 4px 0;
+  display: block;
+}
+
+.notification-text p {
+  margin: 0;
+  color: #a0a8b6;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.notification-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.notification-btn-primary,
+.notification-btn-secondary {
+  padding: 7px 16px;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+
+.notification-btn-primary {
+  background: #007bff;
+  color: white;
+}
+
+.notification-btn-primary:hover {
+  background: #0056b3;
+}
+
+.notification-btn-secondary {
+  background: transparent;
+  color: #a0a8b6;
+  border: 1px solid #3a3f47;
+}
+
+.notification-btn-secondary:hover {
+  background: #3a3f47;
+  color: #ffffff;
+}
+
+.notification-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: transparent;
+  border: none;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 14px;
+  color: #7a8190;
+  transition: all 0.2s;
+  padding: 0;
+  line-height: 1;
+}
+
+.notification-close:hover {
+  color: #ffffff;
+}
+
+/* Ensure no icon is displayed */
+.notification-icon {
+  display: none;
+}

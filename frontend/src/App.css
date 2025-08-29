@@ -989,3 +989,111 @@ remove-pill-button:hover {
   font-size: 0.8em;
   opacity: 0.7;
 }
+/* Update Notification Popup */
+.update-notification-popup {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  background: white;
+  border-radius: 10px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+  padding: 20px;
+  max-width: 100px;
+  z-index: 1000;
+  animation: slideIn 0.3s ease;
+  border-left: 4px solid #007bff;
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.notification-content {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  position: relative;
+}
+
+.notification-icon {
+  font-size: 24px;
+  margin-bottom: 5px;
+}
+
+.notification-text strong {
+  display: block;
+  margin-bottom: 5px;
+  color: #212529;
+}
+
+.notification-text p {
+  margin: 0;
+  color: #6c757d;
+  font-size: 14px;
+}
+
+.notification-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.notification-btn-primary,
+.notification-btn-secondary {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.notification-btn-primary {
+  background: #007bff;
+  color: white;
+  flex: 1;
+}
+
+.notification-btn-primary:hover {
+  background: #0056b3;
+}
+
+.notification-btn-secondary {
+  background: #f8f9fa;
+  color: #6c757d;
+  border: 1px solid #dee2e6;
+}
+
+.notification-btn-secondary:hover {
+  background: #e9ecef;
+}
+
+.notification-close {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  background: white;
+  border: 1px solid #dee2e6;
+  border-radius: 50%;
+  width: 24px;
+  height: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 18px;
+  color: #6c757d;
+  transition: all 0.2s;
+}
+
+.notification-close:hover {
+  background: #dc3545;
+  color: white;
+  border-color: #dc3545;
+}
