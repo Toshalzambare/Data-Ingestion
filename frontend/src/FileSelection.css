@@ -1,13 +1,16 @@
 /* File Selection Styles */
 
 .file-selection-container {
-  padding: 24px;
+  padding: 20px;
   height: 100%;
+  width: 100%;
   display: flex;
   flex-direction: column;
   background: linear-gradient(180deg, rgba(15, 23, 42, 0.6) 0%, rgba(30, 41, 59, 0.4) 100%);
   position: relative;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
 }
 
 .file-selection-container::before {
@@ -38,12 +41,14 @@
   align-items: center;
   margin-bottom: 24px;
   padding: 20px;
+  width: 100%;
   background: linear-gradient(135deg, rgba(99, 102, 241, 0.1) 0%, rgba(59, 130, 246, 0.1) 100%);
   border-radius: 20px;
   border: 1px solid rgba(99, 102, 241, 0.2);
   backdrop-filter: blur(10px);
   position: relative;
   z-index: 1;
+  box-sizing: border-box;
 }
 
 .file-selection-header h2 {
@@ -62,7 +67,9 @@
 .file-search-container {
   position: relative;
   margin-bottom: 20px;
+  width: 100%;
   z-index: 1;
+  box-sizing: border-box;
 }
 
 .file-search-input {
@@ -101,8 +108,10 @@
   display: flex;
   gap: 12px;
   margin-bottom: 20px;
+  width: 100%;
   z-index: 1;
   position: relative;
+  box-sizing: border-box;
 }
 
 .button-select-all {
@@ -284,6 +293,7 @@
 /* File List */
 .file-list-container {
   flex: 1;
+  width: 100%;
   overflow-y: auto;
   background: rgba(0, 0, 0, 0.2);
   border-radius: 20px;
@@ -291,10 +301,13 @@
   border: 1px solid rgba(255, 255, 255, 0.1);
   position: relative;
   z-index: 1;
+  box-sizing: border-box;
 }
 
 .file-tree {
   padding: 8px;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 /* File Selection List Items - Same style as Connections sync list */

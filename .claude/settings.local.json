@@ -10,7 +10,9 @@
       "Bash(npm start)",
       "Bash(npm install:*)",
       "Bash(pip install:*)",
-      "Bash(curl:*)"
+      "Bash(curl:*)",
+      "Bash(claude doctor)",
+      "Bash(npm i:*)"
     ],
     "deny": [],
     "ask": []

@@ -1,13 +1,14 @@
 /* FileUpdates.css - Dark Theme Styling */
 
 .file-updates-container {
-  padding: 24px;
-  max-width: 100%;
+  padding: 20px;
+  width: 100%;
   height: 100%;
   display: flex;
   flex-direction: column;
   background: #1e2126;
   color: #e0e6ed;
+  box-sizing: border-box;
 }
 
 /* Header section */

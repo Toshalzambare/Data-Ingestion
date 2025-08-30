@@ -136,6 +136,7 @@ const ChatHistory = ({
   };
 
   const truncateTitle = (title, maxLength = 30) => {
+    if (!title || typeof title !== 'string') return 'Untitled';
     if (title.length <= maxLength) return title;
     return title.substring(0, maxLength) + '...';
   };
@@ -145,7 +146,7 @@ const ChatHistory = ({
     
     // Generate title from first user message
     const firstUserMessage = chat.messages?.find(msg => msg.sender === 'user');
-    if (firstUserMessage) {
+    if (firstUserMessage && firstUserMessage.text && typeof firstUserMessage.text === 'string') {
       return truncateTitle(firstUserMessage.text, 25);
     }
     

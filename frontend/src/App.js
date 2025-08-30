@@ -116,7 +116,7 @@ function App() {
     
     // Find first user message
     const firstUserMessage = messagesParam.find(msg => msg.sender === 'user');
-    if (firstUserMessage) {
+    if (firstUserMessage && firstUserMessage.text && typeof firstUserMessage.text === 'string') {
       // Truncate to reasonable length
       const title = firstUserMessage.text.trim();
       return title.length > 40 ? title.substring(0, 40) + '...' : title;

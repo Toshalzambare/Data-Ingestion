@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, get_all_drive_files,delete_drive_file_by_id,get_full_drive_tree
 from database import create_db_and_tables
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from fastapi import Depends
 from database import SessionLocal
 from models import User, IngestionRule, SyncedFile, PendingUpdate, ChatSession, ChatMessage, ChatCitation, SharedChat, FocusTemplate, ShareLink, ShareAccessLog, ShareComment
