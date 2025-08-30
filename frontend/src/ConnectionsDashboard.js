@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import FileNode from './FileNode';
-import Settings from './Settings';
+// import Settings from './Settings'; // Currently not used
+import './ConnectionsDashboard.css';
 
 // This component receives props from App.js to interact with the global state
 export default function ConnectionsDashboard({ currentUser, setIsSyncing, refreshTrigger, setActiveTaskId, setActiveTaskCount }) {
@@ -13,7 +14,7 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
   const [urlInput, setUrlInput] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef(null);
-  const [activeTab, setActiveTab] = useState('sources');
+  const [activeTab] = useState('sources'); // setActiveTab not needed currently
 
   // --- Data Fetching Functions ---
   const fetchSources = useCallback(async () => {

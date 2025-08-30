@@ -20,7 +20,7 @@ from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from fastapi import Depends
 from database import SessionLocal
-from models import User, IngestionRule, SyncedFile, PendingUpdate
+from models import User, IngestionRule, SyncedFile, PendingUpdate, ChatSession, ChatMessage, ChatCitation, SharedChat, FocusTemplate, ShareLink, ShareAccessLog, ShareComment
 from security import encrypt_token
 from googleapiclient.discovery import build
 from celery_worker import (
@@ -38,9 +38,15 @@ from celery_worker import celery_app
 from retrieval import decompose_query_with_llm, search_knowledge_hub, answer_from_focused_files
 from llm_services import get_ollama_response
 from ingest import publish_progress
-from typing import List, Dict
+from typing import List, Dict, Optional
+from datetime import datetime as dt
 import threading
 import time
+from fastapi.responses import StreamingResponse
+import io
+import json
+from share_links import ShareLinkService
+from export_service import ExportService
 
 load_dotenv()
 
@@ -127,6 +133,65 @@ class UpdateSelectionRequest(BaseModel):
 
 class UpdateRequest(BaseModel):
     update_ids: List[int]
+
+# Chat-related Pydantic models
+class ChatCitationResponse(BaseModel):
+    id: int
+    file_name: str
+    source_url: Optional[str] = None
+    chunk_content: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+class ChatMessageResponse(BaseModel):
+    id: int
+    content: str
+    sender: str
+    timestamp: dt
+    message_type: str
+    citations: List[ChatCitationResponse] = []
+
+    class Config:
+        from_attributes = True
+
+class ChatSessionResponse(BaseModel):
+    id: int
+    title: str
+    created_at: dt
+    updated_at: dt
+    is_focus_mode: bool
+    focus_files: Optional[List[str]] = None
+
+    class Config:
+        from_attributes = True
+
+class ChatSessionWithMessagesResponse(BaseModel):
+    id: int
+    title: str
+    created_at: dt
+    updated_at: dt
+    is_focus_mode: bool
+    focus_files: Optional[List[str]] = None
+    messages: List[ChatMessageResponse] = []
+
+    class Config:
+        from_attributes = True
+
+class CreateChatSessionRequest(BaseModel):
+    title: Optional[str] = "New Conversation"
+    is_focus_mode: bool = False
+    focus_files: Optional[List[str]] = None
+
+class UpdateChatSessionRequest(BaseModel):
+    title: Optional[str] = None
+    focus_files: Optional[List[str]] = None
+
+class CreateChatMessageRequest(BaseModel):
+    content: str
+    sender: str  # 'user' or 'assistant'
+    message_type: str = "text"
+    citations: Optional[List[Dict]] = None  # List of citation objects
 
 def get_clip_text_embedding(text):
     inputs = clip_processor(text=text, return_tensors="pt", padding=True)
@@ -1197,6 +1262,1278 @@ def ignore_pending_updates(request: UpdateRequest, current_user: dict = Depends(
     
     db.commit()
     return {"status": "success", "message": "Selected updates have been ignored."}
+
+# Chat History Endpoints
+
+@app.get("/chats", tags=["Chat History"], response_model=Dict)
+def list_chat_sessions(
+    page: int = 1,
+    limit: int = 20,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """List user's chat sessions with pagination."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Calculate offset for pagination
+    offset = (page - 1) * limit
+    
+    # Get total count for pagination metadata
+    total_count = db.query(ChatSession).filter(ChatSession.user_email == user_email).count()
+    
+    # Get paginated sessions ordered by most recent first
+    sessions = db.query(ChatSession).filter(
+        ChatSession.user_email == user_email
+    ).order_by(ChatSession.updated_at.desc()).offset(offset).limit(limit).all()
+    
+    # Convert to response models
+    session_responses = [ChatSessionResponse.from_orm(session) for session in sessions]
+    
+    return {
+        "sessions": session_responses,
+        "pagination": {
+            "page": page,
+            "limit": limit,
+            "total": total_count,
+            "pages": (total_count + limit - 1) // limit
+        }
+    }
+
+@app.post("/chats", tags=["Chat History"], response_model=ChatSessionResponse)
+def create_chat_session(
+    request: CreateChatSessionRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Create a new chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Create new chat session
+    new_session = ChatSession(
+        user_email=user_email,
+        title=request.title,
+        is_focus_mode=request.is_focus_mode,
+        focus_files=request.focus_files
+    )
+    
+    db.add(new_session)
+    db.commit()
+    db.refresh(new_session)
+    
+    return ChatSessionResponse.from_orm(new_session)
+
+@app.get("/chats/{session_id}", tags=["Chat History"], response_model=ChatSessionWithMessagesResponse)
+def get_chat_session(
+    session_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Get a specific chat session with all messages and citations."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Get session with user isolation
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    return ChatSessionWithMessagesResponse.from_orm(session)
+
+@app.put("/chats/{session_id}", tags=["Chat History"], response_model=ChatSessionResponse)
+def update_chat_session(
+    session_id: int,
+    request: UpdateChatSessionRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Update chat session (title, focus_files)."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Get session with user isolation
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Update fields if provided
+    if request.title is not None:
+        session.title = request.title
+    if request.focus_files is not None:
+        session.focus_files = request.focus_files
+        session.is_focus_mode = bool(request.focus_files)
+    
+    db.commit()
+    db.refresh(session)
+    
+    return ChatSessionResponse.from_orm(session)
+
+@app.delete("/chats/{session_id}", tags=["Chat History"])
+def delete_chat_session(
+    session_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Delete a chat session and all its messages."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Get session with user isolation
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Delete session (cascade will handle messages and citations)
+    db.delete(session)
+    db.commit()
+    
+    return {"status": "success", "message": "Chat session deleted"}
+
+@app.post("/chats/{session_id}/messages", tags=["Chat History"], response_model=ChatMessageResponse)
+def add_message_to_chat(
+    session_id: int,
+    request: CreateChatMessageRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Add a message to a chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Verify session exists and belongs to user
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Create new message
+    new_message = ChatMessage(
+        session_id=session_id,
+        content=request.content,
+        sender=request.sender,
+        message_type=request.message_type
+    )
+    
+    db.add(new_message)
+    db.commit()
+    db.refresh(new_message)
+    
+    # Add citations if provided
+    if request.citations:
+        for citation_data in request.citations:
+            citation = ChatCitation(
+                message_id=new_message.id,
+                file_name=citation_data.get("file_name", ""),
+                source_url=citation_data.get("source_url"),
+                chunk_content=citation_data.get("chunk_content")
+            )
+            db.add(citation)
+        
+        db.commit()
+        db.refresh(new_message)
+    
+    # Update session's updated_at timestamp
+    session.updated_at = func.now()
+    db.commit()
+    
+    return ChatMessageResponse.from_orm(new_message)
+
+@app.delete("/chats/cleanup", tags=["Chat History"])
+def cleanup_old_chats(
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db),
+    days_old: int = 15
+):
+    """Remove chat sessions older than specified days (default: 15 days)."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Calculate cutoff date
+    cutoff_date = datetime.now(timezone.utc) - timedelta(days=days_old)
+    
+    # Find and delete old sessions
+    old_sessions = db.query(ChatSession).filter(
+        ChatSession.user_email == user_email,
+        ChatSession.updated_at < cutoff_date
+    ).all()
+    
+    deleted_count = len(old_sessions)
+    
+    for session in old_sessions:
+        db.delete(session)
+    
+    db.commit()
+    
+    return {
+        "status": "success", 
+        "message": f"Deleted {deleted_count} chat sessions older than {days_old} days"
+    }
+
+# Pin/Unpin Chat Endpoints
+@app.post("/chats/{session_id}/pin", tags=["Chat Management"])
+def pin_chat(
+    session_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Pin or unpin a chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    session.is_pinned = not session.is_pinned
+    session.updated_at = func.now()
+    db.commit()
+    
+    return {"status": "success", "is_pinned": session.is_pinned}
+
+@app.delete("/chats/{session_id}/pin", tags=["Chat Management"])
+def unpin_chat(
+    session_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Unpin a chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    session.is_pinned = False
+    session.updated_at = func.now()
+    db.commit()
+    
+    return {"status": "success", "is_pinned": False}
+
+# Tag Management Endpoints
+@app.post("/chats/{session_id}/tags", tags=["Chat Management"])
+def add_tag(
+    session_id: int,
+    tag_data: dict,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Add a tag to a chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    tag = tag_data.get("tag")
+    if not tag or not isinstance(tag, str):
+        raise HTTPException(status_code=400, detail="Tag must be a non-empty string")
+    
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Initialize tags if None
+    if session.tags is None:
+        session.tags = []
+    
+    # Add tag if not already present
+    if tag not in session.tags:
+        session.tags = session.tags + [tag]
+        session.updated_at = func.now()
+        db.commit()
+    
+    return {"status": "success", "tags": session.tags}
+
+@app.delete("/chats/{session_id}/tags/{tag}", tags=["Chat Management"])
+def remove_tag(
+    session_id: int,
+    tag: str,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Remove a tag from a chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    if session.tags and tag in session.tags:
+        session.tags = [t for t in session.tags if t != tag]
+        session.updated_at = func.now()
+        db.commit()
+    
+    return {"status": "success", "tags": session.tags or []}
+
+# Chat Sharing Endpoints
+@app.post("/chats/share", tags=["Chat Sharing"])
+def create_shared_chat(
+    share_data: dict,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Create a shareable link for a chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    chat_id = share_data.get("chat_id")
+    expiration = share_data.get("expiration")
+    password = share_data.get("password")
+    
+    if not chat_id:
+        raise HTTPException(status_code=400, detail="chat_id is required")
+    
+    # Verify chat belongs to user
+    session = db.query(ChatSession).filter(
+        ChatSession.id == chat_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Generate unique share token
+    share_token = str(uuid.uuid4())
+    
+    # Calculate expiration date
+    expires_at = None
+    if expiration and expiration != 'never':
+        if expiration == '1h':
+            expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+        elif expiration == '24h':
+            expires_at = datetime.now(timezone.utc) + timedelta(days=1)
+        elif expiration == '7d':
+            expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+        elif expiration == '30d':
+            expires_at = datetime.now(timezone.utc) + timedelta(days=30)
+    
+    # Hash password if provided
+    password_hash = None
+    if password:
+        import hashlib
+        password_hash = hashlib.sha256(password.encode()).hexdigest()
+    
+    # Create shared chat record
+    shared_chat = SharedChat(
+        session_id=chat_id,
+        share_token=share_token,
+        password_hash=password_hash,
+        expires_at=expires_at,
+        allow_download=share_data.get("allow_download", False),
+        include_files=share_data.get("include_files", True),
+        include_images=share_data.get("include_images", True)
+    )
+    
+    db.add(shared_chat)
+    db.commit()
+    
+    return {
+        "status": "success",
+        "share_token": share_token,
+        "expires_at": expires_at.isoformat() if expires_at else None
+    }
+
+# Focus Mode Template Endpoints
+@app.get("/focus-templates", tags=["Focus Mode"])
+def get_focus_templates(
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Get all focus mode templates for the current user."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    templates = db.query(FocusTemplate).filter(
+        FocusTemplate.user_email == user_email
+    ).order_by(FocusTemplate.updated_at.desc()).all()
+    
+    return {"templates": [
+        {
+            "id": t.id,
+            "name": t.name,
+            "description": t.description,
+            "files": t.files,
+            "created_at": t.created_at.isoformat(),
+            "updated_at": t.updated_at.isoformat(),
+            "usage_count": t.usage_count,
+            "last_used": t.last_used.isoformat() if t.last_used else None
+        } for t in templates
+    ]}
+
+@app.post("/focus-templates", tags=["Focus Mode"])
+def create_focus_template(
+    template_data: dict,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Create a new focus mode template."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    name = template_data.get("name")
+    files = template_data.get("files", [])
+    
+    if not name:
+        raise HTTPException(status_code=400, detail="Template name is required")
+    
+    if not files:
+        raise HTTPException(status_code=400, detail="At least one file is required")
+    
+    template = FocusTemplate(
+        user_email=user_email,
+        name=name,
+        description=template_data.get("description"),
+        files=files
+    )
+    
+    db.add(template)
+    db.commit()
+    db.refresh(template)
+    
+    return {
+        "status": "success",
+        "id": template.id,
+        "message": f"Template '{name}' created successfully"
+    }
+
+@app.delete("/focus-templates/{template_id}", tags=["Focus Mode"])
+def delete_focus_template(
+    template_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Delete a focus mode template."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    template = db.query(FocusTemplate).filter(
+        FocusTemplate.id == template_id,
+        FocusTemplate.user_email == user_email
+    ).first()
+    
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+    
+    db.delete(template)
+    db.commit()
+    
+    return {"status": "success", "message": "Template deleted successfully"}
+
+# Focus Mode History and Statistics
+@app.get("/focus-history", tags=["Focus Mode"])
+def get_focus_history(
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Get focus mode history for the current user."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Get recent focus mode sessions
+    focus_sessions = db.query(ChatSession).filter(
+        ChatSession.user_email == user_email,
+        ChatSession.is_focus_mode == True,
+        ChatSession.focus_files != None
+    ).order_by(ChatSession.updated_at.desc()).limit(20).all()
+    
+    return {"history": [
+        {
+            "id": s.id,
+            "title": s.title,
+            "focus_files": s.focus_files,
+            "created_at": s.created_at.isoformat(),
+            "updated_at": s.updated_at.isoformat()
+        } for s in focus_sessions
+    ]}
+
+@app.get("/focus-statistics", tags=["Focus Mode"])
+def get_focus_statistics(
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Get focus mode usage statistics."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Get focus sessions
+    focus_sessions = db.query(ChatSession).filter(
+        ChatSession.user_email == user_email,
+        ChatSession.is_focus_mode == True,
+        ChatSession.focus_files != None
+    ).all()
+    
+    total_sessions = len(focus_sessions)
+    total_files = 0
+    file_usage = {}
+    
+    for session in focus_sessions:
+        if session.focus_files:
+            session_file_count = len(session.focus_files)
+            total_files += session_file_count
+            
+            # Count file usage
+            for file_id in session.focus_files:
+                if file_id not in file_usage:
+                    file_usage[file_id] = {"count": 0, "last_used": session.updated_at.isoformat()}
+                file_usage[file_id]["count"] += 1
+                if session.updated_at.isoformat() > file_usage[file_id]["last_used"]:
+                    file_usage[file_id]["last_used"] = session.updated_at.isoformat()
+    
+    avg_files = total_files / total_sessions if total_sessions > 0 else 0
+    
+    return {
+        "total_focus_sessions": total_sessions,
+        "total_files_used": len(file_usage),
+        "avg_files_per_session": round(avg_files, 1),
+        "file_usage": file_usage
+    }
+
+# Chat Export Endpoints
+@app.post("/chats/export/markdown", tags=["Chat Export"])
+def export_chats_markdown(
+    export_data: dict,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Export chat sessions as Markdown."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    chat_ids = export_data.get("chat_ids", [])
+    if not chat_ids:
+        raise HTTPException(status_code=400, detail="No chat IDs provided")
+    
+    # Fetch chat sessions with messages
+    sessions = db.query(ChatSession).filter(
+        ChatSession.id.in_(chat_ids),
+        ChatSession.user_email == user_email
+    ).all()
+    
+    if not sessions:
+        raise HTTPException(status_code=404, detail="No chat sessions found")
+    
+    # Generate Markdown content
+    markdown_content = generate_markdown_export(sessions, export_data)
+    
+    # Create downloadable response
+    response = StreamingResponse(
+        io.StringIO(markdown_content),
+        media_type="text/markdown",
+        headers={"Content-Disposition": f"attachment; filename={export_data.get('filename', 'chat-export')}.md"}
+    )
+    return response
+
+@app.post("/chats/export/pdf", tags=["Chat Export"])
+def export_chats_pdf(
+    export_data: dict,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Export chat sessions as PDF."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    chat_ids = export_data.get("chat_ids", [])
+    if not chat_ids:
+        raise HTTPException(status_code=400, detail="No chat IDs provided")
+    
+    # For now, return a simple PDF placeholder
+    # In a real implementation, you'd use libraries like reportlab or weasyprint
+    return {
+        "status": "success", 
+        "message": "PDF export feature will be implemented with reportlab library",
+        "suggestion": "Use Markdown export for now and convert to PDF using pandoc"
+    }
+
+def generate_markdown_export(sessions, export_options):
+    """Generate Markdown content for chat export."""
+    content = []
+    
+    # Header
+    content.append("# Chat Export")
+    content.append(f"Generated on: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    content.append(f"Total Sessions: {len(sessions)}")
+    content.append("")
+    
+    for session in sessions:
+        # Session header
+        content.append(f"## {session.title}")
+        
+        if export_options.get("include_timestamps", True):
+            content.append(f"**Created:** {session.created_at.strftime('%Y-%m-%d %H:%M:%S')}")
+            content.append(f"**Updated:** {session.updated_at.strftime('%Y-%m-%d %H:%M:%S')}")
+        
+        if session.is_focus_mode and export_options.get("include_focus_files", True):
+            content.append(f"**Focus Mode:** Yes")
+            if session.focus_files:
+                content.append("**Focus Files:**")
+                for file_id in session.focus_files:
+                    content.append(f"- {file_id}")
+        
+        if session.is_pinned:
+            content.append("**Pinned:** Yes")
+            
+        if session.tags:
+            content.append(f"**Tags:** {', '.join(session.tags)}")
+        
+        content.append("")
+        
+        # Messages
+        if session.messages:
+            content.append("### Messages")
+            content.append("")
+            
+            for message in session.messages:
+                role = "**User**" if message.sender == "user" else "**Assistant**"
+                
+                if export_options.get("include_timestamps", True):
+                    timestamp = message.timestamp.strftime('%H:%M:%S')
+                    content.append(f"{role} ({timestamp}):")
+                else:
+                    content.append(f"{role}:")
+                
+                content.append("")
+                content.append(message.content)
+                content.append("")
+                
+                # Add citations if available and requested
+                if export_options.get("include_citations", True) and message.citations:
+                    content.append("**Sources:**")
+                    for citation in message.citations:
+                        if citation.source_url:
+                            content.append(f"- [{citation.file_name}]({citation.source_url})")
+                        else:
+                            content.append(f"- {citation.file_name}")
+                    content.append("")
+        
+        content.append("---")
+        content.append("")
+    
+    # Footer
+    content.append("*Generated with Claude Code Chat Export*")
+    
+    return "\n".join(content)
+
+
+# ==================== SHARING ENDPOINTS ====================
+
+class CreateShareLinkRequest(BaseModel):
+    """Request model for creating a share link"""
+    chat_session_id: int
+    title: str
+    description: Optional[str] = None
+    expires_in_hours: Optional[int] = 168  # Default 7 days
+    max_views: Optional[int] = None
+    allow_comments: bool = False
+    require_password: bool = False
+    password: Optional[str] = None
+    allowed_emails: Optional[List[str]] = None
+
+
+class AddCommentRequest(BaseModel):
+    """Request model for adding a comment to a shared chat"""
+    author_name: str
+    content: str
+    author_email: Optional[str] = None
+
+
+@app.post("/chats/{session_id}/share", tags=["Chat Sharing"])
+def create_share_link(
+    session_id: int,
+    request: CreateShareLinkRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Create a shareable link for a chat session"""
+    
+    # Verify chat session exists and belongs to user
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == current_user.get("email")
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Get user ID
+    user = db.query(User).filter(User.email == current_user.get("email")).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Create share link
+    share_link = ShareLinkService.create_share_link(
+        db=db,
+        user_id=user.id,
+        chat_session_id=session_id,
+        title=request.title,
+        description=request.description,
+        expires_in_hours=request.expires_in_hours,
+        max_views=request.max_views,
+        allow_comments=request.allow_comments,
+        require_password=request.require_password,
+        password=request.password,
+        allowed_emails=request.allowed_emails
+    )
+    
+    # Build share URL
+    base_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+    share_url = f"{base_url}/shared/{share_link.share_token}"
+    
+    return {
+        "id": share_link.id,
+        "share_url": share_url,
+        "share_token": share_link.share_token,
+        "title": share_link.title,
+        "expires_at": share_link.expires_at.isoformat() if share_link.expires_at else None,
+        "max_views": share_link.max_views,
+        "allow_comments": share_link.allow_comments,
+        "require_password": share_link.require_password
+    }
+
+
+@app.get("/shared/{share_token}", tags=["Chat Sharing"])
+def get_shared_chat(
+    share_token: str,
+    password: Optional[str] = None,
+    viewer_email: Optional[str] = None,
+    request: Request = None,
+    db: Session = Depends(get_db)
+):
+    """Get a shared chat by its share token (public endpoint, no auth required)"""
+    
+    # Get share link and validate access
+    share_data = ShareLinkService.get_share_link(
+        db=db,
+        share_token=share_token,
+        password=password,
+        viewer_email=viewer_email
+    )
+    
+    if not share_data:
+        raise HTTPException(status_code=404, detail="Share link not found or invalid")
+    
+    # Log access
+    ip_address = request.client.host if request else "unknown"
+    user_agent = request.headers.get("user-agent", "unknown") if request else "unknown"
+    referrer = request.headers.get("referer", None) if request else None
+    
+    ShareLinkService.log_access(
+        db=db,
+        share_link_id=share_data["id"],
+        ip_address=ip_address,
+        user_agent=user_agent,
+        referrer=referrer,
+        viewer_email=viewer_email
+    )
+    
+    # Get chat session with messages
+    session = share_data["chat_session"]
+    
+    # Format response
+    messages = []
+    for msg in session.messages:
+        message_data = {
+            "id": msg.id,
+            "content": msg.content,
+            "sender": msg.sender,
+            "timestamp": msg.timestamp.isoformat(),
+            "message_type": msg.message_type
+        }
+        
+        # Include citations if available
+        if msg.citations:
+            message_data["citations"] = [
+                {
+                    "id": citation.id,
+                    "file_name": citation.file_name,
+                    "source_url": citation.source_url,
+                    "chunk_content": citation.chunk_content
+                }
+                for citation in msg.citations
+            ]
+        
+        messages.append(message_data)
+    
+    return {
+        "title": share_data["title"],
+        "description": share_data["description"],
+        "chat_session": {
+            "id": session.id,
+            "title": session.title,
+            "created_at": session.created_at.isoformat(),
+            "updated_at": session.updated_at.isoformat(),
+            "messages": messages
+        },
+        "allow_comments": share_data["allow_comments"],
+        "views_remaining": share_data["views_remaining"]
+    }
+
+
+@app.post("/shared/{share_token}/comments", tags=["Chat Sharing"])
+def add_comment_to_shared_chat(
+    share_token: str,
+    request: AddCommentRequest,
+    db: Session = Depends(get_db)
+):
+    """Add a comment to a shared chat"""
+    
+    # Find share link by token
+    share_link = db.query(ShareLink).filter(
+        ShareLink.share_token == share_token,
+        ShareLink.is_active == True
+    ).first()
+    
+    if not share_link:
+        raise HTTPException(status_code=404, detail="Share link not found")
+    
+    if not share_link.allow_comments:
+        raise HTTPException(status_code=403, detail="Comments are not allowed on this share")
+    
+    # Add comment
+    comment = ShareLinkService.add_comment(
+        db=db,
+        share_link_id=share_link.id,
+        author_name=request.author_name,
+        content=request.content,
+        author_email=request.author_email
+    )
+    
+    return {
+        "id": comment.id,
+        "author_name": comment.author_name,
+        "content": comment.content,
+        "created_at": comment.created_at.isoformat()
+    }
+
+
+@app.get("/chats/{session_id}/shares", tags=["Chat Sharing"])
+def list_chat_share_links(
+    session_id: int,
+    include_expired: bool = False,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """List all share links for a chat session"""
+    
+    # Verify chat session belongs to user
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == current_user.get("email")
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Get share links
+    query = db.query(ShareLink).filter(ShareLink.chat_session_id == session_id)
+    
+    if not include_expired:
+        query = query.filter(ShareLink.is_active == True)
+    
+    share_links = query.order_by(ShareLink.created_at.desc()).all()
+    
+    # Format response
+    base_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+    
+    return {
+        "share_links": [
+            {
+                "id": link.id,
+                "share_url": f"{base_url}/shared/{link.share_token}",
+                "title": link.title,
+                "description": link.description,
+                "is_active": link.is_active,
+                "created_at": link.created_at.isoformat(),
+                "expires_at": link.expires_at.isoformat() if link.expires_at else None,
+                "current_views": link.current_views,
+                "max_views": link.max_views,
+                "allow_comments": link.allow_comments,
+                "require_password": link.require_password,
+                "last_accessed": link.last_accessed.isoformat() if link.last_accessed else None
+            }
+            for link in share_links
+        ]
+    }
+
+
+@app.delete("/shares/{share_id}", tags=["Chat Sharing"])
+def revoke_share_link(
+    share_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Revoke a share link"""
+    
+    # Get user
+    user = db.query(User).filter(User.email == current_user.get("email")).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Revoke share link
+    success = ShareLinkService.revoke_share_link(
+        db=db,
+        user_id=user.id,
+        share_link_id=share_id
+    )
+    
+    if not success:
+        raise HTTPException(status_code=404, detail="Share link not found")
+    
+    return {"message": "Share link revoked successfully"}
+
+
+@app.get("/shares/{share_id}/analytics", tags=["Chat Sharing"])
+def get_share_analytics(
+    share_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Get analytics for a share link"""
+    
+    # Get user
+    user = db.query(User).filter(User.email == current_user.get("email")).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Get analytics
+    analytics = ShareLinkService.get_share_analytics(
+        db=db,
+        user_id=user.id,
+        share_link_id=share_id
+    )
+    
+    return analytics
+
+
+# ==================== EXPORT ENDPOINTS ====================
+
+class ExportChatRequest(BaseModel):
+    """Request model for exporting chats"""
+    format: str  # json, markdown, html, pdf, docx, csv, excel
+    include_metadata: bool = True
+    include_timestamps: bool = True
+    include_citations: bool = True
+    include_focus_files: bool = True
+    dark_mode: bool = True  # For HTML export
+
+
+class BulkExportRequest(BaseModel):
+    """Request model for bulk export"""
+    session_ids: List[int]
+    formats: List[str]  # Multiple formats for ZIP export
+    include_metadata: bool = True
+
+
+@app.post("/chats/{session_id}/export", tags=["Chat Export"])
+def export_single_chat(
+    session_id: int,
+    request: ExportChatRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Export a single chat session in the specified format"""
+    
+    # Verify chat session belongs to user
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == current_user.get("email")
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Prepare session data
+    session_data = {
+        "id": session.id,
+        "title": session.title,
+        "created_at": session.created_at.isoformat(),
+        "updated_at": session.updated_at.isoformat(),
+        "is_focus_mode": session.is_focus_mode,
+        "focus_files": session.focus_files or [],
+        "is_pinned": session.is_pinned,
+        "tags": session.tags or [],
+        "messages": []
+    }
+    
+    # Add messages
+    for msg in session.messages:
+        message_data = {
+            "sender": msg.sender,
+            "content": msg.content,
+            "timestamp": msg.timestamp.isoformat(),
+            "message_type": msg.message_type
+        }
+        
+        if request.include_citations and msg.citations:
+            message_data["citations"] = [
+                {
+                    "file_name": citation.file_name,
+                    "source_url": citation.source_url,
+                    "chunk_content": citation.chunk_content
+                }
+                for citation in msg.citations
+            ]
+        
+        session_data["messages"].append(message_data)
+    
+    # Export based on format
+    if request.format == "json":
+        content = ExportService.export_to_json(
+            [session_data],
+            include_metadata=request.include_metadata,
+            pretty_print=True
+        )
+        media_type = "application/json"
+        filename = f"chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.json"
+        
+    elif request.format == "markdown":
+        content = ExportService.export_to_markdown(
+            [session_data],
+            include_toc=False
+        )
+        media_type = "text/markdown"
+        filename = f"chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.md"
+        
+    elif request.format == "html":
+        content = ExportService.export_to_html(
+            [session_data],
+            include_styling=True,
+            dark_mode=request.dark_mode
+        )
+        media_type = "text/html"
+        filename = f"chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.html"
+        
+    elif request.format == "csv":
+        content = ExportService.export_to_csv([session_data])
+        media_type = "text/csv"
+        filename = f"chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        
+    elif request.format == "docx":
+        docx_buffer = ExportService.export_to_docx([session_data])
+        return StreamingResponse(
+            docx_buffer,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={
+                "Content-Disposition": f"attachment; filename=chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.docx"
+            }
+        )
+        
+    elif request.format == "excel":
+        excel_buffer = ExportService.export_to_excel([session_data])
+        return StreamingResponse(
+            excel_buffer,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f"attachment; filename=chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+            }
+        )
+        
+    elif request.format == "pdf":
+        # PDF export requires wkhtmltopdf to be installed
+        try:
+            pdf_bytes = ExportService.export_to_pdf([session_data])
+            return StreamingResponse(
+                io.BytesIO(pdf_bytes),
+                media_type="application/pdf",
+                headers={
+                    "Content-Disposition": f"attachment; filename=chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+                }
+            )
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"PDF export failed: {str(e)}")
+    
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported export format: {request.format}")
+    
+    # Return text-based formats
+    return StreamingResponse(
+        io.BytesIO(content.encode()),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}"
+        }
+    )
+
+
+@app.post("/chats/export-bulk", tags=["Chat Export"])
+def export_multiple_chats(
+    request: BulkExportRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Export multiple chat sessions as a ZIP file"""
+    
+    # Verify all sessions belong to user
+    sessions = db.query(ChatSession).filter(
+        ChatSession.id.in_(request.session_ids),
+        ChatSession.user_email == current_user.get("email")
+    ).all()
+    
+    if len(sessions) != len(request.session_ids):
+        raise HTTPException(status_code=404, detail="One or more chat sessions not found")
+    
+    # Prepare sessions data
+    sessions_data = []
+    for session in sessions:
+        session_data = {
+            "id": session.id,
+            "title": session.title,
+            "created_at": session.created_at.isoformat(),
+            "updated_at": session.updated_at.isoformat(),
+            "is_focus_mode": session.is_focus_mode,
+            "focus_files": session.focus_files or [],
+            "is_pinned": session.is_pinned,
+            "tags": session.tags or [],
+            "messages": []
+        }
+        
+        # Add messages
+        for msg in session.messages:
+            message_data = {
+                "sender": msg.sender,
+                "content": msg.content,
+                "timestamp": msg.timestamp.isoformat(),
+                "message_type": msg.message_type
+            }
+            
+            if msg.citations:
+                message_data["citations"] = [
+                    {
+                        "file_name": citation.file_name,
+                        "source_url": citation.source_url,
+                        "chunk_content": citation.chunk_content
+                    }
+                    for citation in msg.citations
+                ]
+            
+            session_data["messages"].append(message_data)
+        
+        sessions_data.append(session_data)
+    
+    # Create batch export ZIP
+    zip_buffer = ExportService.create_batch_export(
+        sessions_data,
+        formats=request.formats
+    )
+    
+    return StreamingResponse(
+        zip_buffer,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename=chat_export_{dt.now().strftime('%Y%m%d_%H%M%S')}.zip"
+        }
+    )
+
+
+@app.get("/export-formats", tags=["Chat Export"])
+def get_available_export_formats():
+    """Get available export formats and their descriptions"""
+    
+    return {
+        "formats": [
+            {
+                "id": "json",
+                "name": "JSON",
+                "description": "Machine-readable format, preserves all data",
+                "mime_type": "application/json",
+                "extension": ".json"
+            },
+            {
+                "id": "markdown",
+                "name": "Markdown",
+                "description": "Lightweight markup format, good for documentation",
+                "mime_type": "text/markdown",
+                "extension": ".md"
+            },
+            {
+                "id": "html",
+                "name": "HTML",
+                "description": "Web page format with styling",
+                "mime_type": "text/html",
+                "extension": ".html"
+            },
+            {
+                "id": "pdf",
+                "name": "PDF",
+                "description": "Portable document format for printing",
+                "mime_type": "application/pdf",
+                "extension": ".pdf",
+                "requires_install": "wkhtmltopdf"
+            },
+            {
+                "id": "docx",
+                "name": "Word Document",
+                "description": "Microsoft Word format",
+                "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "extension": ".docx"
+            },
+            {
+                "id": "csv",
+                "name": "CSV",
+                "description": "Comma-separated values, good for data analysis",
+                "mime_type": "text/csv",
+                "extension": ".csv"
+            },
+            {
+                "id": "excel",
+                "name": "Excel",
+                "description": "Microsoft Excel format with formatting",
+                "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "extension": ".xlsx"
+            }
+        ]
+    }
+
 
 @app.get("/")
 def read_root():

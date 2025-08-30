@@ -44,7 +44,9 @@ export default function DriveManagement({ currentUser, setIsSyncing, setActiveTa
 
       <div className="dashboard-content">
       {activeTab === 'selection' && <FileSelection currentUser={currentUser} setIsSyncing={setIsSyncing} setActiveTaskCount={setActiveTaskCount} />}
-        {/*{activeTab === 'rules' && <Settings currentUser={currentUser} />} */}
+        {/* Hidden Rules/Settings Tab - Commented out but preserved for future use
+        {activeTab === 'rules' && <Settings currentUser={currentUser} />}
+        */}
         {activeTab === 'updates' && 
           <FileUpdates 
             currentUser={currentUser} 

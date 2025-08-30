@@ -105,3 +105,20 @@ opencv-python-headless
 
 # Utilities
 python-dotenv
+
+
+
+[Image #1] [Image #3] [Image #4] [Image #5]\
+  now there are 3 UI errors fix them then i will test complete feature \
+  1st. if user haven't logged in then the screen has nothing but menu button but if user hasn't loged in then he   
+  should see the sign in button on screen to sign then after that the normal interface analyze image 5 to
+  understand \
+  2.nd see all images from 1-4 as you can see now we moved the navigantion menu to collapsive the tabs like drive  
+   manegment , connections , chat have moved there component to left and there is empty space at right so it does  
+   not tooks that space analyze images 1-4 to understand more properly \
+  3rd. i log in ingest files and log out and change files in drive and again log in so i am supposted to recive    
+  the pop notification as before version has but after you implemnt this feature i don't get that pop
+  notifiaction just a red mark on drive management button in navigation , i should get pop notifiaction at bottum  
+   left corner as before was \
+  \
+  fix this 3 things and don't change anything else at all then i will test complete system then give you feedback

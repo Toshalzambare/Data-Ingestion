@@ -1,10 +1,16 @@
 // In frontend/src/EmailNode.js
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 export default function EmailNode({ email, isSynced, setIsSyncing, onActionComplete }) {
   
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [localSyncState, setLocalSyncState] = useState(isSynced);
+
+  // Update local state when prop changes
+  useEffect(() => {
+    setLocalSyncState(isSynced);
+  }, [isSynced]);
 
   const handleIngest = async (e) => {
     e.stopPropagation();
@@ -15,7 +21,14 @@ export default function EmailNode({ email, isSynced, setIsSyncing, onActionCompl
         method: 'POST',
         credentials: 'include'
       });
-      if (!response.ok) {
+      if (response.ok) {
+        // Update local state immediately for better UX
+        setLocalSyncState(true);
+        // Wait a bit for backend to process, then refresh
+        setTimeout(() => {
+          onActionComplete();
+        }, 1000);
+      } else {
         alert('Failed to start ingestion for this email.');
         setIsSyncing(false);
       }
@@ -38,11 +51,13 @@ export default function EmailNode({ email, isSynced, setIsSyncing, onActionCompl
         method: 'DELETE',
         credentials: 'include'
       });
-      if (!response.ok) {
+      if (response.ok) {
+        setLocalSyncState(false);
+        // Refresh the list to get updated state
+        onActionComplete();
+      } else {
         throw new Error("Failed to de-sync email.");
       }
-      alert('Email de-synced successfully.');
-      onActionComplete(); // Refresh the list
     } catch (error) {
       console.error("De-sync failed:", error);
       alert(error.message);
@@ -57,21 +72,101 @@ export default function EmailNode({ email, isSynced, setIsSyncing, onActionCompl
     const match = fromHeader.match(/(.*)<.*>/);
     return match ? match[1].trim().replace(/"/g, '') : fromHeader;
   };
+
+  const getSenderEmail = (fromHeader) => {
+    if (!fromHeader) return '';
+    const match = fromHeader.match(/<(.*)>/);
+    return match ? match[1] : fromHeader;
+  };
+
+  const getInitials = (name) => {
+    return name
+      .split(' ')
+      .map(word => word[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2);
+  };
+
+  const formatDate = (dateString) => {
+    if (!dateString) return '';
+    const date = new Date(dateString);
+    const now = new Date();
+    const diffTime = Math.abs(now - date);
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    
+    if (diffDays === 0) {
+      return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    } else if (diffDays === 1) {
+      return 'Yesterday';
+    } else if (diffDays < 7) {
+      return date.toLocaleDateString('en-US', { weekday: 'short' });
+    } else {
+      return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    }
+  };
+
+  const senderName = getSenderName(email.from);
+  const senderEmail = getSenderEmail(email.from);
   
   return (
-    <div className={`email-node-item ${isSynced ? 'synced' : 'not-synced'}`}>
-        <div className="email-details">
-            <span className="email-sender">{getSenderName(email.from)}</span>
-            <span className="email-subject">{email.subject}</span>
-            <span className="email-snippet">{email.snippet}</span>
+    <div className="email-card">
+      <div className="email-card-header">
+        <div className="email-sender">
+          <div className="email-avatar">
+            {getInitials(senderName)}
+          </div>
+          <div className="email-sender-info">
+            <div className="email-sender-name">{senderName}</div>
+            <div className="email-sender-address">{senderEmail}</div>
+          </div>
         </div>
-        <div className="email-item-actions">
-            {isSynced ? (
-          <button onClick={handleDeSync} className="action-button desync" title="De-sync this email" disabled={isSubmitting}>-</button>
-        ) : (
-          <button onClick={handleIngest} className="action-button ingest" title="Ingest this email" disabled={isSubmitting}>+</button>
+        <div className="email-date">
+          {formatDate(email.date)}
+        </div>
+      </div>
+      
+      <div className="email-subject">
+        {email.subject || '(No Subject)'}
+        {email.labelIds && email.labelIds.includes('IMPORTANT') && (
+          <span className="email-label">Important</span>
         )}
+      </div>
+      
+      <div className="email-snippet">
+        {email.snippet || 'No preview available'}
+      </div>
+      
+      <div className="email-footer">
+        <div className="email-tags">
+          {email.labelIds && email.labelIds.map(label => (
+            <span key={label} className="email-tag">
+              {label.replace('CATEGORY_', '').toLowerCase()}
+            </span>
+          )).slice(0, 3)}
         </div>
+        <div className="email-actions">
+          {localSyncState ? (
+            <button 
+              onClick={handleDeSync} 
+              className="email-action-btn synced" 
+              title="De-sync this email" 
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? 'Processing...' : 'De-sync'}
+            </button>
+          ) : (
+            <button 
+              onClick={handleIngest} 
+              className="email-action-btn sync" 
+              title="Sync this email" 
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? 'Syncing...' : 'Sync'}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

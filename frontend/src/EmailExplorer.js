@@ -11,6 +11,7 @@ export default function EmailExplorer({ currentUser, setIsSyncing, refreshTrigge
   const [currentPageToken, setCurrentPageToken] = useState(null);
   const [nextPageToken, setNextPageToken] = useState(null);
   const [pageHistory, setPageHistory] = useState([]);
+  const [searchTerm, setSearchTerm] = useState('');
 
 
   const handleNextPage = () => {
@@ -109,7 +110,16 @@ useEffect(() => {
   const emailThreads = useMemo(() => {
     if (!emails || emails.length === 0) return [];
     
-    const threads = emails.reduce((acc, email) => {
+    // Filter emails based on search term
+    const filteredEmails = searchTerm
+      ? emails.filter(email => 
+          email.subject?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          email.from?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          email.snippet?.toLowerCase().includes(searchTerm.toLowerCase())
+        )
+      : emails;
+    
+    const threads = filteredEmails.reduce((acc, email) => {
       const threadId = email.threadId;
       if (!acc[threadId]) {
         acc[threadId] = [];
@@ -120,19 +130,32 @@ useEffect(() => {
     
     // Return an array of threads (which are arrays of emails)
     return Object.values(threads);
-  }, [emails]);
+  }, [emails, searchTerm]);
 
   const isSyncedMap = useMemo(() => new Map(emails.map(e => [e.id, syncedIds.has(e.id)])), [emails, syncedIds]);
 
   return (
-    <div className="email-explorer-view">
-      <div className="email-explorer-header">
+    <div className="email-explorer">
+      <div className="email-header">
         <h2>Email Explorer</h2>
-        <div className="email-actions">
+        <div className="email-controls">
             <button className="button-secondary" onClick={handleSyncAll} disabled={isLoading}>Sync All in '{category}'</button>
             <button className="button-delete" onClick={handleDeSyncAll} disabled={isLoading}>De-sync All Emails</button>
         </div>
       </div>
+      
+      {/* Email Search Bar */}
+      <div className="email-search">
+        <span className="email-search-icon">🔍</span>
+        <input
+          type="text"
+          className="email-search-input"
+          placeholder="Search emails by subject, sender, or content..."
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+        />
+      </div>
+      
       <div className="email-category-filters">
         {categories.map(cat => (
           <button 
@@ -144,9 +167,13 @@ useEffect(() => {
           </button>
         ))}
       </div>
-      <div className="email-list">
+      <div className="email-list-container">
         {isLoading ? (
-          <p>Loading emails...</p>
+          <div className="loading-skeleton">
+            <div className="loading-skeleton"></div>
+            <div className="loading-skeleton"></div>
+            <div className="loading-skeleton"></div>
+          </div>
         ) : (
           emailThreads.map(thread => ( 
             <EmailThreadNode

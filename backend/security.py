@@ -1,6 +1,7 @@
 import os
 from cryptography.fernet import Fernet
 from dotenv import load_dotenv
+from passlib.context import CryptContext
 
 load_dotenv()
 
@@ -11,6 +12,9 @@ if not ENCRYPTION_KEY:
 
 fernet = Fernet(ENCRYPTION_KEY.encode())
 
+# Password hashing context
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
 def encrypt_token(token: str) -> bytes:
     """Encrypts a token."""
     return fernet.encrypt(token.encode())
@@ -18,3 +22,11 @@ def encrypt_token(token: str) -> bytes:
 def decrypt_token(encrypted_token: bytes) -> str:
     """Decrypts a token."""
     return fernet.decrypt(encrypted_token).decode()
+
+def get_password_hash(password: str) -> str:
+    """Hash a password for storing."""
+    return pwd_context.hash(password)
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verify a stored password against provided password."""
+    return pwd_context.verify(plain_password, hashed_password)

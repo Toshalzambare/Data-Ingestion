@@ -105,3 +105,4 @@ opencv-python-headless
 
 # Utilities
 python-dotenv
+passlib

@@ -3,6 +3,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import SelectionFileNode from './SelectionFileNode';
+import './FileSelection.css';
 
 export default function FileSelection({ currentUser, setIsSyncing, setActiveTaskCount }) {
   const [driveTree, setDriveTree] = useState([]);
@@ -154,40 +155,57 @@ export default function FileSelection({ currentUser, setIsSyncing, setActiveTask
   }, [driveTree, searchTerm]);
 
   return (
-    <div>
+    <div className="file-selection-container">
       <div className="file-selection-header">
+        <h2>Drive Management</h2>
+      </div>
+      
+      <div className="file-search-container">
+        <span className="file-search-icon">🔍</span>
         <input
           type="text"
           placeholder="Search your drive..."
-          className="search-bar"
+          className="file-search-input"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
         />
-        <div className="header-actions">
-          <button className="button-secondary" onClick={handleSelectAll} disabled={isLoading}>
-            Select/Deselect All
-          </button>
-          <button className="button-primary" onClick={handleSync} disabled={isLoading}>
-            Sync Selections
-          </button>
-          <button className="button-secondary" onClick={fetchData} disabled={isLoading} title="Refresh Drive List">
-            🔄 Refresh List
-          </button>
-        </div>
       </div>
+      
+      <div className="file-selection-actions">
+        <button className="button-select-all" onClick={handleSelectAll} disabled={isLoading}>
+          Select/Deselect All
+        </button>
+        <button className="button-sync-selection" onClick={handleSync} disabled={isLoading}>
+          Sync Selections
+        </button>
+        <button className="button-refresh" onClick={fetchData} disabled={isLoading} title="Refresh Drive List">
+          Refresh List
+        </button>
+      </div>
+      
       <div className="file-list-container">
         {isLoading ? (
-          <p>Loading your full Drive structure... (This may take a moment)</p>
+          <div className="file-loading">
+            <div className="file-loading-spinner"></div>
+            <p>Loading your full Drive structure... (This may take a moment)</p>
+          </div>
+        ) : filteredDriveTree.length === 0 ? (
+          <div className="file-empty-state">
+            <div className="file-empty-icon">📁</div>
+            <p>No files found. Try refreshing or adjusting your search.</p>
+          </div>
         ) : (
-          filteredDriveTree.map(item => (
-            <SelectionFileNode
-              key={item.id}
-              item={item}
-              selectionState={getNodeSelectionState(item)}
-              onSelectionChange={handleSelectionChange}
-              getNodeSelectionState={getNodeSelectionState}
-            />
-          ))
+          <div className="file-tree">
+            {filteredDriveTree.map(item => (
+              <SelectionFileNode
+                key={item.id}
+                item={item}
+                selectionState={getNodeSelectionState(item)}
+                onSelectionChange={handleSelectionChange}
+                getNodeSelectionState={getNodeSelectionState}
+              />
+            ))}
+          </div>
         )}
       </div>
     </div>

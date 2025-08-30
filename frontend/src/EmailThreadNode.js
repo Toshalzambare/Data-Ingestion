@@ -22,20 +22,32 @@ export default function EmailThreadNode({ thread, isSyncedMap, setIsSyncing, onA
   const otherEmails = thread.slice(1);
 
   return (
-    <div className="email-thread-node">
-      <div className="thread-header">
+    <div className="email-thread-container">
+      <div className="thread-main">
         <EmailNode
           email={firstEmail}
           isSynced={isSyncedMap.get(firstEmail.id)}
           setIsSyncing={setIsSyncing}
           onActionComplete={onActionComplete}
         />
-        <button className="thread-toggle" onClick={() => setIsOpen(!isOpen)}>
-          {isOpen ? 'Collapse' : `Show ${otherEmails.length} more...`}
-        </button>
+        {otherEmails.length > 0 && (
+          <button 
+            className="thread-toggle-btn" 
+            onClick={() => setIsOpen(!isOpen)}
+          >
+            {isOpen ? (
+              <>Hide Thread</>
+            ) : (
+              <>
+                View Thread
+                <span className="thread-count">{otherEmails.length}</span>
+              </>
+            )}
+          </button>
+        )}
       </div>
       {isOpen && (
-        <div className="thread-children">
+        <div className="email-thread">
           {otherEmails.map(email => (
             <EmailNode
               key={email.id}
