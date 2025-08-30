@@ -871,6 +871,10 @@ function App() {
             if (updatesResponse.ok) {
               const updatesData = await updatesResponse.json();
               setPendingUpdates(updatesData.updates || []);
+              // Show notification popup for new updates
+              if (!notificationDismissed && updatesData.updates?.length > 0) {
+                setShowUpdateNotification(true);
+              }
             }
           } else {
             setPendingUpdates([]);
@@ -1232,27 +1236,6 @@ function App() {
           </div>
         </div>
       </div>
-      
-      {/* Update Notification Popup - Fixed to show at bottom left */}
-      {showUpdateNotification && pendingUpdateCount > 0 && !notificationDismissed && (
-        <div className="update-notification-popup">
-          <div className="notification-content">
-            <button onClick={handleDismissNotification} className="notification-close">×</button>
-            <div className="notification-text">
-              <strong>Drive Updates</strong>
-              <p>{pendingUpdateCount} pending file update{pendingUpdateCount > 1 ? 's' : ''} from Google Drive</p>
-            </div>
-            <div className="notification-actions">
-              <button onClick={handleRedirectToUpdates} className="notification-btn-primary">
-                Review
-              </button>
-              <button onClick={handleDismissNotification} className="notification-btn-secondary">
-                Dismiss
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       
       {/* Share Modal */}
       {showShareModal && (
