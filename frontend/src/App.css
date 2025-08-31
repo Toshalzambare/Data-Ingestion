@@ -193,13 +193,19 @@ body {
   top: 20px;
   right: 20px;
   z-index: 10000;
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-  color: white;
+  background: #ffffff;
+  border: 2px solid #ff6b6b;
   border-radius: 12px;
-  box-shadow: var(--shadow-heavy);
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1), 0 6px 12px rgba(0, 0, 0, 0.08);
   animation: slideInError 0.3s ease-out;
   max-width: 400px;
   min-width: 300px;
+}
+
+body.dark .error-notification {
+  background: #2a2a2a;
+  border-color: #ff6b6b;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3), 0 6px 12px rgba(0, 0, 0, 0.2);
 }
 
 .error-notification-content {
@@ -219,24 +225,31 @@ body {
   font-size: 14px;
   font-weight: 500;
   line-height: 1.4;
+  color: #333333;
+}
+
+body.dark .error-message {
+  color: #ffffff;
 }
 
 .error-close {
   background: none;
   border: none;
-  color: white;
-  font-size: 20px;
+  color: #666666;
+  font-size: 24px;
   cursor: pointer;
-  padding: 4px;
-  border-radius: 4px;
-  transition: all 0.2s ease;
-  flex-shrink: 0;
-  opacity: 0.7;
+  padding: 0;
+  margin-left: 8px;
+  line-height: 1;
+  transition: color 0.2s ease;
+}
+
+body.dark .error-close {
+  color: #999999;
 }
 
 .error-close:hover {
-  opacity: 1;
-  background: rgba(255, 255, 255, 0.1);
+  color: #ff6b6b;
 }
 
 @keyframes slideInError {
@@ -841,6 +854,125 @@ h1, h2, h3, h4, h5, h6 {
     transform: scale(1.2);
     opacity: 1;
   }
+}
+
+/* Focus Mode Re-use Card in Chat */
+.message-wrapper {
+  margin-bottom: 10px;
+}
+
+.message.status-message {
+  background: rgba(255, 255, 255, 0.05);
+  border-left: 3px solid #4CAF50;
+  font-style: italic;
+  opacity: 0.8;
+}
+
+.focus-reuse-inline-card {
+  margin: 15px 20px;
+  padding: 15px;
+  background: linear-gradient(135deg, rgba(76, 175, 80, 0.1) 0%, rgba(33, 150, 243, 0.1) 100%);
+  border: 1px solid rgba(76, 175, 80, 0.3);
+  border-radius: 8px;
+  animation: fadeIn 0.3s ease;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.focus-reuse-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.focus-reuse-title {
+  font-weight: 600;
+  color: #4CAF50;
+  font-size: 14px;
+}
+
+.focus-file-count {
+  background: rgba(76, 175, 80, 0.2);
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  color: #81C784;
+}
+
+.focus-reuse-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.focus-file-badge {
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 15px;
+  font-size: 12px;
+  color: #B0BEC5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
+}
+
+.focus-file-more {
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  border-radius: 15px;
+  font-size: 12px;
+  color: #90A4AE;
+  font-style: italic;
+}
+
+.focus-reuse-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.focus-reuse-actions button {
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: none;
+}
+
+.reuse-focus-btn {
+  background: linear-gradient(135deg, #4CAF50 0%, #45a049 100%);
+  color: white;
+}
+
+.reuse-focus-btn:hover {
+  transform: scale(1.05);
+  box-shadow: 0 4px 12px rgba(76, 175, 80, 0.3);
+}
+
+.add-files-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  color: #B0BEC5;
+}
+
+.add-files-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.3) !important;
 }
 
 /* Loading Spinner for Messages */

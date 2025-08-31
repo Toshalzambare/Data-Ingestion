@@ -13,6 +13,7 @@ import ChatShare from './ChatShare';
 import ChatExport from './ChatExport';
 import FocusModeManager from './FocusModeManager';
 import ShareViewer from './ShareViewer';
+import CitationPanel from './CitationPanel';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
 import DriveManagement from './DriveManagement';
 function App() {
@@ -20,16 +21,11 @@ function App() {
   
   // --- Global State (MUST be declared before any returns) ---
   const [messages, setMessages] = useState(() => {
-    const saved = localStorage.getItem('chatHistory');
-    try {
-      // Safely parse the saved chat history, falling back to default if it's invalid
-      return saved ? JSON.parse(saved) : [{ text: "Hello! Please sign in to begin.", sender: 'bot' }];
-    } catch (e) {
-      console.error("Could not parse chat history from localStorage", e);
-      return [{ text: "Hello! Please sign in to begin.", sender: 'bot' }];
-    }
+    // Don't load from localStorage anymore to prevent stale data
+    return [{ text: "Hello! Please sign in to begin.", sender: 'bot', citations: [] }];
   });
   const [citations, setCitations] = useState([]);
+  const [messageCitations, setMessageCitations] = useState({}); // Store citations per message
   const [input, setInput] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -74,7 +70,11 @@ function App() {
 
   // --- API Helper Functions (define as regular functions, not hooks) ---
   const apiCall = async (url, options = {}, retries = 3) => {
-    for (let i = 0; i <= retries; i++) {
+    // Don't retry for DELETE operations or 404 errors
+    const shouldRetry = options.method !== 'DELETE';
+    const maxRetries = shouldRetry ? retries : 0;
+    
+    for (let i = 0; i <= maxRetries; i++) {
       try {
         const response = await fetch(url, {
           credentials: 'include',
@@ -86,23 +86,53 @@ function App() {
         });
         
         if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          const error = new Error(`HTTP ${response.status}: ${response.statusText}`);
+          error.status = response.status;
+          
+          // Don't retry on 404 (Not Found) or 422 (Unprocessable Entity)
+          if (response.status === 404 || response.status === 422) {
+            throw error;
+          }
+          
+          // For other errors, allow retry
+          if (i === maxRetries) {
+            throw error;
+          }
+        } else {
+          return await response.json();
         }
-        
-        return await response.json();
       } catch (error) {
-        if (i === retries) {
-          console.error(`API call failed after ${retries + 1} attempts:`, error);
+        // If it's an abort error, don't retry
+        if (error.name === 'AbortError') {
+          console.log('Request was aborted');
           throw error;
         }
-        // Exponential backoff
-        await new Promise(resolve => setTimeout(resolve, Math.pow(2, i) * 1000));
+        
+        // Don't retry on specific status codes
+        if (error.status === 404 || error.status === 422) {
+          console.error(`API call failed with status ${error.status}:`, error.message);
+          throw error;
+        }
+        
+        if (i === maxRetries) {
+          console.error(`API call failed after ${maxRetries + 1} attempts:`, error);
+          throw error;
+        }
+        
+        // Exponential backoff with max delay of 8 seconds
+        const delay = Math.min(Math.pow(2, i) * 1000, 8000);
+        console.log(`Retrying API call in ${delay}ms...`);
+        await new Promise(resolve => setTimeout(resolve, delay));
       }
     }
   };
 
-  const showErrorNotification = (message, duration = 5000) => {
-    setChatError(message);
+  const showErrorNotification = (message, duration = 5000, isSuccess = false) => {
+    setChatError(isSuccess ? null : message);
+    if (isSuccess) {
+      // Show success notification in a different way
+      console.log('Success:', message);
+    }
     setTimeout(() => setChatError(null), duration);
   };
 
@@ -117,9 +147,9 @@ function App() {
     // Find first user message
     const firstUserMessage = messagesParam.find(msg => msg.sender === 'user');
     if (firstUserMessage && firstUserMessage.text && typeof firstUserMessage.text === 'string') {
-      // Truncate to reasonable length
-      const title = firstUserMessage.text.trim();
-      return title.length > 40 ? title.substring(0, 40) + '...' : title;
+      // Truncate to reasonable length and clean up
+      const title = firstUserMessage.text.trim().replace(/\n/g, ' ');
+      return title.length > 50 ? title.substring(0, 50) + '...' : title;
     }
     
     return 'New Chat';
@@ -159,6 +189,15 @@ function App() {
       const isUpdate = chatData.id && (typeof chatData.id === 'number' || 
         (typeof chatData.id === 'string' && !chatData.id.startsWith('chat_')));
       
+      // If updating, verify the chat still exists
+      if (isUpdate) {
+        const chatExists = chatSessions.some(chat => chat.id === chatData.id);
+        if (!chatExists) {
+          console.log(`Chat ${chatData.id} no longer exists, skipping save`);
+          return null;
+        }
+      }
+      
       const endpoint = isUpdate 
         ? `http://localhost:8000/chats/${chatData.id}`
         : 'http://localhost:8000/chats';
@@ -191,20 +230,22 @@ function App() {
   }, [currentUser]);
 
   const saveMessage = useCallback(async (sessionId, messageContent, sender = 'user') => {
-    if (!currentUser || !sessionId) return;
+    if (!currentUser || !sessionId) return null;
     
     try {
-      await apiCall(`http://localhost:8000/chats/${sessionId}/messages`, {
+      const response = await apiCall(`http://localhost:8000/chats/${sessionId}/messages`, {
         method: 'POST',
         body: JSON.stringify({
           content: messageContent,
-          sender: sender,
+          sender: sender === 'bot' ? 'assistant' : sender,  // Normalize 'bot' to 'assistant'
           message_type: 'text'
         })
       });
+      return response;  // Return the response which includes message ID
     } catch (error) {
       console.error('Failed to save message:', error);
       showErrorNotification('Failed to save message');
+      return null;
     }
   }, [currentUser]);
 
@@ -213,23 +254,44 @@ function App() {
     
     try {
       await apiCall(`http://localhost:8000/chats/${chatId}`, { method: 'DELETE' });
+      
+      // Immediately update local state
       setChatSessions(prev => prev.filter(chat => chat.id !== chatId));
+      
+      // If deleting the current chat, clear it immediately
+      if (chatId === currentChatId) {
+        setCurrentChatId(null);
+        setMessages([]);
+      }
+      
+      // If deleting the active chat, clear it
+      if (chatId === activeChatId) {
+        setActiveChatId(null);
+      }
+      
       return true;
     } catch (error) {
       console.error('Failed to delete chat session:', error);
       showErrorNotification('Failed to delete chat session');
       return false;
     }
-  }, [currentUser]);
+  }, [currentUser, currentChatId, activeChatId]);
 
   const loadChatSession = useCallback(async (chatId) => {
     if (!currentUser || !chatId) return null;
     
     try {
       const data = await apiCall(`http://localhost:8000/chats/${chatId}`);
+      // Ensure we have properly formatted data
       return {
         ...data,
-        messages: data.messages || []
+        id: data.id,
+        title: data.title || 'Untitled Chat',
+        messages: data.messages || [],
+        is_focus_mode: data.is_focus_mode || false,
+        focus_files: data.focus_files || [],
+        created_at: data.created_at,
+        updated_at: data.updated_at
       };
     } catch (error) {
       console.error('Failed to load chat session:', error);
@@ -241,30 +303,58 @@ function App() {
   }, [currentUser, chatSessions]);
 
   const saveCurrentChat = useCallback(async () => {
-    if (!currentChatId || messages.length <= 1) return; // Don't save empty chats
+    if (!currentChatId || messages.length <= 1) return null; // Don't save empty chats
+    
+    // Check if the chat still exists (for non-temp IDs)
+    const isTempId = typeof currentChatId === 'string' && currentChatId.startsWith('chat_');
+    if (!isTempId) {
+      const chatExists = chatSessions.some(chat => chat.id === currentChatId);
+      if (!chatExists) {
+        console.log(`Chat ${currentChatId} no longer exists, skipping auto-save`);
+        return null;
+      }
+    }
     
     const chatData = {
       id: currentChatId,
       title: generateChatTitle(messages),
       is_focus_mode: isFocusMode,
-      focus_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : []
+      focus_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : [],
+      messages: messages  // Include messages in the data
     };
 
     const savedSessionId = await saveChatSession(chatData);
     
-    // If we got a new ID from the backend, update our current chat ID
+    // If we got a new ID from the backend (happens when temp ID is replaced with real ID)
     if (savedSessionId && savedSessionId !== currentChatId) {
+      const oldId = currentChatId;
       setCurrentChatId(savedSessionId);
       setActiveChatId(savedSessionId);
+      
+      // Update the chat sessions to replace temp ID with real ID
+      setChatSessions(prev => {
+        const hasOldId = prev.some(chat => chat.id === oldId);
+        if (hasOldId) {
+          return prev.map(chat => chat.id === oldId ? { ...chat, id: savedSessionId } : chat);
+        }
+        return prev;
+      });
+      
+      // Save all messages to the backend
+      if (currentUser && typeof savedSessionId === 'number') {
+        for (const msg of messages) {
+          if (msg.text && msg.sender) {
+            const msgSender = msg.sender === 'bot' ? 'assistant' : msg.sender;
+            await saveMessage(savedSessionId, msg.text, msgSender);
+          }
+        }
+      }
     }
-    
-    // Don't save individual messages here - they're saved in handleSend
-    // This function is primarily for saving session metadata
     
     // Update local state
     setChatSessions(prev => {
       const finalId = savedSessionId || currentChatId;
-      const existing = prev.find(chat => chat.id === currentChatId || chat.id === finalId);
+      const existing = prev.find(chat => chat.id === finalId);
       const updatedChat = {
         ...chatData,
         id: finalId,
@@ -274,14 +364,14 @@ function App() {
       };
       
       if (existing) {
-        return prev.map(chat => (chat.id === currentChatId || chat.id === finalId) ? updatedChat : chat);
+        return prev.map(chat => chat.id === finalId ? updatedChat : chat);
       } else {
         return [updatedChat, ...prev];
       }
     });
     
     return savedSessionId || currentChatId;
-  }, [currentChatId, messages, isFocusMode, activeFiles, saveChatSession]);
+  }, [currentChatId, messages, isFocusMode, activeFiles, saveChatSession, chatSessions, currentUser, saveMessage]);
 
   // --- Global Handlers & Functions ---
   const scrollToBottom = () => {
@@ -289,9 +379,21 @@ function App() {
   };
 
   const addFileToFocus = (file) => {
+    // Normalize the file object
+    const normalizedFile = {
+      google_file_id: file.google_file_id || file.file_id || file.id,
+      fileName: file.fileName || file.file_name || file.name || 'Unknown File',
+      type: file.type || 'document'
+    };
+    
     // Avoid adding duplicate files
-    if (!activeFiles.some(f => (f.google_file_id || f.fileName) === (file.google_file_id || file.fileName))) {
-      setActiveFiles(prev => [...prev, file]);
+    if (!activeFiles.some(f => (f.google_file_id || f.fileName) === (normalizedFile.google_file_id || normalizedFile.fileName))) {
+      setActiveFiles(prev => [...prev, normalizedFile]);
+      
+      // Show a notification that file was added
+      showErrorNotification(`Added "${normalizedFile.fileName}" to focus`, 2000);
+    } else {
+      showErrorNotification(`File already in focus`, 2000);
     }
   };
 
@@ -300,9 +402,30 @@ function App() {
   };
 
   const toggleFocusMode = () => {
-    setIsFocusMode(prev => !prev);
-    // Clear the chat for a clean slate when entering or exiting focus mode
-    setMessages([{ text: `Focus mode ${!isFocusMode ? 'activated' : 'deactivated'}.`, sender: 'bot' }]);
+    const newFocusMode = !isFocusMode;
+    setIsFocusMode(newFocusMode);
+    
+    // When deactivating focus mode, mark the last message
+    if (!newFocusMode && messages.length > 0) {
+      const updatedMessages = [...messages];
+      const lastBotMessageIndex = updatedMessages.findLastIndex(msg => msg.sender === 'bot');
+      if (lastBotMessageIndex !== -1) {
+        updatedMessages[lastBotMessageIndex] = {
+          ...updatedMessages[lastBotMessageIndex],
+          focusModeEnded: true,
+          focusFiles: [...activeFiles]
+        };
+        setMessages(updatedMessages);
+      }
+    }
+    
+    // Add a status message
+    const statusMessage = { 
+      text: `Focus mode ${newFocusMode ? 'activated' : 'deactivated'}.`, 
+      sender: 'bot',
+      isStatusMessage: true
+    };
+    setMessages(prev => [...prev, statusMessage]);
   };
   
   const handleReuseCurrentFocusMode = async () => {
@@ -316,17 +439,49 @@ function App() {
       await saveCurrentChat();
     }
     
-    // Create new chat with current focus mode settings
-    const newChatId = generateChatId();
-    setCurrentChatId(newChatId);
-    setActiveChatId(newChatId);
-    setIsFocusMode(true);
-    // Keep the same activeFiles
-    setMessages([{ 
-      text: `New chat started with focus mode using ${activeFiles.length} file${activeFiles.length > 1 ? 's' : ''}. Ask me anything about these files.`, 
-      sender: 'bot' 
-    }]);
-    setCitations([]);
+    try {
+      // Create new chat in backend with focus mode
+      const response = await apiCall('http://localhost:8000/chats', {
+        method: 'POST',
+        body: JSON.stringify({ 
+          title: `Focus Mode: ${activeFiles.length} file${activeFiles.length > 1 ? 's' : ''}`,
+          is_focus_mode: true,
+          focus_files: activeFiles.map(f => f.google_file_id || f.fileName)
+        })
+      });
+      
+      if (response && response.id) {
+        const newChat = {
+          id: response.id,
+          title: response.title,
+          messages: [{ 
+            text: `New chat started with focus mode using ${activeFiles.length} file${activeFiles.length > 1 ? 's' : ''}. Ask me anything about these files.`, 
+            sender: 'bot' 
+          }],
+          created_at: response.created_at,
+          updated_at: response.updated_at,
+          is_focus_mode: true,
+          focus_files: activeFiles.map(f => f.google_file_id || f.fileName)
+        };
+        
+        // Add to chat sessions
+        setChatSessions(prev => [newChat, ...prev]);
+        
+        // Set as current chat
+        setCurrentChatId(response.id);
+        setActiveChatId(response.id);
+        setIsFocusMode(true);
+        // Keep the same activeFiles
+        setMessages([{ 
+          text: `New chat started with focus mode using ${activeFiles.length} file${activeFiles.length > 1 ? 's' : ''}. Ask me anything about these files.`, 
+          sender: 'bot' 
+        }]);
+        setCitations([]);
+      }
+    } catch (error) {
+      console.error('Failed to create new focus mode chat:', error);
+      showErrorNotification('Failed to create new focus mode chat');
+    }
   };
   
   const handleRestoreFocusModeFromChat = (chatData) => {
@@ -494,12 +649,32 @@ function App() {
       showErrorNotification('No chat selected to share');
       return;
     }
+    
+    // Check if it's a temporary ID
+    const isTempId = typeof chatToShare.id === 'string' && chatToShare.id.startsWith('chat_');
+    if (isTempId) {
+      showErrorNotification('Please save the chat first by sending a message');
+      return;
+    }
+    
     setShareChat(chatToShare);
     setShowShareModal(true);
   };
 
   const handleExportChat = (chat = null) => {
     const chatToExport = chat || chatSessions.find(c => c.id === activeChatId);
+    if (!chatToExport) {
+      showErrorNotification('No chat selected to export');
+      return;
+    }
+    
+    // Check if it's a temporary ID
+    const isTempId = typeof chatToExport.id === 'string' && chatToExport.id.startsWith('chat_');
+    if (isTempId) {
+      showErrorNotification('Please save the chat first by sending a message');
+      return;
+    }
+    
     setExportChat(chatToExport);
     setShowExportModal(true);
   };
@@ -527,7 +702,15 @@ function App() {
     const searchQuery = query || input;
     if (!searchQuery.trim()) return;
 
-    const userMessage = { text: searchQuery, sender: 'user' };
+    const userMessage = { 
+      text: searchQuery, 
+      sender: 'user',
+      focus_mode: isFocusMode,
+      focus_files: isFocusMode ? activeFiles.map(f => ({
+        id: f.google_file_id || f.fileName,
+        name: f.fileName || f.google_file_id
+      })) : []
+    };
     const history = messages.slice(-4);
     
     setMessages(prev => [...prev, userMessage]);
@@ -536,18 +719,46 @@ function App() {
     
     // Create/update the session first, then save the user message
     let sessionId = currentChatId;
-    if (currentUser && currentChatId && currentChatId.startsWith('chat_')) {
-      // This is a new session that hasn't been saved yet
-      const tempSession = {
-        id: currentChatId,
-        title: generateChatTitle([...messages, userMessage]),
-        is_focus_mode: isFocusMode,
-        focus_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : []
-      };
-      sessionId = await saveChatSession(tempSession);
-      if (sessionId && sessionId !== currentChatId) {
-        setCurrentChatId(sessionId);
-        setActiveChatId(sessionId);
+    if (currentUser && currentChatId) {
+      // Check if this is a temporary chat ID (string starting with 'chat_') or a backend ID (number)
+      const isTemporaryId = typeof currentChatId === 'string' && currentChatId.startsWith('chat_');
+      
+      if (isTemporaryId) {
+        // This is a new session that hasn't been saved yet
+        const tempSession = {
+          id: currentChatId,
+          title: generateChatTitle([...messages, userMessage]),
+          is_focus_mode: isFocusMode,
+          focus_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : []
+        };
+        sessionId = await saveChatSession(tempSession);
+        if (sessionId && sessionId !== currentChatId) {
+          // Update the local chat session with the new ID
+          const oldId = currentChatId;
+          setCurrentChatId(sessionId);
+          setActiveChatId(sessionId);
+          
+          // Update chat sessions to replace temp ID with real ID
+          setChatSessions(prev => prev.map(chat => 
+            chat.id === oldId ? { ...chat, id: sessionId, title: tempSession.title } : chat
+          ));
+        }
+      } else {
+        // Check if this is the first user message and update title
+        const userMessagesCount = messages.filter(m => m.sender === 'user').length;
+        if (userMessagesCount === 0) {
+          // This is the first user message, update the title
+          const newTitle = generateChatTitle([...messages, userMessage]);
+          await apiCall(`http://localhost:8000/chats/${currentChatId}`, {
+            method: 'PUT',
+            body: JSON.stringify({ title: newTitle })
+          });
+          
+          // Update local chat session title
+          setChatSessions(prev => prev.map(chat => 
+            chat.id === currentChatId ? { ...chat, title: newTitle } : chat
+          ));
+        }
       }
     }
     
@@ -563,7 +774,8 @@ function App() {
         body: JSON.stringify({ 
           question: searchQuery, // Use the versatile searchQuery variable
           chat_history: history,
-          active_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : [] 
+          active_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : [],
+          session_id: typeof sessionId === 'number' ? sessionId : null
         }),
         credentials: 'include'
       });
@@ -572,27 +784,64 @@ function App() {
       const data = await response.json();
       
       setIsLoading(false); // Stop loading animation
-      const botMessage = { text: data.answer, sender: 'bot' };
-      setMessages(prev => [...prev, botMessage]);
       
-      // Save the bot response
-      if (sessionId && currentUser && typeof sessionId === 'number') {
-        await saveMessage(sessionId, data.answer, 'bot');
-      }
-
+      // Process citations from the response
+      let processedCitations = [];
       if (data.results && data.results.length > 0) {
-        // ... (This citation processing logic is the same as in your file)
+        // Group citations by file
         const groupedCitations = data.results.reduce((acc, doc) => {
           const fileName = doc.metadata.file_name;
           if (!acc[fileName]) {
-            acc[fileName] = { fileName: doc.metadata.file_name, sourceUrl: doc.metadata.source, chunks: [] };
+            acc[fileName] = { 
+              fileName: doc.metadata.file_name, 
+              sourceUrl: doc.metadata.source,
+              google_file_id: doc.metadata.file_id,
+              chunks: [] 
+            };
           }
           acc[fileName].chunks.push(doc);
           return acc;
         }, {});
-        setCitations(Object.values(groupedCitations));
+        processedCitations = Object.values(groupedCitations);
+        setCitations(processedCitations);
       } else {
         setCitations([]);
+      }
+      
+      // Create bot message with citations and focus mode info attached
+      const botMessage = { 
+        text: data.answer, 
+        sender: 'bot',
+        citations: data.results?.map(doc => ({
+          file_name: doc.metadata.file_name,
+          source_url: doc.metadata.source,
+          chunk_content: doc.page_content,
+          score: doc.score || doc.metadata.score,
+          file_id: doc.metadata.file_id
+        })) || [],
+        focus_mode: isFocusMode,
+        focus_files: isFocusMode ? activeFiles.map(f => ({
+          id: f.google_file_id || f.fileName,
+          name: f.fileName || f.google_file_id
+        })) : []
+      };
+      setMessages(prev => [...prev, botMessage]);
+      
+      // Save the assistant response with proper message ID
+      if (sessionId && currentUser && typeof sessionId === 'number') {
+        const messageResponse = await saveMessage(sessionId, data.answer, 'assistant');
+        
+        // Save citations if they exist and we got a message ID
+        if (messageResponse && messageResponse.id && botMessage.citations.length > 0) {
+          try {
+            await apiCall(`http://localhost:8000/chats/${sessionId}/messages/${messageResponse.id}/citations`, {
+              method: 'POST',
+              body: JSON.stringify({ citations: botMessage.citations })
+            });
+          } catch (error) {
+            console.error('Failed to save citations:', error);
+          }
+        }
       }
     } catch (error) {
       console.error('Error fetching data:', error);
@@ -602,7 +851,7 @@ function App() {
       
       // Save the error message  
       if (sessionId && currentUser && typeof sessionId === 'number') {
-        await saveMessage(sessionId, "Sorry, I encountered an error.", 'bot');
+        await saveMessage(sessionId, "Sorry, I encountered an error.", 'assistant');
       }
     }
   };
@@ -670,7 +919,8 @@ function App() {
   };
   
   const handleClearChat = () => {
-    setMessages([{ text: "Chat history cleared. Ask me a new question!", sender: 'bot' }]);
+    setMessages([{ text: "Chat history cleared. Ask me a new question!", sender: 'bot', citations: [] }]);
+    setCitations([]);
   };
   
   const handleClearCitations = () => { setCitations([]); };
@@ -689,75 +939,196 @@ function App() {
 
   const handleNewChat = async () => {
     // Save current chat if it has content
-    if (messages.length > 1) {
-      await saveCurrentChat();
+    if (messages.length > 1 && currentChatId) {
+      try {
+        await saveCurrentChat();
+      } catch (error) {
+        console.error('Failed to save current chat:', error);
+      }
     }
     
-    // Create new chat
-    const newChatId = generateChatId();
-    setCurrentChatId(newChatId);
-    setActiveChatId(newChatId);
-    setMessages([{ text: "Hello! Ask me a question about your data.", sender: 'bot' }]);
-    setCitations([]);
-    
-    // Clear focus mode for new chat
-    setIsFocusMode(false);
-    setActiveFiles([]);
+    try {
+      // Create chat in backend FIRST to get a real ID
+      const response = await apiCall('http://localhost:8000/chats', {
+        method: 'POST',
+        body: JSON.stringify({ 
+          title: 'New Chat',
+          is_focus_mode: false,
+          focus_files: []
+        })
+      });
+      
+      if (response && response.id) {
+        const newChat = {
+          id: response.id,  // Use backend ID immediately
+          title: response.title || 'New Chat',
+          messages: [{ text: "Hello! Ask me a question about your data.", sender: 'bot' }],
+          created_at: response.created_at,
+          updated_at: response.updated_at,
+          is_focus_mode: response.is_focus_mode || false,
+          focus_files: response.focus_files || []
+        };
+        
+        // Add to chat sessions
+        setChatSessions(prev => [newChat, ...prev]);
+        
+        // Set as current chat
+        setCurrentChatId(response.id);
+        setActiveChatId(response.id);
+        setMessages([{ text: "Hello! Ask me a question about your data.", sender: 'bot' }]);
+        setCitations([]);
+        setMessageCitations({});
+        
+        // Clear focus mode for new chat
+        setIsFocusMode(false);
+        setActiveFiles([]);
+        
+        // Clear any errors
+        setChatError(null);
+        
+        // Clear input
+        setInput('');
+      }
+    } catch (error) {
+      console.error('Failed to create new chat:', error);
+      showErrorNotification('Failed to create new chat. Please try again.');
+      
+      // Fallback to temporary ID if backend fails
+      const tempChatId = generateChatId();
+      const newChat = {
+        id: tempChatId,
+        title: 'New Chat',
+        messages: [{ text: "Hello! Ask me a question about your data.", sender: 'bot' }],
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        is_focus_mode: false,
+        focus_files: []
+      };
+      
+      setChatSessions(prev => [newChat, ...prev]);
+      setCurrentChatId(tempChatId);
+      setActiveChatId(tempChatId);
+      setMessages([{ text: "Hello! Ask me a question about your data.", sender: 'bot' }]);
+      setCitations([]);
+      setMessageCitations({});
+      setIsFocusMode(false);
+      setActiveFiles([]);
+      setChatError(null);
+      setInput('');
+    }
   };
 
   const handleChatSelect = async (chatId) => {
-    // Save current chat before switching
-    if (messages.length > 1 && currentChatId !== chatId) {
-      await saveCurrentChat();
-    }
-    
-    // Load selected chat
-    setIsLoadingChats(true);
-    const selectedChat = await loadChatSession(chatId);
-    
-    if (selectedChat) {
-      setCurrentChatId(chatId);
-      setActiveChatId(chatId);
-      setMessages(selectedChat.messages || [{ text: "Hello! Ask me a question about your data.", sender: 'bot' }]);
-      setCitations([]);
+    try {
+      // Clear any existing errors first
+      setChatError(null);
       
-      // Restore focus mode if it was enabled
-      const focusModeRestored = handleRestoreFocusModeFromChat(selectedChat);
-      if (!focusModeRestored) {
-        setIsFocusMode(false);
-        setActiveFiles([]);
+      // Check if it's a temporary ID
+      const isTempId = typeof chatId === 'string' && chatId.startsWith('chat_');
+      if (isTempId) {
+        console.log('Cannot select temporary chat, needs to be saved first');
+        showErrorNotification('Please send a message to save this chat first');
+        return;
       }
+      
+      // First check if the chat exists locally
+      const chatExists = chatSessions.some(chat => chat.id === chatId);
+      if (!chatExists) {
+        console.log(`Chat ${chatId} not found locally, fetching from backend`);
+      }
+      
+      // Save current chat before switching (only if it still exists and has content)
+      if (messages.length > 1 && currentChatId !== chatId && currentChatId) {
+        const currentExists = chatSessions.some(chat => chat.id === currentChatId);
+        if (currentExists) {
+          await saveCurrentChat();
+        }
+      }
+      
+      // Load selected chat
+      setIsLoadingChats(true);
+      const selectedChat = await loadChatSession(chatId);
+      
+      if (selectedChat) {
+        setCurrentChatId(chatId);
+        setActiveChatId(chatId);
+        
+        // Transform messages from backend format to frontend format and extract citations
+        const transformedMessages = selectedChat.messages && selectedChat.messages.length > 0
+          ? selectedChat.messages.map(msg => ({
+              text: msg.content || msg.text || '',
+              sender: msg.sender === 'assistant' ? 'bot' : msg.sender,
+              citations: msg.citations || [],
+              message_id: msg.id
+            }))
+          : [{ text: "Hello! Ask me a question about your data.", sender: 'bot' }];
+        
+        setMessages(transformedMessages);
+        
+        // Extract and set citations from the last assistant message if available
+        const lastAssistantMsg = selectedChat.messages?.filter(m => m.sender === 'assistant').pop();
+        if (lastAssistantMsg && lastAssistantMsg.citations) {
+          setCitations(lastAssistantMsg.citations);
+        } else {
+          setCitations([]);
+        }
+        
+        // Restore focus mode if it was enabled
+        const focusModeRestored = handleRestoreFocusModeFromChat(selectedChat);
+        if (!focusModeRestored) {
+          setIsFocusMode(false);
+          setActiveFiles([]);
+        }
+        
+        // Clear input field
+        setInput('');
+      } else {
+        showErrorNotification('Failed to load chat');
+      }
+    } catch (error) {
+      console.error('Failed to load chat:', error);
+      showErrorNotification('Failed to load chat. Please try again.');
+    } finally {
+      setIsLoadingChats(false);
     }
-    setIsLoadingChats(false);
   };
 
   const handleDeleteChat = async (chatId) => {
+    // Immediately prevent any further operations on this chat
+    if (chatId === currentChatId) {
+      setCurrentChatId(null);
+    }
+    if (chatId === activeChatId) {
+      setActiveChatId(null);
+    }
+    
     const success = await deleteChatSession(chatId);
     
     if (success) {
-      // If we're deleting the active chat, create a new one
-      if (chatId === activeChatId) {
+      // Create a new chat if needed
+      if (!currentChatId || chatId === currentChatId) {
         await handleNewChat();
       }
     }
   };
 
   const handleRenameChat = async (chatId, newTitle) => {
-    const chatToUpdate = chatSessions.find(chat => chat.id === chatId);
-    if (chatToUpdate) {
-      const updatedChat = {
-        ...chatToUpdate,
-        title: newTitle
-      };
+    try {
+      // Call backend API to update the chat title
+      await apiCall(`http://localhost:8000/chats/${chatId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ title: newTitle })
+      });
       
-      await saveChatSession(updatedChat);
-      
-      // Update local state
+      // Update local state after successful backend update
       setChatSessions(prev => prev.map(chat => 
         chat.id === chatId 
           ? { ...chat, title: newTitle, updated_at: new Date().toISOString() }
           : chat
       ));
+    } catch (error) {
+      console.error('Failed to rename chat:', error);
+      showErrorNotification('Failed to rename chat');
     }
   };
 
@@ -793,12 +1164,16 @@ function App() {
     if (!currentUser) return;
     
     try {
-      await apiCall('http://localhost:8000/chats/cleanup', { method: 'DELETE' });
+      // Pass days_old as query parameter correctly
+      await apiCall('http://localhost:8000/chats/cleanup?days_old=15', { method: 'DELETE' });
       console.log('Performed automatic chat cleanup');
+      // Refresh chat sessions after cleanup
+      await fetchChatSessions();
     } catch (error) {
-      console.error('Failed to perform auto cleanup:', error);
+      // Silently fail for auto-cleanup to avoid disrupting user experience
+      console.log('Auto cleanup skipped:', error.message);
     }
-  }, [currentUser]);
+  }, [currentUser, fetchChatSessions]);
   
   // --- Global Effects ---
   useEffect(scrollToBottom, [messages]);
@@ -896,16 +1271,20 @@ function App() {
   useEffect(() => {
     if (currentUser) {  // Remove isSyncing check to always listen for progress
       const abortController = new AbortController();
+      let mounted = true; // Track if component is mounted
+      
       fetchEventSource('http://localhost:8000/progress/stream', {
         credentials: 'include',
         signal: abortController.signal,
         onopen(response) {
+          if (!mounted) return;
           if (response.ok) { return; } 
           else if (response.status >= 400 && response.status < 500 && response.status !== 429) {
             throw new Error("Client-side error connecting to progress stream.");
           }
         },
         onmessage(event) {
+          if (!mounted) return;
           const data = JSON.parse(event.data);
           if (data.event === "refresh_ui") {
             setRefreshTrigger(prev => !prev); // This triggers the UI refresh
@@ -915,8 +1294,12 @@ function App() {
             setRefreshTrigger(prev => !prev);
             // Fetch the update details for the notification
             fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' })
-              .then(response => response.json())
+              .then(response => {
+                if (!mounted) return;
+                return response.json();
+              })
               .then(updatesData => {
+                if (!mounted || !updatesData) return;
                 setPendingUpdates(updatesData.updates || []);
                 setPendingUpdateCount(updatesData.updates?.length || 0);
                 // Show notification popup for new updates
@@ -928,7 +1311,7 @@ function App() {
           }
           if (data.message && data.message.toLowerCase().startsWith("error:")) {
             alert(data.message);
-        }
+          }
           // Only show progress bar if we're actually processing something
           if (!data.is_done && (data.progress > 0 || data.message)) {
             if (!isSyncing) setIsSyncing(true);
@@ -939,37 +1322,47 @@ function App() {
           
           if (data.is_done) {
             // Always hide the progress bar when a task is done
-            setTimeout(() => {
+            const timeoutId = setTimeout(() => {
+              if (!mounted) return;
               setRefreshTrigger(prev => !prev);
               setIsSyncing(false);
               setActiveTaskId(null);
               setActiveTaskCount(0);
               setCompletedTaskCount(0);
             }, 1000); // Keep bar visible for 1s for the final message
+            
+            return () => clearTimeout(timeoutId);
           }
         },
         onerror(err) {
+          if (!mounted) return;
           setIsSyncing(false);
           abortController.abort();
           throw err;
         }
       });
+      
       return () => {
+        mounted = false;
         abortController.abort();
       };
     }
-  }, [currentUser, checkCurrentUser, isSyncing, notificationDismissed]);
+  }, [currentUser, notificationDismissed]); // Removed unnecessary dependencies
 
   useEffect(() => { const savedTheme = localStorage.getItem('theme') || 'dark'; document.body.className = savedTheme; }, []);
 
   // Auto-save current chat when messages change
   useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      saveCurrentChat();
-    }, 1000); // Debounce saves by 1 second
+    // Only save if we have actual content and a valid chat ID
+    if (messages.length > 1 && currentChatId && currentUser) {
+      const timeoutId = setTimeout(() => {
+        // Check if component is still mounted before saving
+        saveCurrentChat();
+      }, 2000); // Debounce saves by 2 seconds
 
-    return () => clearTimeout(timeoutId);
-  }, [saveCurrentChat]);
+      return () => clearTimeout(timeoutId);
+    }
+  }, [messages.length, currentChatId, currentUser]); // Added currentUser dependency
 
   // Check if we're on a shared route (AFTER all hooks are declared)
   if (location.pathname.startsWith('/shared/')) {
@@ -1079,22 +1472,79 @@ function App() {
               <div className="chat-window">
                 <div className="messages">
                   {messages.map((msg, index) => {
-                    const isLastUserMessage = msg.sender === 'user' && 
-                      index === messages.findLastIndex(m => m.sender === 'user');
-                    const showReuseButton = isLastUserMessage && !isFocusMode && activeFiles.length > 0;
+                    const showFocusReuseCard = msg.focusModeEnded && msg.focusFiles?.length > 0;
                     
                     return (
-                      <div key={index} className={`message ${msg.sender}`}>
-                        <p>{msg.text}</p>
-                        {showReuseButton && (
-                          <div className="message-actions">
-                            <button 
-                              onClick={handleReuseCurrentFocusMode}
-                              className="message-action-button"
-                              title="Start new chat with current focus files"
-                            >
-                              🔄 Re-use Focus Mode
-                            </button>
+                      <div key={index} className="message-wrapper">
+                        <div className={`message ${msg.sender} ${msg.isStatusMessage ? 'status-message' : ''}`}>
+                          <p>{msg.text}</p>
+                        </div>
+                        {showFocusReuseCard && (
+                          <div className="focus-reuse-inline-card">
+                            <div className="focus-reuse-header">
+                              <span className="focus-reuse-title">🎯 Focus Mode Session Ended</span>
+                              <span className="focus-file-count">{msg.focusFiles.length} files</span>
+                            </div>
+                            <div className="focus-reuse-files">
+                              {msg.focusFiles.slice(0, 3).map((file, idx) => (
+                                <span key={idx} className="focus-file-badge">
+                                  📄 {file.fileName || file.google_file_id}
+                                </span>
+                              ))}
+                              {msg.focusFiles.length > 3 && (
+                                <span className="focus-file-more">+{msg.focusFiles.length - 3} more</span>
+                              )}
+                            </div>
+                            <div className="focus-reuse-actions">
+                              <button 
+                                onClick={async () => {
+                                  try {
+                                    // Clear current focus and re-add all files
+                                    setActiveFiles([]);
+                                    
+                                    // Normalize and add files
+                                    const normalizedFiles = msg.focusFiles.map(file => ({
+                                      google_file_id: file.google_file_id || file.id,
+                                      fileName: file.fileName || file.name || 'Unknown File',
+                                      type: file.type || 'document'
+                                    }));
+                                    
+                                    setActiveFiles(normalizedFiles);
+                                    setIsFocusMode(true);
+                                    showErrorNotification('Focus mode restored with previous files', 3000, true);
+                                  } catch (error) {
+                                    console.error('Failed to restore focus mode:', error);
+                                    showErrorNotification('Failed to restore focus mode', 3000);
+                                  }
+                                }}
+                                className="reuse-focus-btn"
+                                title="Re-use this focus mode configuration"
+                              >
+                                🔄 Re-use This Focus Mode
+                              </button>
+                              <button
+                                onClick={() => {
+                                  try {
+                                    // Add files without activating focus mode
+                                    msg.focusFiles.forEach(file => {
+                                      const normalizedFile = {
+                                        google_file_id: file.google_file_id || file.id,
+                                        fileName: file.fileName || file.name || 'Unknown File',
+                                        type: file.type || 'document'
+                                      };
+                                      addFileToFocus(normalizedFile);
+                                    });
+                                  } catch (error) {
+                                    console.error('Failed to add files:', error);
+                                    showErrorNotification('Failed to add files to selection', 3000);
+                                  }
+                                }}
+                                className="add-files-btn"
+                                title="Add these files to current selection"
+                              >
+                                ➕ Add Files to Selection
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1118,82 +1568,19 @@ function App() {
             </div>
             {!isFocusMode && (
               <div className="panel right-panel">
-                <div className="panel-header">
-                  <h2>Citations</h2>
-                  <div className="citation-header-buttons">
-                    <div className="citation-actions-group">
-                      {citations.length > 0 && activeFiles.length > 0 && (
-                        <button 
-                          onClick={handleReuseCurrentFocusMode} 
-                          className="button-focus-reuse" 
-                          title="Re-use current focus mode in new chat"
-                        >
-                          🔄 Re-use Focus
-                        </button>
-                      )}
-                      <button 
-                        onClick={handleOpenFocusManager}
-                        className="button-focus-manager"
-                        title="Open Focus Mode Manager"
-                      >
-                        🎯 Manager
-                      </button>
-                      <button 
-                        onClick={() => handleShareChat()}
-                        className="button-share"
-                        title="Share current chat"
-                      >
-                        🔗 Share
-                      </button>
-                      <button 
-                        onClick={() => handleExportChat()}
-                        className="button-export"
-                        title="Export current chat"
-                      >
-                        📥 Export
-                      </button>
-                    </div>
-                    {citations.length > 0 && (
-                      <button onClick={handleClearCitations} className="button-clear" title="Clear Citations">✖</button>
-                    )}
-                  </div>
-                </div>
-                <div className="citations-area">
-                  {citations.map((sourceGroup, index) => (
-                    <div key={index} className="source-card">
-                      <div className="source-card-header"> 
-                        <h4>{sourceGroup.fileName}</h4>
-                        <button onClick={() => addFileToFocus(sourceGroup)} className="button-pin" title="Add to Focus Context">📌</button>
-                      </div>
-                      <p><strong>Location:</strong> {sourceGroup.sourceUrl}</p>
-                      {sourceGroup.lastModified && (
-                        <p><strong>Modified:</strong> {new Date(sourceGroup.lastModified * 1000).toLocaleString()}</p>
-                      )}
-                      <p><strong>Found {sourceGroup.chunks.length} relevant results in this file.</strong></p>
-                      {sourceGroup.chunks.map((chunk, chunkIndex) => (
-                        <div key={chunkIndex} className="citation-chunk">
-                          {chunk.metadata.content_type === 'image' && (
-                            <img src={chunk.metadata.source} alt={chunk.metadata.file_name} className="citation-image" />
-                          )}
-                          {chunk.metadata.content_type === 'video' && (
-                            <p className="chunk-detail">↳ Found a matching video frame at number {chunk.metadata.frame}</p>
-                          )}
-                          {chunk.metadata.content_type === 'text' && (
-                            <p className="chunk-detail">↳ Found text: "{chunk.page_content}"</p>
-                          )}
-                        </div>
-                      ))}
-                      <div className="button-group">
-                        {sourceGroup.sourceUrl && sourceGroup.sourceUrl.startsWith('https://mail.google.com') ? (
-                        <a href={sourceGroup.sourceUrl} target="_blank" rel="noopener noreferrer" className="button-secondary">Open in Gmail</a>
-                        ) : (
-                          <a href={sourceGroup.sourceUrl} target="_blank" rel="noopener noreferrer" className="button-secondary">Download</a>
-                        )}
-                        <button onClick={() => handleDeleteFromCitation(sourceGroup)} className="button-delete">Delete</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <CitationPanel
+                  messages={messages}
+                  citations={citations}
+                  onAddFileToFocus={addFileToFocus}
+                  onDeleteFile={handleDeleteFromCitation}
+                  onClearCitations={handleClearCitations}
+                  isFocusMode={isFocusMode}
+                  onReuseCurrentFocusMode={handleReuseCurrentFocusMode}
+                  activeFiles={activeFiles}
+                  onOpenFocusManager={handleOpenFocusManager}
+                  onShareChat={() => handleShareChat()}
+                  onExportChat={() => handleExportChat()}
+                />
               </div>
             )}
           </>

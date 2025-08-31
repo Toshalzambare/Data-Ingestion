@@ -56,7 +56,8 @@ const ChatHistory = ({
     };
 
     chatSessions.forEach(chat => {
-      const chatDate = new Date(chat.updatedAt || chat.createdAt || Date.now());
+      // Handle both snake_case (from backend) and camelCase formats
+      const chatDate = new Date(chat.updated_at || chat.updatedAt || chat.created_at || chat.createdAt || Date.now());
       const chatDay = new Date(chatDate.getFullYear(), chatDate.getMonth(), chatDate.getDate());
 
       if (chatDay.getTime() === today.getTime()) {
@@ -73,7 +74,8 @@ const ChatHistory = ({
     // Sort chats within each group by most recent first
     Object.keys(groups).forEach(key => {
       groups[key].sort((a, b) => 
-        new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0)
+        new Date(b.updated_at || b.updatedAt || b.created_at || b.createdAt || 0) - 
+        new Date(a.updated_at || a.updatedAt || a.created_at || a.createdAt || 0)
       );
     });
 
@@ -202,7 +204,7 @@ const ChatHistory = ({
                         {generateChatTitle(chat)}
                       </span>
                       <span className="chat-item-time">
-                        {formatDate(chat.updatedAt || chat.createdAt || Date.now())}
+                        {formatDate(chat.updated_at || chat.updatedAt || chat.created_at || chat.createdAt || Date.now())}
                       </span>
                     </div>
                     {chat.messages && chat.messages.length > 0 && (
@@ -289,8 +291,8 @@ const ChatHistory = ({
           className="chat-context-menu"
           style={{
             position: 'fixed',
-            top: contextMenu.y,
-            left: contextMenu.x,
+            top: Math.min(contextMenu.y, window.innerHeight - 200),
+            left: Math.min(contextMenu.x, window.innerWidth - 150),
             zIndex: 10000
           }}
           role="menu"

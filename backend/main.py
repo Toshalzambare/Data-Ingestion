@@ -113,6 +113,7 @@ class AskRequest(BaseModel):
     question: str
     chat_history: list = []
     active_files: list = []
+    session_id: Optional[int] = None
 
 class StopSyncRequest(BaseModel):
     task_id: str | None = None
@@ -1061,7 +1062,8 @@ def get_user_tags(current_user: dict = Depends(get_google_credentials)):
 @app.post("/ask")
 def ask_question(
     request: AskRequest,
-    current_user: dict = Depends(get_google_credentials)
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
 ):
     user_email = current_user.get("email")
     if not user_email:
@@ -1104,6 +1106,39 @@ def ask_question(
             "answer": final_answer,
             "results": [chunk.payload for chunk in retrieved_chunks]
         }
+    
+    # Store citations in database if session_id is provided
+    if request.session_id and response_data.get("results"):
+        try:
+            # Verify session belongs to user
+            session = db.query(ChatSession).filter(
+                ChatSession.id == request.session_id,
+                ChatSession.user_email == user_email
+            ).first()
+            
+            if session:
+                # Get the last assistant message for this session to attach citations
+                last_message = db.query(ChatMessage).filter(
+                    ChatMessage.session_id == request.session_id,
+                    ChatMessage.sender == "assistant"
+                ).order_by(ChatMessage.id.desc()).first()
+                
+                if last_message:
+                    # Add citations for the last message
+                    for result in response_data["results"]:
+                        metadata = result.get("metadata", {})
+                        citation = ChatCitation(
+                            message_id=last_message.id,
+                            file_name=metadata.get("file_name", "Unknown"),
+                            source_url=metadata.get("source"),
+                            chunk_content=result.get("page_content", "")[:1000]  # Limit to 1000 chars
+                        )
+                        db.add(citation)
+                    
+                    db.commit()
+        except Exception as e:
+            print(f"Failed to save citations: {e}")
+            # Don't fail the request if citation saving fails
     
     return response_data
 
@@ -1461,11 +1496,106 @@ def add_message_to_chat(
     
     return ChatMessageResponse.from_orm(new_message)
 
+# Citation endpoints for messages
+@app.post("/chats/{chat_id}/messages/{message_id}/citations", tags=["Chat History"])
+def save_message_citations(
+    chat_id: int,
+    message_id: int,
+    citations_data: dict,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Save citations for a specific message."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Verify the chat belongs to the user
+    session = db.query(ChatSession).filter(
+        ChatSession.id == chat_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Verify the message exists and belongs to this chat
+    message = db.query(ChatMessage).filter(
+        ChatMessage.id == message_id,
+        ChatMessage.session_id == chat_id
+    ).first()
+    
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+    
+    # Delete existing citations for this message
+    db.query(ChatCitation).filter(ChatCitation.message_id == message_id).delete()
+    
+    # Add new citations
+    citations = citations_data.get("citations", [])
+    for citation_data in citations:
+        citation = ChatCitation(
+            message_id=message_id,
+            file_name=citation_data.get("file_name", ""),
+            source_url=citation_data.get("source_url"),
+            chunk_content=citation_data.get("chunk_content"),
+            file_id=citation_data.get("file_id")
+        )
+        db.add(citation)
+    
+    db.commit()
+    
+    return {"status": "success", "message": f"Saved {len(citations)} citations"}
+
+@app.get("/chats/{chat_id}/messages/{message_id}/citations", tags=["Chat History"])
+def get_message_citations(
+    chat_id: int,
+    message_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Get citations for a specific message."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
+    
+    # Verify the chat belongs to the user
+    session = db.query(ChatSession).filter(
+        ChatSession.id == chat_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Verify the message exists and belongs to this chat
+    message = db.query(ChatMessage).filter(
+        ChatMessage.id == message_id,
+        ChatMessage.session_id == chat_id
+    ).first()
+    
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+    
+    # Get citations
+    citations = db.query(ChatCitation).filter(
+        ChatCitation.message_id == message_id
+    ).all()
+    
+    return {"citations": [
+        {
+            "file_name": c.file_name,
+            "source_url": c.source_url,
+            "chunk_content": c.chunk_content,
+            "file_id": c.file_id
+        } for c in citations
+    ]}
+
 @app.delete("/chats/cleanup", tags=["Chat History"])
 def cleanup_old_chats(
+    days_old: int = 15,
     current_user: dict = Depends(get_google_credentials),
-    db: Session = Depends(get_db),
-    days_old: int = 15
+    db: Session = Depends(get_db)
 ):
     """Remove chat sessions older than specified days (default: 15 days)."""
     user_email = current_user.get("email")

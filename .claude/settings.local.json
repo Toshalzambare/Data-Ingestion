@@ -12,7 +12,11 @@
       "Bash(pip install:*)",
       "Bash(curl:*)",
       "Bash(claude doctor)",
-      "Bash(npm i:*)"
+      "Bash(npm i:*)",
+      "Bash(cd:*)",
+      "Bash(dir:*)",
+      "Bash(findstr:*)",
+      "mcp__ide__getDiagnostics"
     ],
     "deny": [],
     "ask": []

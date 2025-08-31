@@ -101,6 +101,7 @@ class ChatCitation(Base):
     file_name = Column(String, nullable=False)
     source_url = Column(String, nullable=True)  # Optional URL for web sources
     chunk_content = Column(Text, nullable=True)  # Preview of the source content
+    file_id = Column(String, nullable=True)  # Google Drive file ID or other identifier
     
     # Relationship
     message = relationship("ChatMessage", back_populates="citations")
