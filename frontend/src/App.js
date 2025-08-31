@@ -29,7 +29,7 @@ function App() {
   const [input, setInput] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [loadingChatId, setLoadingChatId] = useState(null);
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState('');
   const [activeView, setActiveView] = useState('chat');
@@ -229,7 +229,7 @@ function App() {
     }
   }, [currentUser]);
 
-  const saveMessage = useCallback(async (sessionId, messageContent, sender = 'user') => {
+  const saveMessage = useCallback(async (sessionId, messageContent, sender = 'user', metadata = {}) => {
     if (!currentUser || !sessionId) return null;
     
     try {
@@ -238,7 +238,12 @@ function App() {
         body: JSON.stringify({
           content: messageContent,
           sender: sender === 'bot' ? 'assistant' : sender,  // Normalize 'bot' to 'assistant'
-          message_type: 'text'
+          message_type: 'text',
+          // Include focus mode metadata if present
+          focus_mode: metadata.focus_mode,
+          focus_files: metadata.focus_files,
+          focusModeEnded: metadata.focusModeEnded,
+          focusFiles: metadata.focusFiles
         })
       });
       return response;  // Return the response which includes message ID
@@ -405,7 +410,7 @@ function App() {
     const newFocusMode = !isFocusMode;
     setIsFocusMode(newFocusMode);
     
-    // When deactivating focus mode, mark the last message
+    // When deactivating focus mode, mark the last message and save focus session info
     if (!newFocusMode && messages.length > 0) {
       const updatedMessages = [...messages];
       const lastBotMessageIndex = updatedMessages.findLastIndex(msg => msg.sender === 'bot');
@@ -416,6 +421,30 @@ function App() {
           focusFiles: [...activeFiles]
         };
         setMessages(updatedMessages);
+      }
+      
+      // Save focus mode session to current chat
+      if (currentChatId && currentUser) {
+        const chatData = {
+          id: currentChatId,
+          title: generateChatTitle(messages),
+          is_focus_mode: false, // Ending focus mode
+          focus_files: activeFiles.map(f => f.google_file_id || f.fileName),
+          messages: updatedMessages
+        };
+        saveChatSession(chatData);
+      }
+    } else if (newFocusMode) {
+      // Starting focus mode - save this state
+      if (currentChatId && currentUser) {
+        const chatData = {
+          id: currentChatId,
+          title: generateChatTitle(messages),
+          is_focus_mode: true,
+          focus_files: activeFiles.map(f => f.google_file_id || f.fileName),
+          messages: messages
+        };
+        saveChatSession(chatData);
       }
     }
     
@@ -715,7 +744,7 @@ function App() {
     
     setMessages(prev => [...prev, userMessage]);
     setInput(''); // Always clear the input box
-    setIsLoading(true); // Start loading animation
+    setLoadingChatId(currentChatId); // Start loading animation for current chat
     
     // Create/update the session first, then save the user message
     let sessionId = currentChatId;
@@ -762,9 +791,12 @@ function App() {
       }
     }
     
-    // Save the user message
+    // Save the user message with focus mode metadata
     if (sessionId && currentUser && typeof sessionId === 'number') {
-      await saveMessage(sessionId, searchQuery, 'user');
+      await saveMessage(sessionId, searchQuery, 'user', {
+        focus_mode: isFocusMode,
+        focus_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : []
+      });
     }
 
     try {
@@ -783,7 +815,7 @@ function App() {
       if (!response.ok) throw new Error('Network response was not ok');
       const data = await response.json();
       
-      setIsLoading(false); // Stop loading animation
+      setLoadingChatId(null); // Stop loading animation
       
       // Process citations from the response
       let processedCitations = [];
@@ -808,17 +840,32 @@ function App() {
         setCitations([]);
       }
       
-      // Create bot message with citations and focus mode info attached
+      // Create bot message with citations (but not in focus mode) and focus mode info attached
+      // CRITICAL FIX: Deduplicate citations based on file_name
+      let uniqueCitations = [];
+      if (!isFocusMode && data.results) {
+        const citationMap = new Map();
+        data.results.forEach(doc => {
+          const fileName = doc.metadata.file_name;
+          // Only add if we haven't seen this file yet, or if this has a better score
+          if (!citationMap.has(fileName)) {
+            citationMap.set(fileName, {
+              file_name: doc.metadata.file_name,
+              source_url: doc.metadata.source,
+              chunk_content: doc.page_content,
+              score: doc.score || doc.metadata.score,
+              file_id: doc.metadata.file_id
+            });
+          }
+        });
+        uniqueCitations = Array.from(citationMap.values());
+      }
+      
       const botMessage = { 
         text: data.answer, 
         sender: 'bot',
-        citations: data.results?.map(doc => ({
-          file_name: doc.metadata.file_name,
-          source_url: doc.metadata.source,
-          chunk_content: doc.page_content,
-          score: doc.score || doc.metadata.score,
-          file_id: doc.metadata.file_id
-        })) || [],
+        // Use deduplicated citations
+        citations: uniqueCitations,
         focus_mode: isFocusMode,
         focus_files: isFocusMode ? activeFiles.map(f => ({
           id: f.google_file_id || f.fileName,
@@ -827,9 +874,12 @@ function App() {
       };
       setMessages(prev => [...prev, botMessage]);
       
-      // Save the assistant response with proper message ID
+      // Save the assistant response with proper message ID and focus mode metadata
       if (sessionId && currentUser && typeof sessionId === 'number') {
-        const messageResponse = await saveMessage(sessionId, data.answer, 'assistant');
+        const messageResponse = await saveMessage(sessionId, data.answer, 'assistant', {
+          focus_mode: isFocusMode,
+          focus_files: isFocusMode ? activeFiles.map(f => f.google_file_id || f.fileName) : []
+        });
         
         // Save citations if they exist and we got a message ID
         if (messageResponse && messageResponse.id && botMessage.citations.length > 0) {
@@ -845,7 +895,7 @@ function App() {
       }
     } catch (error) {
       console.error('Error fetching data:', error);
-      setIsLoading(false); // Stop loading on error
+      setLoadingChatId(null); // Stop loading on error
       const errorMessage = { text: "Sorry, I encountered an error.", sender: 'bot' };
       setMessages(prev => [...prev, errorMessage]);
       
@@ -1059,7 +1109,13 @@ function App() {
               text: msg.content || msg.text || '',
               sender: msg.sender === 'assistant' ? 'bot' : msg.sender,
               citations: msg.citations || [],
-              message_id: msg.id
+              message_id: msg.id,
+              // Preserve focus mode metadata
+              focus_mode: msg.focus_mode,
+              focus_files: msg.focus_files,
+              focusModeEnded: msg.focusModeEnded,
+              focusFiles: msg.focusFiles,
+              isStatusMessage: msg.isStatusMessage
             }))
           : [{ text: "Hello! Ask me a question about your data.", sender: 'bot' }];
         
@@ -1073,8 +1129,23 @@ function App() {
           setCitations([]);
         }
         
-        // Restore focus mode if it was enabled
+        // Restore focus mode if it was enabled - check both session level and message level
         const focusModeRestored = handleRestoreFocusModeFromChat(selectedChat);
+        
+        // Also check for focus mode from individual messages
+        if (!focusModeRestored) {
+          // Check if any message has focus mode data
+          const focusMessage = transformedMessages.find(msg => msg.focus_mode && msg.focus_files);
+          if (focusMessage && focusMessage.focus_files.length > 0) {
+            setIsFocusMode(true);
+            const restoredFiles = focusMessage.focus_files.map(file => ({
+              google_file_id: file.id || file.google_file_id,
+              fileName: file.name || file.fileName || file.id,
+              type: 'document'
+            }));
+            setActiveFiles(restoredFiles);
+          }
+        }
         if (!focusModeRestored) {
           setIsFocusMode(false);
           setActiveFiles([]);
@@ -1312,13 +1383,16 @@ function App() {
           if (data.message && data.message.toLowerCase().startsWith("error:")) {
             alert(data.message);
           }
-          // Only show progress bar if we're actually processing something
-          if (!data.is_done && (data.progress > 0 || data.message)) {
+          // Show progress bar if we have any progress event that's not done
+          if (!data.is_done) {
             if (!isSyncing) setIsSyncing(true);
+            setProgress(data.progress || 0);
+            setProgressMessage(data.message || 'Processing...');
+          } else {
+            // Update progress for done state too
+            setProgress(data.progress || 100);
+            setProgressMessage(data.message || 'Complete');
           }
-          
-          setProgress(data.progress);
-          setProgressMessage(data.message);
           
           if (data.is_done) {
             // Always hide the progress bar when a task is done
@@ -1499,18 +1573,18 @@ function App() {
                               <button 
                                 onClick={async () => {
                                   try {
-                                    // Clear current focus and re-add all files
-                                    setActiveFiles([]);
-                                    
-                                    // Normalize and add files
+                                    // Don't duplicate - set the files directly
                                     const normalizedFiles = msg.focusFiles.map(file => ({
                                       google_file_id: file.google_file_id || file.id,
                                       fileName: file.fileName || file.name || 'Unknown File',
                                       type: file.type || 'document'
                                     }));
                                     
+                                    // Directly set files instead of clearing and adding (prevents duplication)
                                     setActiveFiles(normalizedFiles);
                                     setIsFocusMode(true);
+                                    // Clear citations when reusing focus mode
+                                    setCitations([]);
                                     showErrorNotification('Focus mode restored with previous files', 3000, true);
                                   } catch (error) {
                                     console.error('Failed to restore focus mode:', error);
@@ -1525,15 +1599,29 @@ function App() {
                               <button
                                 onClick={() => {
                                   try {
-                                    // Add files without activating focus mode
+                                    // Get current files to avoid duplicates
+                                    const currentFileIds = new Set(activeFiles.map(f => f.google_file_id || f.fileName));
+                                    
+                                    // Add only new files that aren't already in activeFiles
+                                    const newFiles = [];
                                     msg.focusFiles.forEach(file => {
-                                      const normalizedFile = {
-                                        google_file_id: file.google_file_id || file.id,
-                                        fileName: file.fileName || file.name || 'Unknown File',
-                                        type: file.type || 'document'
-                                      };
-                                      addFileToFocus(normalizedFile);
+                                      const fileId = file.google_file_id || file.id || file.fileName;
+                                      if (!currentFileIds.has(fileId)) {
+                                        const normalizedFile = {
+                                          google_file_id: file.google_file_id || file.id,
+                                          fileName: file.fileName || file.name || 'Unknown File',
+                                          type: file.type || 'document'
+                                        };
+                                        newFiles.push(normalizedFile);
+                                      }
                                     });
+                                    
+                                    if (newFiles.length > 0) {
+                                      setActiveFiles(prev => [...prev, ...newFiles]);
+                                      showErrorNotification(`Added ${newFiles.length} file(s) to selection`, 3000, true);
+                                    } else {
+                                      showErrorNotification('All files already in selection', 2000);
+                                    }
                                   } catch (error) {
                                     console.error('Failed to add files:', error);
                                     showErrorNotification('Failed to add files to selection', 3000);
@@ -1550,7 +1638,7 @@ function App() {
                       </div>
                     );
                   })}
-                  {isLoading && (
+                  {loadingChatId === currentChatId && (
                     <div className="typing-indicator">
                       <div className="typing-dot"></div>
                       <div className="typing-dot"></div>

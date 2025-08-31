@@ -164,12 +164,25 @@ def search_knowledge_hub(query_text_for_reranking: str, query_vector: list, user
     # A score above 0.1 for this model indicates a reasonably confident match.
     # We will discard anything below this threshold.
     CONFIDENCE_THRESHOLD = 0.05
-    confident_results = [result for score, result in scored_results if score > CONFIDENCE_THRESHOLD]
     
-    # Sort ONLY the confident results
-    confident_results.sort(key=lambda x: x.score, reverse=True)
+    # Filter and keep track of scores with results
+    confident_scored_results = [(score, result) for score, result in scored_results if score > CONFIDENCE_THRESHOLD]
+    
+    # Sort by score in descending order
+    confident_scored_results.sort(key=lambda x: x[0], reverse=True)
+    
+    # Extract just the results, preserving the score in the result object for debugging
+    confident_results = []
+    seen_files = set()  # Track seen files to avoid duplicates
+    for score, result in confident_scored_results:
+        file_name = result.payload['metadata']['file_name']
+        # Only add if we haven't seen this file yet (deduplication)
+        if file_name not in seen_files:
+            result.score = score  # Attach score to result for reference
+            confident_results.append(result)
+            seen_files.add(file_name)
 
     # --- END OF NEW LOGIC ---
 
-    # Return the top 5 of the CONFIDENT results
+    # Return the top 5 unique results
     return confident_results[:5]
