@@ -3138,6 +3138,7 @@ class FilePreviewRequest(BaseModel):
     file_id: str
     chunk_text: str
     context_lines: int = 10
+    question: Optional[str] = None  # The question that led to this citation
 
 @app.post("/api/v2/chat/sessions", tags=["Chat V2"])
 def create_chat_session_v2(
@@ -3797,7 +3798,8 @@ def get_file_preview_v2(
         file_id=request.file_id,
         chunk_text=request.chunk_text,
         user_email=user_email,
-        context_lines=request.context_lines
+        context_lines=request.context_lines,
+        question=request.question  # Pass the question for context-aware highlighting
     )
     
     if preview["status"] != "success":

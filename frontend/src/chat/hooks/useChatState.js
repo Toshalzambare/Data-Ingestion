@@ -457,7 +457,7 @@ export const useChatState = (mode = 'general') => {
   }, [activeFocusSession]);
 
   // Get file preview
-  const getFilePreview = useCallback(async (fileId, chunkText, contextLines = 10) => {
+  const getFilePreview = useCallback(async (fileId, chunkText, contextLines = 10, question = null) => {
     try {
       const response = await fetch(`${API_BASE_URL}/api/v2/chat/file-preview`, {
         method: 'POST',
@@ -466,7 +466,8 @@ export const useChatState = (mode = 'general') => {
         body: JSON.stringify({
           file_id: fileId,
           chunk_text: chunkText,
-          context_lines: contextLines
+          context_lines: contextLines,
+          question: question  // Pass the question for context-aware highlighting
         })
       });
       

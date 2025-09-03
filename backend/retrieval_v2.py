@@ -378,25 +378,12 @@ def answer_general_knowledge_base(
             
             context_parts.append(f"[Source {i+1}: {file_name}]\n{content}\n")
             
-            # Extract the most relevant sentences from the chunk
-            # Split into sentences and take the most relevant ones
-            sentences = content.replace('\n', ' ').split('. ')
-            relevant_excerpt = content
-            
-            # If the chunk is too long, try to extract the most relevant part
-            if len(content) > 500:
-                # Take the first 2-3 sentences that likely contain the answer
-                if len(sentences) > 2:
-                    relevant_excerpt = '. '.join(sentences[:3]) + '.'
-                else:
-                    relevant_excerpt = content[:500] + '...'
-            
             citations.append({
                 'id': i + 1,
                 'file_name': file_name,
                 'file_id': result.payload['metadata'].get('file_id', result.payload['metadata'].get('google_file_id', '')),
-                'chunk_content': relevant_excerpt,  # Store only the relevant excerpt
-                'full_chunk': content,  # Store full chunk separately if needed
+                'chunk_content': content,  # Store full content temporarily
+                'full_chunk': content,
                 'score': max(0.0, float(result.score))  # Ensure no negative scores
             })
         
@@ -428,14 +415,30 @@ def answer_general_knowledge_base(
         
         answer = get_ollama_response(answer_prompt)
         
-        # Step 7: Extract which citations were actually used
+        # Step 7: Extract which citations were actually used and get relevant excerpts
         used_citations = []
         for citation in citations:
             if f"[{citation['id']}]" in answer:
+                # Extract the specific sentences that answer this question
+                relevant_excerpt = extract_relevant_excerpt(
+                    citation['full_chunk'], 
+                    question, 
+                    answer
+                )
+                citation['chunk_content'] = relevant_excerpt
+                citation.pop('full_chunk', None)  # Remove full chunk from response
                 used_citations.append(citation)
         
-        # If no explicit citations, include top 3 most relevant
+        # If no explicit citations, include top 3 most relevant with extracted excerpts
         if not used_citations and citations:
+            for citation in citations[:3]:
+                relevant_excerpt = extract_relevant_excerpt(
+                    citation['full_chunk'], 
+                    question, 
+                    answer
+                )
+                citation['chunk_content'] = relevant_excerpt
+                citation.pop('full_chunk', None)
             used_citations = citations[:3]
         
         return {
@@ -533,7 +536,7 @@ def answer_from_focused_files(
             
             top_chunks.sort(key=lambda x: x[1], reverse=True)
         
-        # Step 5: Build focused context
+        # Step 5: Build focused context and extract relevant excerpts
         context_parts = []
         citations = []
         
@@ -553,21 +556,14 @@ def answer_from_focused_files(
                 content = chunk.payload['page_content']
                 context_parts.append(f"[{citation_id}] {content}\n")
                 
-                # Extract the most relevant excerpt from the chunk
-                relevant_excerpt = content
-                if len(content) > 500:
-                    sentences = content.replace('\n', ' ').split('. ')
-                    if len(sentences) > 2:
-                        relevant_excerpt = '. '.join(sentences[:3]) + '.'
-                    else:
-                        relevant_excerpt = content[:500] + '...'
-                
+                # We'll extract the relevant excerpt after getting the answer
+                # For now, store the full chunk
                 citations.append({
                     'id': citation_id,
                     'file_name': file_name,
                     'file_id': chunk.payload['metadata'].get('file_id', chunk.payload['metadata'].get('google_file_id', '')),
-                    'chunk_content': relevant_excerpt,  # Store only the relevant excerpt
-                    'full_chunk': content,  # Store full chunk if needed
+                    'chunk_content': content,  # Store full content temporarily
+                    'full_chunk': content,
                     'score': score
                 })
                 citation_id += 1
@@ -601,20 +597,41 @@ def answer_from_focused_files(
         
         answer = get_ollama_response(answer_prompt)
         
-        # Step 7: Filter to used citations and ensure they have file_id
+        # Step 7: Extract relevant excerpts for each used citation
         used_citations = []
         for citation in citations:
             if f"[{citation['id']}]" in answer:
+                # Extract the specific sentences that answer this question
+                relevant_excerpt = extract_relevant_excerpt(
+                    citation['full_chunk'], 
+                    question, 
+                    answer
+                )
+                
+                citation['chunk_content'] = relevant_excerpt
+                
                 # Ensure file_id is set from our mapping
                 if not citation.get('file_id') and citation.get('file_name') in file_ids_map:
                     citation['file_id'] = file_ids_map[citation['file_name']]
+                    
+                # Remove full_chunk from the response
+                citation.pop('full_chunk', None)
                 used_citations.append(citation)
         
         # Ensure at least some citations if answer was generated
         if not used_citations and citations and "I" not in answer[:50]:
             for citation in citations[:2]:
+                # Extract relevant excerpt even for default citations
+                relevant_excerpt = extract_relevant_excerpt(
+                    citation['full_chunk'], 
+                    question, 
+                    answer
+                )
+                citation['chunk_content'] = relevant_excerpt
+                
                 if not citation.get('file_id') and citation.get('file_name') in file_ids_map:
                     citation['file_id'] = file_ids_map[citation['file_name']]
+                citation.pop('full_chunk', None)
             used_citations = citations[:2]
         
         return {
@@ -637,7 +654,8 @@ def get_file_preview_with_highlights(
     file_id: str,
     chunk_text: str,
     user_email: str,
-    context_lines: int = 10
+    context_lines: int = 10,
+    question: str = None
 ) -> Dict[str, Any]:
     """
     Get file preview with highlighted text passages.
@@ -677,83 +695,93 @@ def get_file_preview_with_highlights(
             key=lambda x: x.payload['metadata'].get('chunk_index', 0)
         )
         
-        # Find the target chunk
-        target_index = -1
-        for i, chunk in enumerate(sorted_chunks):
-            if chunk_text in chunk.payload['page_content']:
-                target_index = i
-                break
+        # Build the complete file text
+        full_file_text = ""
+        chunk_boundaries = []  # Track where each chunk starts and ends
         
-        if target_index == -1:
-            # Fallback: return first chunk with partial match
-            for i, chunk in enumerate(sorted_chunks):
-                if chunk_text[:100] in chunk.payload['page_content']:
-                    target_index = i
-                    break
+        for chunk in sorted_chunks:
+            start_pos = len(full_file_text)
+            full_file_text += chunk.payload['page_content'] + "\n\n"
+            end_pos = len(full_file_text)
+            chunk_boundaries.append((start_pos, end_pos))
         
-        if target_index == -1:
-            target_index = 0  # Default to first chunk
+        # Find where the chunk_text appears in the full file
+        chunk_start = full_file_text.find(chunk_text)
         
-        # Get surrounding context
-        start_idx = max(0, target_index - context_lines // 2)
-        end_idx = min(len(sorted_chunks), target_index + context_lines // 2 + 1)
+        if chunk_start == -1:
+            # Try partial match with first 100 characters
+            partial_text = chunk_text[:min(100, len(chunk_text))]
+            chunk_start = full_file_text.find(partial_text)
         
-        # Build full text with markers
-        full_text = ""
-        highlight_start = 0
-        highlight_end = 0
-        current_pos = 0
+        if chunk_start == -1:
+            # Default to showing from beginning
+            chunk_start = 0
         
-        for i in range(start_idx, end_idx):
-            chunk_content = sorted_chunks[i].payload['page_content']
+        # Determine what to highlight based on whether we have the question context
+        if question and chunk_text:
+            # Use smart extraction to find the relevant excerpt
+            # Find a window of text around where chunk_text appears
+            window_start = max(0, chunk_start - 500)
+            window_end = min(len(full_file_text), chunk_start + len(chunk_text) + 500)
+            window_text = full_file_text[window_start:window_end]
             
-            if i == target_index:
-                # Find exact position of chunk_text within chunk_content
-                exact_pos = chunk_content.find(chunk_text)
-                if exact_pos != -1:
-                    # Only highlight the specific chunk_text
-                    highlight_start = current_pos + exact_pos
-                    highlight_end = highlight_start + len(chunk_text)
-                else:
-                    # Try to find a partial match (first 50 characters of chunk_text)
-                    partial_text = chunk_text[:min(50, len(chunk_text))]
-                    partial_pos = chunk_content.find(partial_text)
-                    if partial_pos != -1:
-                        highlight_start = current_pos + partial_pos
-                        # Find the end of the relevant sentence or paragraph
-                        remaining_text = chunk_content[partial_pos:]
-                        # Look for sentence ending or paragraph break
-                        sentence_end = -1
-                        for delimiter in ['. ', '.\n', '?\n', '?\n', '!\n', '! ', '\n\n']:
-                            pos = remaining_text.find(delimiter)
-                            if pos != -1 and (sentence_end == -1 or pos < sentence_end):
-                                sentence_end = pos + len(delimiter) - 1
-                        
-                        if sentence_end != -1:
-                            highlight_end = current_pos + partial_pos + sentence_end
-                        else:
-                            # Highlight up to 200 characters if no sentence end found
-                            highlight_end = current_pos + partial_pos + min(200, len(remaining_text))
-                    else:
-                        # No match found - don't highlight anything
-                        highlight_start = -1
-                        highlight_end = -1
+            # Extract the relevant excerpt that answers the question
+            relevant_excerpt = extract_relevant_excerpt(window_text, question, "")
             
-            full_text += chunk_content + "\n\n"
-            current_pos = len(full_text)
+            # Find this excerpt in the full text
+            excerpt_start = full_file_text.find(relevant_excerpt)
+            if excerpt_start != -1:
+                highlight_start = excerpt_start
+                highlight_end = excerpt_start + len(relevant_excerpt)
+            else:
+                # Fallback to highlighting the chunk_text
+                highlight_start = chunk_start
+                highlight_end = chunk_start + len(chunk_text)
+        else:
+            # No question context - highlight the entire chunk_text
+            highlight_start = chunk_start
+            highlight_end = chunk_start + len(chunk_text)
+        
+        # Extract a reasonable preview window around the highlight
+        preview_start = max(0, highlight_start - 1000)
+        preview_end = min(len(full_file_text), highlight_end + 1000)
+        preview_text = full_file_text[preview_start:preview_end]
+        
+        # Adjust highlight positions relative to preview
+        adjusted_highlight_start = highlight_start - preview_start
+        adjusted_highlight_end = highlight_end - preview_start
+        
+        # Clean up the preview text
+        if preview_start > 0:
+            # Find the start of the sentence
+            first_period = preview_text.find('. ')
+            if first_period != -1 and first_period < 100:
+                preview_text = preview_text[first_period + 2:]
+                adjusted_highlight_start -= (first_period + 2)
+                adjusted_highlight_end -= (first_period + 2)
+        
+        if preview_end < len(full_file_text):
+            # Find the end of the sentence
+            last_period = preview_text.rfind('. ')
+            if last_period != -1 and last_period > len(preview_text) - 100:
+                preview_text = preview_text[:last_period + 1]
+        
+        # Ensure highlight positions are within bounds
+        adjusted_highlight_start = max(0, adjusted_highlight_start)
+        adjusted_highlight_end = min(len(preview_text), adjusted_highlight_end)
         
         return {
             "status": "success",
             "file_name": sorted_chunks[0].payload['metadata']['file_name'],
-            "full_content": full_text.strip(),
-            "preview_text": full_text.strip(),
-            "highlight_start": highlight_start,
-            "highlight_end": highlight_end,
+            "full_content": preview_text.strip(),
+            "preview_text": preview_text.strip(),
+            "highlight_start": adjusted_highlight_start,
+            "highlight_end": adjusted_highlight_end,
             "total_chunks": len(sorted_chunks),
             "location": {
-                "start_index": highlight_start,
-                "end_index": highlight_end,
-                "page_number": target_index + 1
+                "start_index": adjusted_highlight_start,
+                "end_index": adjusted_highlight_end,
+                "page_number": 1  # Simplified since we're showing a unified view
             }
         }
         
@@ -763,6 +791,111 @@ def get_file_preview_with_highlights(
             "status": "error",
             "message": str(e)
         }
+
+
+def extract_relevant_excerpt(full_text: str, question: str, answer: str) -> str:
+    """
+    Extract the specific sentences from the full text that directly answer the question.
+    Uses semantic matching and LLM to identify the most relevant portions.
+    """
+    try:
+        # First, split the text into sentences
+        sentences = []
+        current = ""
+        
+        for char in full_text:
+            current += char
+            if char in '.!?\n' and len(current.strip()) > 10:
+                if current.strip():
+                    sentences.append(current.strip())
+                current = ""
+        if current.strip():
+            sentences.append(current.strip())
+        
+        if not sentences:
+            return full_text[:500] if len(full_text) > 500 else full_text
+        
+        # Use LLM to identify the most relevant sentences
+        extract_prompt = f"""
+        Question: {question}
+        
+        Answer Given: {answer[:200]}...
+        
+        From the following text, extract ONLY the specific sentences that directly answer the above question.
+        Do not include irrelevant context. Return the exact sentences that contain the answer.
+        
+        Text:
+        {full_text[:1500]}
+        
+        Return ONLY the relevant sentences (exact text from above), nothing else:
+        """
+        
+        extracted = get_ollama_response(extract_prompt)
+        
+        # Verify the extracted text is actually from the original
+        if extracted and len(extracted) > 20 and len(extracted) < len(full_text):
+            # Check if the extracted text is actually present in the full text
+            # Clean up common issues
+            extracted = extracted.strip()
+            if extracted in full_text:
+                return extracted
+            
+            # Try to find partial matches
+            extracted_words = extracted.split()[:10]  # First 10 words
+            if len(extracted_words) > 3:
+                search_text = ' '.join(extracted_words)
+                if search_text in full_text:
+                    # Find the complete sentence(s) containing this text
+                    start_idx = full_text.find(search_text)
+                    if start_idx != -1:
+                        # Find sentence boundaries
+                        end_idx = start_idx + len(extracted)
+                        
+                        # Extend to sentence boundaries
+                        while start_idx > 0 and full_text[start_idx-1] not in '.!?\n':
+                            start_idx -= 1
+                        while end_idx < len(full_text) and full_text[end_idx-1] not in '.!?':
+                            if end_idx < len(full_text) - 1:
+                                end_idx += 1
+                            else:
+                                break
+                        
+                        return full_text[start_idx:end_idx].strip()
+        
+        # Fallback: Use keyword matching
+        question_words = set(question.lower().split())
+        question_words.discard('the')
+        question_words.discard('is')
+        question_words.discard('are')
+        question_words.discard('what')
+        question_words.discard('where')
+        question_words.discard('when')
+        question_words.discard('how')
+        question_words.discard('why')
+        question_words.discard('does')
+        question_words.discard('do')
+        
+        # Score sentences by relevance
+        scored_sentences = []
+        for sent in sentences:
+            sent_lower = sent.lower()
+            score = sum(1 for word in question_words if word in sent_lower)
+            if score > 0:
+                scored_sentences.append((sent, score))
+        
+        if scored_sentences:
+            scored_sentences.sort(key=lambda x: x[1], reverse=True)
+            # Take top 2-3 most relevant sentences
+            top_sentences = [s[0] for s in scored_sentences[:3]]
+            return ' '.join(top_sentences)
+        
+        # Final fallback: return first 500 characters
+        return full_text[:500] + '...' if len(full_text) > 500 else full_text
+        
+    except Exception as e:
+        logger.error(f"Error extracting relevant excerpt: {str(e)}")
+        # On error, return truncated text
+        return full_text[:500] + '...' if len(full_text) > 500 else full_text
 
 
 def decompose_query_with_llm(question: str, chat_history: List[Dict] = None) -> Dict:

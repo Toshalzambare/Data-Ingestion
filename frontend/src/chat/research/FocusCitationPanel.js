@@ -27,7 +27,8 @@ const FocusCitationPanel = ({
         id: citation.id,
         chunk_content: citation.chunk_content,
         score: citation.score,
-        timestamp: citation.timestamp || Date.now()
+        timestamp: citation.timestamp || Date.now(),
+        question: citation.question  // Include the question for context
       });
     });
     
@@ -181,7 +182,8 @@ const FocusCitationPanel = ({
                             file_name: fileName,
                             file_id: fileData.file_id,
                             file_url: `http://localhost:9000/documents/${encodeURIComponent(fileName)}`,
-                            all_excerpts: fileData.excerpts.map(e => e.chunk_content)
+                            all_excerpts: fileData.excerpts.map(e => e.chunk_content),
+                            questions: fileData.excerpts.map(e => e.question)  // Pass all questions for context
                           };
                           onCitationClick(citationData, true);
                         }}
@@ -202,12 +204,13 @@ const FocusCitationPanel = ({
                           key={`${fileName}_excerpt_${idx}`}
                           className="excerpt-item"
                           onClick={() => {
-                            // View specific excerpt
+                            // View specific excerpt with question context
                             const citationData = {
                               file_name: fileName,
                               file_id: fileData.file_id,
                               chunk_content: excerpt.chunk_content,
-                              id: excerpt.id
+                              id: excerpt.id,
+                              question: excerpt.question  // Pass the question for context-aware highlighting
                             };
                             onCitationClick(citationData);
                           }}

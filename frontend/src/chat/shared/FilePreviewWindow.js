@@ -12,25 +12,68 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
       div.textContent = text;
       return div.innerHTML;
     }
+    
+    // Helper function to apply highlighting
+    function highlightContent(text, start, end) {
+      if (!text || start < 0 || end <= start) {
+        return escapeHtml(text);
+      }
+      
+      // Split text into three parts: before, highlight, after
+      const before = text.substring(0, start);
+      const highlight = text.substring(start, end);
+      const after = text.substring(end);
+      
+      return escapeHtml(before) + 
+             '<span class="highlight">' + escapeHtml(highlight) + '</span>' + 
+             escapeHtml(after);
+    }
 
     const openPreviewWindow = async (fileData) => {
       console.log('Opening preview for:', fileData);
       
       let contentToShow = '';
       let fullContent = '';
+      let highlightStart = -1;
+      let highlightEnd = -1;
       
-      // If we have a file URL (MinIO), fetch the full content
-      if (fileData.file_url) {
+      // If we have file_id and chunk_text, fetch the full preview with smart highlighting
+      if (fileData.file_id && fileData.chunk_content && getFilePreview) {
         try {
-          // For now, show the chunk content with note about full file
+          const preview = await getFilePreview(
+            fileData.file_id, 
+            fileData.chunk_content,
+            15,  // context lines
+            fileData.question  // Pass the question for context-aware highlighting
+          );
+          
+          if (preview && preview.preview_text) {
+            contentToShow = preview.preview_text;
+            highlightStart = preview.highlight_start;
+            highlightEnd = preview.highlight_end;
+            console.log('Got preview with smart highlighting:', { highlightStart, highlightEnd });
+          } else {
+            // Fallback to chunk content
+            contentToShow = fileData.chunk_content || '';
+          }
+        } catch (err) {
+          console.error('Error fetching preview:', err);
+          contentToShow = fileData.chunk_content || '';
+        }
+      } else if (fileData.file_url) {
+        // For full file view with multiple excerpts
+        if (fileData.all_excerpts && fileData.all_excerpts.length > 0) {
+          // Show all excerpts with labels
+          contentToShow = fileData.all_excerpts.map((excerpt, idx) => 
+            `[Excerpt ${idx + 1}${fileData.questions?.[idx] ? ` - Question: "${fileData.questions[idx]}"` : ''}]\n${excerpt}`
+          ).join('\n\n---\n\n');
+          fullContent = `Note: This shows all relevant excerpts from this file. Click "Open Full File" to view the complete document.`;
+        } else {
           contentToShow = fileData.chunk_content || fileData.preview_text || '';
           fullContent = `Note: Full file available at MinIO. This preview shows the relevant excerpt used in the response.`;
-        } catch (err) {
-          console.error('Error fetching file:', err);
-          contentToShow = fileData.chunk_content || fileData.preview_text || '';
         }
       } else {
-        // For citations, show the cited chunk
+        // For citations without file_id
         contentToShow = fileData.chunk_content || fileData.preview_text || '';
       }
       
@@ -131,12 +174,18 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
             }
             
             .highlight {
-              background-color: #ffeb3b;
+              background: rgba(255, 220, 0, 0.4);
               color: #000;
               padding: 2px 4px;
               border-radius: 3px;
               font-weight: 600;
-              box-shadow: 0 0 0 2px #ffeb3b40;
+              box-shadow: 0 0 0 2px rgba(255, 220, 0, 0.2);
+              animation: pulse 2s ease-in-out;
+            }
+            
+            @keyframes pulse {
+              0%, 100% { background: rgba(255, 220, 0, 0.4); }
+              50% { background: rgba(255, 220, 0, 0.6); }
             }
             
             .controls {
@@ -187,6 +236,20 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
             .info-box strong {
               color: #58a6ff;
             }
+            
+            .question-context {
+              background: #2d3142;
+              border-left: 3px solid #8957e5;
+              padding: 10px 15px;
+              margin-bottom: 15px;
+              border-radius: 0 4px 4px 0;
+              font-size: 13px;
+              color: #b8bcc8;
+            }
+            
+            .question-context strong {
+              color: #8957e5;
+            }
           </style>
         </head>
         <body>
@@ -229,23 +292,41 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
               ` : ''}
               <div class="metadata-item">
                 <span class="metadata-label">Source Type:</span>
-                <span>Citation Extract</span>
+                <span>${fileData.all_excerpts ? 'Multiple Citations' : 'Citation Extract'}</span>
               </div>
             </div>
           </div>
           
           <div class="content-container">
-            <div class="content-label">
-              📌 ${fileData.file_url ? 'Relevant Text Excerpt' : 'Cited Text Used in Response'}
+            ${fileData.question ? `
+            <div class="question-context">
+              <strong>Question Context:</strong> "${escapeHtml(fileData.question)}"
             </div>
+            ` : ''}
+            
+            <div class="content-label">
+              📌 ${fileData.all_excerpts ? 'All Relevant Excerpts from This File' : 
+                   fileData.file_url ? 'Relevant Text Excerpt' : 
+                   'Cited Text Used in Response'}
+              ${highlightStart >= 0 ? ' (Smart Highlight Applied)' : ''}
+            </div>
+            
             <div class="content" id="content">
-              ${escapeHtml(contentToShow)}
+              ${highlightStart >= 0 && highlightEnd > highlightStart ? 
+                highlightContent(contentToShow, highlightStart, highlightEnd) : 
+                escapeHtml(contentToShow)}
             </div>
             
             <div class="info-box">
-              <strong>ℹ️ Note:</strong> ${fileData.file_url 
-                ? 'This shows the relevant text excerpt. Click "Open Full File" to view the complete document in MinIO.'
-                : 'This shows only the specific text excerpt that was used to answer your question.'}
+              <strong>ℹ️ Note:</strong> ${
+                highlightStart >= 0 ? 
+                  'The highlighted text shows the specific part that answers your question.' :
+                fileData.all_excerpts ? 
+                  'This shows all text excerpts from this file that were used in the conversation.' :
+                fileData.file_url ? 
+                  'This shows the relevant text excerpt. Click "Open Full File" to view the complete document in MinIO.' :
+                  'This shows only the specific text excerpt that was used to answer your question.'
+              }
               ${fullContent ? `<br/><br/>${fullContent}` : ''}
             </div>
           </div>
@@ -296,7 +377,7 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
     // Open preview window with citation/file data
     openPreviewWindow(file);
     
-  }, [file]);
+  }, [file, getFilePreview]);
 
   return null;
 };
