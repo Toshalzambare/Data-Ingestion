@@ -239,7 +239,7 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
               📌 ${fileData.file_url ? 'Relevant Text Excerpt' : 'Cited Text Used in Response'}
             </div>
             <div class="content" id="content">
-              <span class="highlight">${escapeHtml(contentToShow)}</span>
+              ${escapeHtml(contentToShow)}
             </div>
             
             <div class="info-box">

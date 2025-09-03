@@ -293,6 +293,134 @@
   color: #8b949e;
 }
 
+/* Grouped File Citations */
+.file-citation-group {
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  margin-bottom: 8px;
+  background: #0d1117;
+  overflow: hidden;
+}
+
+.file-citation-group .file-header {
+  padding: 12px;
+  background: #161b22;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  transition: background 0.2s ease;
+}
+
+.file-citation-group .file-header:hover {
+  background: #1c2128;
+}
+
+.file-citation-group .file-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+}
+
+.file-citation-group .file-icon {
+  color: #58a6ff;
+  flex-shrink: 0;
+}
+
+.file-citation-group .file-name {
+  font-weight: 500;
+  color: #c9d1d9;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-citation-group .excerpt-count {
+  color: #8b949e;
+  font-size: 12px;
+  margin-left: 8px;
+  flex-shrink: 0;
+}
+
+.file-citation-group .file-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.file-citation-group .expand-toggle,
+.file-citation-group .view-file-btn {
+  background: transparent;
+  border: 1px solid #30363d;
+  color: #8b949e;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+}
+
+.file-citation-group .expand-toggle:hover,
+.file-citation-group .view-file-btn:hover {
+  background: #30363d;
+  color: #58a6ff;
+  border-color: #58a6ff;
+}
+
+/* Excerpts List */
+.excerpts-list {
+  padding: 8px;
+  background: #0d1117;
+  max-height: 300px;
+  overflow-y: auto;
+  border-top: 1px solid #30363d;
+}
+
+.excerpt-item {
+  padding: 10px 12px;
+  margin-bottom: 4px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  gap: 10px;
+}
+
+.excerpt-item:hover {
+  background: #1c2128;
+  border-color: #58a6ff;
+  transform: translateX(2px);
+}
+
+.excerpt-item:last-child {
+  margin-bottom: 0;
+}
+
+.excerpt-number {
+  color: #58a6ff;
+  font-weight: 600;
+  font-size: 12px;
+  min-width: 30px;
+  flex-shrink: 0;
+}
+
+.excerpt-text {
+  color: #8b949e;
+  font-size: 13px;
+  line-height: 1.5;
+  flex: 1;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
 /* Panel Footer */
 .focus-citation-panel .panel-footer {
   padding: 12px 16px;

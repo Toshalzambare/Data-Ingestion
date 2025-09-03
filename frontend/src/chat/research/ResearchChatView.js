@@ -327,10 +327,15 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
         );
         
         // Update focus citations for this specific focus session
+        // Add new citations at the beginning (most recent first) with timestamps
         if (result?.citations?.length > 0) {
+          const timestampedCitations = result.citations.map(c => ({
+            ...c,
+            timestamp: Date.now()
+          }));
           setFocusCitationsMap(prev => ({
             ...prev,
-            [activeFocusSession.id]: [...(prev[activeFocusSession.id] || []), ...result.citations]
+            [activeFocusSession.id]: [...timestampedCitations, ...(prev[activeFocusSession.id] || [])]
           }));
         }
       } catch (err) {

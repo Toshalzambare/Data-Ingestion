@@ -7,51 +7,77 @@ const FocusCitationPanel = ({
   onCitationClick,
   onExitFocus
 }) => {
-  const [expandedCitations, setExpandedCitations] = useState(new Set());
+  const [expandedFiles, setExpandedFiles] = useState(new Set());
   const [searchTerm, setSearchTerm] = useState('');
-  const [filteredCitations, setFilteredCitations] = useState(citations);
+  const [groupedCitations, setGroupedCitations] = useState({});
 
-  // Filter citations based on search
+  // Group citations by file name
   useEffect(() => {
-    if (!searchTerm) {
-      setFilteredCitations(citations);
+    const grouped = {};
+    citations.forEach(citation => {
+      const fileName = citation.file_name;
+      if (!grouped[fileName]) {
+        grouped[fileName] = {
+          file_name: fileName,
+          file_id: citation.file_id,
+          excerpts: []
+        };
+      }
+      grouped[fileName].excerpts.push({
+        id: citation.id,
+        chunk_content: citation.chunk_content,
+        score: citation.score,
+        timestamp: citation.timestamp || Date.now()
+      });
+    });
+    
+    // Filter based on search term
+    if (searchTerm) {
+      const filtered = {};
+      Object.entries(grouped).forEach(([fileName, data]) => {
+        if (fileName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+            data.excerpts.some(e => e.chunk_content?.toLowerCase().includes(searchTerm.toLowerCase()))) {
+          filtered[fileName] = data;
+        }
+      });
+      setGroupedCitations(filtered);
     } else {
-      const filtered = citations.filter(citation => 
-        citation.file_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        citation.chunk_content?.toLowerCase().includes(searchTerm.toLowerCase())
-      );
-      setFilteredCitations(filtered);
+      setGroupedCitations(grouped);
     }
   }, [citations, searchTerm]);
 
-  const toggleExpanded = (citationId) => {
-    setExpandedCitations(prev => {
+  const toggleFileExpanded = (fileName) => {
+    setExpandedFiles(prev => {
       const newSet = new Set(prev);
-      if (newSet.has(citationId)) {
-        newSet.delete(citationId);
+      if (newSet.has(fileName)) {
+        newSet.delete(fileName);
       } else {
-        newSet.add(citationId);
+        newSet.add(fileName);
       }
       return newSet;
     });
   };
 
-  const truncateText = (text, maxLength = 150) => {
+  const truncateText = (text, maxLength = 100) => {
     if (!text || text.length <= maxLength) return text;
     return text.substring(0, maxLength) + '...';
   };
 
   const handleExport = () => {
+    const citationLines = [];
+    Object.entries(groupedCitations).forEach(([fileName, fileData]) => {
+      citationLines.push(`### ${fileName}`);
+      fileData.excerpts.forEach((excerpt, idx) => {
+        citationLines.push(`**[${excerpt.id}]** ${excerpt.chunk_content}\n`);
+      });
+    });
+    
     const markdown = [
       `# Focus Session: ${focusSession?.name}`,
       `\n## Focus Files (${focusSession?.focus_files?.length || 0})`,
       ...(focusSession?.focus_files || []).map(f => `- ${f.file_name}`),
-      `\n## Citations (${citations.length})`,
-      ...citations.map((citation, index) => 
-        `### Citation ${index + 1}\n` +
-        `**File:** ${citation.file_name}\n` +
-        `**Content:** ${citation.chunk_content}\n`
-      )
+      `\n## Citations (${citations.length} total)`,
+      ...citationLines
     ].join('\n');
 
     const blob = new Blob([markdown], { type: 'text/markdown' });
@@ -115,94 +141,85 @@ const FocusCitationPanel = ({
       )}
 
       <div className="panel-content">
-        {filteredCitations.length > 0 ? (
+        {Object.keys(groupedCitations).length > 0 ? (
           <div className="citations-list">
-            {filteredCitations.map((citation, index) => {
-              const citationKey = `focus_${citation.id || index}`;
-              const isExpanded = expandedCitations.has(citationKey);
+            {Object.entries(groupedCitations).map(([fileName, fileData]) => {
+              const isExpanded = expandedFiles.has(fileName);
               
               return (
-                <div
-                  key={citationKey}
-                  className={`citation-card focus-citation ${isExpanded ? 'expanded' : ''}`}
-                >
+                <div key={fileName} className="file-citation-group">
                   <div 
-                    className="citation-header"
-                    onClick={() => onCitationClick(citation)}
+                    className="file-header"
+                    onClick={() => toggleFileExpanded(fileName)}
                   >
-                    <div className="citation-number">[{citation.id || index + 1}]</div>
-                    <div className="citation-info">
-                      <div className="citation-filename">
-                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                          <path d="M2 2C2 1.44772 2.44772 1 3 1H8L12 5V12C12 12.5523 11.5523 13 11 13H3C2.44772 13 2 12.5523 2 12V2Z" stroke="currentColor"/>
-                          <path d="M8 1V5H12" stroke="currentColor"/>
-                        </svg>
-                        <span title={citation.file_name}>{citation.file_name}</span>
-                      </div>
-                      {citation.score && (
-                        <div className="citation-score">
-                          {(citation.score * 100).toFixed(0)}%
-                        </div>
-                      )}
+                    <div className="file-info">
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="file-icon">
+                        <path d="M3 2C3 1.44772 3.44772 1 4 1H9L13 5V14C13 14.5523 12.5523 15 12 15H4C3.44772 15 3 14.5523 3 14V2Z" stroke="currentColor"/>
+                        <path d="M9 1V5H13" stroke="currentColor"/>
+                      </svg>
+                      <span className="file-name">{fileName}</span>
+                      <span className="excerpt-count">({fileData.excerpts.length} excerpts)</span>
                     </div>
-                  </div>
-                  
-                  <div className="citation-content">
-                    <div className="citation-text">
-                      {isExpanded 
-                        ? citation.chunk_content 
-                        : truncateText(citation.chunk_content)
-                      }
-                    </div>
-                    
-                    {citation.chunk_content && citation.chunk_content.length > 150 && (
+                    <div className="file-actions">
                       <button
-                        className="citation-expand-btn"
+                        className="expand-toggle"
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleExpanded(citationKey);
+                          toggleFileExpanded(fileName);
                         }}
                       >
-                        {isExpanded ? 'Show less' : 'Show more'}
+                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                          <path d={isExpanded ? "M2 8L6 4L10 8" : "M2 4L6 8L10 4"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                        </svg>
                       </button>
-                    )}
+                      <button
+                        className="view-file-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          // View full file with all excerpts highlighted
+                          const citationData = {
+                            file_name: fileName,
+                            file_id: fileData.file_id,
+                            file_url: `http://localhost:9000/documents/${encodeURIComponent(fileName)}`,
+                            all_excerpts: fileData.excerpts.map(e => e.chunk_content)
+                          };
+                          onCitationClick(citationData, true);
+                        }}
+                        title="View full file"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                          <circle cx="7" cy="7" r="3" stroke="currentColor"/>
+                          <path d="M7 2C10 2 12 7 12 7S10 12 7 12S2 7 2 7S4 2 7 2Z" stroke="currentColor"/>
+                        </svg>
+                      </button>
+                    </div>
                   </div>
                   
-                  <div className="citation-actions">
-                    <button
-                      className="citation-action-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        navigator.clipboard.writeText(citation.chunk_content);
-                      }}
-                      title="Copy content"
-                    >
-                      <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                        <rect x="4" y="4" width="8" height="8" rx="1" stroke="currentColor"/>
-                        <path d="M10 2H2V10" stroke="currentColor"/>
-                      </svg>
-                    </button>
-                    
-                    <button
-                      className="citation-action-btn view-file-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        // Add the file_url for MinIO access
-                        const citationWithUrl = {
-                          ...citation,
-                          file_url: `http://localhost:9000/documents/${encodeURIComponent(citation.file_name || '')}`
-                        };
-                        // Pass citation with openInWindow flag for preview
-                        onCitationClick(citationWithUrl, true);
-                      }}
-                      title="View full file with preview"
-                    >
-                      <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                        <circle cx="7" cy="7" r="3" stroke="currentColor"/>
-                        <path d="M7 2C10 2 12 7 12 7S10 12 7 12S2 7 2 7S4 2 7 2Z" stroke="currentColor"/>
-                      </svg>
-                    </button>
-                  </div>
+                  {isExpanded && (
+                    <div className="excerpts-list">
+                      {fileData.excerpts.map((excerpt, idx) => (
+                        <div 
+                          key={`${fileName}_excerpt_${idx}`}
+                          className="excerpt-item"
+                          onClick={() => {
+                            // View specific excerpt
+                            const citationData = {
+                              file_name: fileName,
+                              file_id: fileData.file_id,
+                              chunk_content: excerpt.chunk_content,
+                              id: excerpt.id
+                            };
+                            onCitationClick(citationData);
+                          }}
+                        >
+                          <div className="excerpt-number">[{excerpt.id}]</div>
+                          <div className="excerpt-text">
+                            {truncateText(excerpt.chunk_content)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}

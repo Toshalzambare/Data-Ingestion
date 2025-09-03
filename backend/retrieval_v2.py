@@ -378,11 +378,25 @@ def answer_general_knowledge_base(
             
             context_parts.append(f"[Source {i+1}: {file_name}]\n{content}\n")
             
+            # Extract the most relevant sentences from the chunk
+            # Split into sentences and take the most relevant ones
+            sentences = content.replace('\n', ' ').split('. ')
+            relevant_excerpt = content
+            
+            # If the chunk is too long, try to extract the most relevant part
+            if len(content) > 500:
+                # Take the first 2-3 sentences that likely contain the answer
+                if len(sentences) > 2:
+                    relevant_excerpt = '. '.join(sentences[:3]) + '.'
+                else:
+                    relevant_excerpt = content[:500] + '...'
+            
             citations.append({
                 'id': i + 1,
                 'file_name': file_name,
                 'file_id': result.payload['metadata'].get('file_id', result.payload['metadata'].get('google_file_id', '')),
-                'chunk_content': content,
+                'chunk_content': relevant_excerpt,  # Store only the relevant excerpt
+                'full_chunk': content,  # Store full chunk separately if needed
                 'score': max(0.0, float(result.score))  # Ensure no negative scores
             })
         
@@ -539,11 +553,21 @@ def answer_from_focused_files(
                 content = chunk.payload['page_content']
                 context_parts.append(f"[{citation_id}] {content}\n")
                 
+                # Extract the most relevant excerpt from the chunk
+                relevant_excerpt = content
+                if len(content) > 500:
+                    sentences = content.replace('\n', ' ').split('. ')
+                    if len(sentences) > 2:
+                        relevant_excerpt = '. '.join(sentences[:3]) + '.'
+                    else:
+                        relevant_excerpt = content[:500] + '...'
+                
                 citations.append({
                     'id': citation_id,
                     'file_name': file_name,
                     'file_id': chunk.payload['metadata'].get('file_id', chunk.payload['metadata'].get('google_file_id', '')),
-                    'chunk_content': content,
+                    'chunk_content': relevant_excerpt,  # Store only the relevant excerpt
+                    'full_chunk': content,  # Store full chunk if needed
                     'score': score
                 })
                 citation_id += 1
@@ -684,14 +708,36 @@ def get_file_preview_with_highlights(
             chunk_content = sorted_chunks[i].payload['page_content']
             
             if i == target_index:
-                highlight_start = current_pos
                 # Find exact position of chunk_text within chunk_content
                 exact_pos = chunk_content.find(chunk_text)
                 if exact_pos != -1:
+                    # Only highlight the specific chunk_text
                     highlight_start = current_pos + exact_pos
                     highlight_end = highlight_start + len(chunk_text)
                 else:
-                    highlight_end = current_pos + len(chunk_content)
+                    # Try to find a partial match (first 50 characters of chunk_text)
+                    partial_text = chunk_text[:min(50, len(chunk_text))]
+                    partial_pos = chunk_content.find(partial_text)
+                    if partial_pos != -1:
+                        highlight_start = current_pos + partial_pos
+                        # Find the end of the relevant sentence or paragraph
+                        remaining_text = chunk_content[partial_pos:]
+                        # Look for sentence ending or paragraph break
+                        sentence_end = -1
+                        for delimiter in ['. ', '.\n', '?\n', '?\n', '!\n', '! ', '\n\n']:
+                            pos = remaining_text.find(delimiter)
+                            if pos != -1 and (sentence_end == -1 or pos < sentence_end):
+                                sentence_end = pos + len(delimiter) - 1
+                        
+                        if sentence_end != -1:
+                            highlight_end = current_pos + partial_pos + sentence_end
+                        else:
+                            # Highlight up to 200 characters if no sentence end found
+                            highlight_end = current_pos + partial_pos + min(200, len(remaining_text))
+                    else:
+                        # No match found - don't highlight anything
+                        highlight_start = -1
+                        highlight_end = -1
             
             full_text += chunk_content + "\n\n"
             current_pos = len(full_text)
