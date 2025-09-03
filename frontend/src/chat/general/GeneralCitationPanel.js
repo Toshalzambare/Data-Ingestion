@@ -186,24 +186,18 @@ const GeneralCitationPanel = ({
                         </svg>
                       </button>
                       <button
-                        className="view-file-btn"
+                        className="open-file-btn"
                         onClick={(e) => {
                           e.stopPropagation();
-                          // View full file with all excerpts highlighted
-                          const citationData = {
-                            file_name: fileName,
-                            file_id: fileData.file_id,
-                            file_url: `http://localhost:9000/documents/${encodeURIComponent(fileName)}`,
-                            all_excerpts: fileData.excerpts.map(e => e.chunk_content),
-                            questions: fileData.excerpts.map(e => e.question)
-                          };
-                          onCitationClick(citationData, true);
+                          // Open file directly in original format
+                          const fileUrl = `http://localhost:8000/api/v2/files/download/${encodeURIComponent(fileName)}`;
+                          window.open(fileUrl, '_blank');
                         }}
-                        title="View all citations from this file"
+                        title="Open file"
                       >
                         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                          <circle cx="7" cy="7" r="3" stroke="currentColor"/>
-                          <path d="M7 2C10 2 12 7 12 7S10 12 7 12S2 7 2 7S4 2 7 2Z" stroke="currentColor"/>
+                          <path d="M10 10L13 13M13 13L13 7M13 13L7 13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                          <path d="M11 7V3C11 2 10 1 9 1H3C2 1 1 2 1 3V9C1 10 2 11 3 11H7" stroke="currentColor" strokeWidth="1.5"/>
                         </svg>
                       </button>
                     </div>

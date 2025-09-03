@@ -75,7 +75,7 @@ class ChatSession(Base):
     focus_files = Column(JSON, nullable=True)
     
     # Relationships
-    messages = relationship("ChatMessage", back_populates="session", cascade="all, delete-orphan")
+    messages = relationship("ChatMessage", back_populates="session", cascade="all, delete-orphan", order_by="ChatMessage.timestamp")
     share_links = relationship("ShareLink", back_populates="chat_session", cascade="all, delete-orphan")
     focus_sessions = relationship("FocusSession", back_populates="chat_session", cascade="all, delete-orphan")
 

@@ -153,7 +153,8 @@
 }
 
 .file-citation-group .expand-toggle,
-.file-citation-group .view-file-btn {
+.file-citation-group .view-file-btn,
+.file-citation-group .open-file-btn {
   background: transparent;
   border: 1px solid #30363d;
   color: #8b949e;
@@ -167,7 +168,8 @@
 }
 
 .file-citation-group .expand-toggle:hover,
-.file-citation-group .view-file-btn:hover {
+.file-citation-group .view-file-btn:hover,
+.file-citation-group .open-file-btn:hover {
   background: #30363d;
   color: #58a6ff;
   border-color: #58a6ff;

@@ -25,7 +25,8 @@
       "Bash(sed:*)",
       "Bash(uvicorn:*)",
       "Bash(PORT=3001 npm start)",
-      "Bash(minio server:*)"
+      "Bash(minio server:*)",
+      "Bash(alembic check:*)"
     ],
     "deny": [],
     "ask": []
