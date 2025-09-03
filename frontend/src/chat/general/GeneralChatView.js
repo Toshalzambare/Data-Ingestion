@@ -30,6 +30,8 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
   const [windowPreviewFile, setWindowPreviewFile] = useState(null);
   const [isTyping, setIsTyping] = useState(false);
   const [expandedCitations, setExpandedCitations] = useState(new Set());
+  const [citationLoading, setCitationLoading] = useState(false);
+  const [currentQuestion, setCurrentQuestion] = useState(null);
   
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
@@ -107,6 +109,7 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
     const question = inputValue.trim();
     setInputValue('');
     setIsTyping(false);
+    setCurrentQuestion(question); // Store the current question
     
     // Create session if needed
     let session = currentSession;
@@ -142,12 +145,14 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
           usedCitationNumbers.has(citation.id)
         );
         
-        // If no citations are explicitly referenced, show top 3 most relevant
-        if (referencedCitations.length === 0 && result.citations.length > 0) {
-          setSelectedCitations(result.citations.slice(0, 3));
-        } else {
-          setSelectedCitations(referencedCitations);
-        }
+        // Add question context to citations
+        const citationsWithQuestion = (referencedCitations.length > 0 ? referencedCitations : result.citations.slice(0, 3))
+          .map(citation => ({
+            ...citation,
+            question: question  // Store question with each citation
+          }));
+        
+        setSelectedCitations(citationsWithQuestion);
       } else {
         setSelectedCitations([]);
       }
@@ -182,12 +187,16 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
   const handleCitationClick = async (citation, openInWindow = true) => {
     console.log('Citation clicked:', citation);
     
+    // Show loading animation
+    setCitationLoading(true);
+    
     // Ensure we have proper citation data
     const citationData = {
       ...citation,
       file_id: citation.file_id || citation.google_file_id,
       file_name: citation.file_name || citation.fileName,
-      chunk_content: citation.chunk_content || citation.content || ''
+      chunk_content: citation.chunk_content || citation.content || '',
+      question: citation.question  // Include question for context-aware highlighting
     };
     
     // If it has a file_id and chunk_content, show preview
@@ -197,8 +206,11 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
         setWindowPreviewFile(null);
         setTimeout(() => {
           setWindowPreviewFile(citationData);
-          // Clear after opening to allow re-opening
-          setTimeout(() => setWindowPreviewFile(null), 500);
+          // Hide loading after opening
+          setTimeout(() => {
+            setWindowPreviewFile(null);
+            setCitationLoading(false);
+          }, 500);
         }, 50);
       } else {
         // Open in modal (fallback)
@@ -472,13 +484,24 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
         </div>
       </div>
 
-      <GeneralCitationPanel
-        citations={selectedCitations}
-        onCitationClick={handleCitationClick}
-        onToggleExpand={toggleCitationExpansion}
-        expandedCitations={expandedCitations}
-      />
+      <div className="citation-panel-container">
+        <GeneralCitationPanel
+          citations={selectedCitations}
+          onCitationClick={handleCitationClick}
+          currentQuestion={currentQuestion}
+        />
+      </div>
 
+      {/* Citation Loading Overlay */}
+      {citationLoading && (
+        <div className="citation-loading-overlay">
+          <div className="citation-loading-spinner">
+            <div className="spinner-ring"></div>
+            <div className="loading-text">Opening Citation Preview...</div>
+          </div>
+        </div>
+      )}
+      
       {/* File Preview Window */}
       {windowPreviewFile && (
         <FilePreviewWindow

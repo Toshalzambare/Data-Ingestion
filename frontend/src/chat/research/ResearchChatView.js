@@ -49,6 +49,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
   const [sessionToResume, setSessionToResume] = useState(null);
   const [selectedFilesToAdd, setSelectedFilesToAdd] = useState([]);
   const [panelTransition, setPanelTransition] = useState(false);
+  const [citationLoading, setCitationLoading] = useState(false);
   
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
@@ -487,6 +488,9 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
   const handleCitationClick = async (citation, openInWindow = true) => {
     console.log('Citation clicked:', citation);
     
+    // Show loading animation
+    setCitationLoading(true);
+    
     // Ensure we have proper citation data
     const citationData = {
       ...citation,
@@ -502,10 +506,17 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
       setWindowPreviewFile(null);
       setTimeout(() => {
         setWindowPreviewFile(citationData);
+        // Hide loading after a delay to ensure window is opening
+        setTimeout(() => {
+          setCitationLoading(false);
+        }, 500);
       }, 50);
     } else if (citationData.file_id) {
       // If no chunk_content but has file_id, just open the file directly
       await handleOpenFile(citationData);
+      setCitationLoading(false);
+    } else {
+      setCitationLoading(false);
     }
   };
   
@@ -929,6 +940,16 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
         </div>
       )}
 
+      {/* Citation Loading Overlay */}
+      {citationLoading && (
+        <div className="citation-loading-overlay">
+          <div className="citation-loading-spinner">
+            <div className="spinner-ring"></div>
+            <div className="loading-text">Opening Citation Preview...</div>
+          </div>
+        </div>
+      )}
+      
       {/* File Preview Window */}
       {windowPreviewFile && (
         <FilePreviewWindow
