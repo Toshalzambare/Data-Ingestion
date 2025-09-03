@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import './ChatShare.css';
 
 const ChatShare = ({ isOpen, onClose, chatData, onShareSuccess }) => {
@@ -28,13 +28,13 @@ const ChatShare = ({ isOpen, onClose, chatData, onShareSuccess }) => {
       }));
       fetchExistingShares();
     }
-  }, [isOpen, chatData]);
+  }, [isOpen, chatData, fetchExistingShares]);
 
-  const fetchExistingShares = async () => {
+  const fetchExistingShares = useCallback(async () => {
     if (!chatData?.id) return;
     
     try {
-      const response = await fetch(`http://localhost:8000/chats/${chatData.id}/shares`, {
+      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${chatData.id}/shares`, {
         credentials: 'include'
       });
       
@@ -45,7 +45,7 @@ const ChatShare = ({ isOpen, onClose, chatData, onShareSuccess }) => {
     } catch (error) {
       console.error('Error fetching existing shares:', error);
     }
-  };
+  }, [chatData?.id]);
 
   const generateShareLink = async () => {
     if (!chatData?.id) {
@@ -53,42 +53,64 @@ const ChatShare = ({ isOpen, onClose, chatData, onShareSuccess }) => {
       return;
     }
 
+    console.log('Starting share link generation for chat:', chatData.id);
     setIsGenerating(true);
+    
     try {
-      const response = await fetch(`http://localhost:8000/chats/${chatData.id}/share`, {
+      const requestBody = {
+        title: shareOptions.title || chatData.title || 'Shared Chat',
+        description: shareOptions.description,
+        expires_in_hours: shareOptions.expiresInHours,
+        max_views: shareOptions.maxViews,
+        allow_comments: shareOptions.allowComments,
+        require_password: shareOptions.requirePassword,
+        password: shareOptions.requirePassword ? shareOptions.password : null,
+        allowed_emails: shareOptions.allowedEmails.length > 0 ? shareOptions.allowedEmails : null
+      };
+      
+      console.log('Share request body:', requestBody);
+      
+      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${chatData.id}/share`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({
-          chat_session_id: chatData.id,
-          title: shareOptions.title,
-          description: shareOptions.description,
-          expires_in_hours: shareOptions.expiresInHours,
-          max_views: shareOptions.maxViews,
-          allow_comments: shareOptions.allowComments,
-          require_password: shareOptions.requirePassword,
-          password: shareOptions.requirePassword ? shareOptions.password : null,
-          allowed_emails: shareOptions.allowedEmails.length > 0 ? shareOptions.allowedEmails : null
-        })
+        body: JSON.stringify(requestBody)
       });
 
+      console.log('Share response status:', response.status);
+      
       if (!response.ok) {
-        throw new Error('Failed to generate share link');
+        const errorText = await response.text();
+        console.error('Share error response:', errorText);
+        throw new Error(`Failed to generate share link: ${errorText}`);
       }
 
       const data = await response.json();
-      setShareLink(data.share_url);
+      console.log('Share response data:', data);
       
-      // Generate QR Code data URL for easy mobile sharing
-      generateQRCode(data.share_url);
-      
-      // Refresh existing shares list
-      fetchExistingShares();
-      
-      if (onShareSuccess) onShareSuccess(data);
+      if (data.share_url) {
+        setShareLink(data.share_url);
+        console.log('Share link set:', data.share_url);
+        
+        // Generate QR Code data URL for easy mobile sharing
+        if (data.share_url.startsWith('http')) {
+          generateQRCode(data.share_url);
+        }
+        
+        // Refresh existing shares list
+        fetchExistingShares();
+        
+        if (onShareSuccess) {
+          onShareSuccess(data);
+        }
+      } else {
+        console.error('No share URL in response:', data);
+        throw new Error('No share URL in response');
+      }
     } catch (error) {
       console.error('Error generating share link:', error);
-      alert('Failed to generate share link. Please try again.');
+      alert(`Failed to generate share link: ${error.message}`);
+      setShareLink(''); // Reset share link on error
     } finally {
       setIsGenerating(false);
     }

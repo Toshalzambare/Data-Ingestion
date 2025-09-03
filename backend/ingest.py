@@ -32,6 +32,7 @@ from models import User
 import json
 from llm_services import get_ollama_response
 from gmail_services import get_email_content,get_all_message_ids
+from progress_tracker import progress_tracker
 
 
 # --- Constants for File Extensions ---
@@ -442,6 +443,16 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 if is_batch_mode:
                     publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving insights for {file_name}")
                 store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id,extracted_metadata=extracted_metadata,parent_email_id=parent_email_id)
+                # Send completion for batch mode text files
+                if is_batch_mode:
+                    final_progress = _calculate_weighted_progress(100, start_weight, task_weight, total_weight)
+                    # Update progress tracker for proper completion
+                    if progress_tracker:
+                        result = progress_tracker.update_task_progress(user_email, task_weight, file_name, is_complete=True, progress_percent=100)
+                        if result and result.get('is_complete'):
+                            publish_progress(user_email, 100, "All files processed successfully!", is_done=True, event="refresh_ui")
+                        else:
+                            publish_progress(user_email, final_progress, f"Completed: {file_name}", is_done=False)
         else:
             print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")
         if is_manual_upload:

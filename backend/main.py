@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from fastapi import Depends
 from database import SessionLocal
-from models import User, IngestionRule, SyncedFile, PendingUpdate, ChatSession, ChatMessage, ChatCitation, SharedChat, FocusTemplate, ShareLink, ShareAccessLog, ShareComment
+from models import User, IngestionRule, SyncedFile, PendingUpdate, ChatSession, ChatMessage, ChatCitation, SharedChat, FocusTemplate, ShareLink, ShareAccessLog, ShareComment, FocusSession
 from security import encrypt_token
 from googleapiclient.discovery import build
 from celery_worker import (
@@ -36,14 +36,20 @@ import redis.asyncio as redis
 from sse_starlette.sse import EventSourceResponse
 import uuid
 from celery_worker import celery_app
-from retrieval import decompose_query_with_llm, search_knowledge_hub, answer_from_focused_files
+from retrieval import decompose_query_with_llm, search_knowledge_hub
+from retrieval_v2 import (
+    llm_powered_file_search,
+    answer_general_knowledge_base,
+    answer_from_focused_files,
+    get_file_preview_with_highlights
+)
 from llm_services import get_ollama_response
 from ingest import publish_progress
 from typing import List, Dict, Optional
 from datetime import datetime as dt
 import threading
 import time
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, HTMLResponse
 import io
 import json
 from share_links import ShareLinkService
@@ -68,7 +74,9 @@ redis_client = redis.from_url("redis://localhost:6379", encoding="utf-8", decode
 
 
 app = FastAPI(title="Knowledge Hub API")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+# Get frontend URL from environment
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+app.add_middleware(CORSMiddleware, allow_origins=[FRONTEND_URL, "http://localhost:3000"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 @app.middleware("http")
 async def refresh_session_middleware(request: Request, call_next):
@@ -162,8 +170,8 @@ class ChatSessionResponse(BaseModel):
     title: str
     created_at: dt
     updated_at: dt
-    is_focus_mode: bool
-    focus_files: Optional[List[str]] = None
+    mode: str
+    focus_sessions: Optional[List[Dict]] = None
 
     class Config:
         from_attributes = True
@@ -173,8 +181,8 @@ class ChatSessionWithMessagesResponse(BaseModel):
     title: str
     created_at: dt
     updated_at: dt
-    is_focus_mode: bool
-    focus_files: Optional[List[str]] = None
+    mode: str
+    focus_sessions: Optional[List[Dict]] = None
     messages: List[ChatMessageResponse] = []
 
     class Config:
@@ -182,18 +190,21 @@ class ChatSessionWithMessagesResponse(BaseModel):
 
 class CreateChatSessionRequest(BaseModel):
     title: Optional[str] = "New Conversation"
-    is_focus_mode: bool = False
-    focus_files: Optional[List[str]] = None
+    mode: str = "general"  # 'general' or 'research'
 
 class UpdateChatSessionRequest(BaseModel):
     title: Optional[str] = None
-    focus_files: Optional[List[str]] = None
 
 class CreateChatMessageRequest(BaseModel):
     content: str
     sender: str  # 'user' or 'assistant'
     message_type: str = "text"
     citations: Optional[List[Dict]] = None  # List of citation objects
+
+class FilePreviewRequest(BaseModel):
+    file_id: str
+    chunk_text: Optional[str] = None
+    context_lines: int = 5
 
 def get_clip_text_embedding(text):
     inputs = clip_processor(text=text, return_tensors="pt", padding=True)
@@ -589,7 +600,8 @@ def auth_google_callback(code: str, db: Session = Depends(get_db)):
     session_jwt = jwt.encode(jwt_payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
     
     # Create the redirect response and set the cookie
-    redirect_response = RedirectResponse(url="http://localhost:3000")
+    frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+    redirect_response = RedirectResponse(url=frontend_url)
     redirect_response.set_cookie(
         key="session_token", 
         value=session_jwt,
@@ -1069,46 +1081,62 @@ def ask_question(
     if not user_email:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
 
-    # --- NEW: ROUTING LOGIC ---
-    # This 'if' block is the core of our new router.
+    # Check for file search intent
+    is_file_search = any(keyword in request.question.lower() for keyword in [
+        "find", "search", "look for", "locate", "where", "which file", "what file",
+        "document about", "file about", "show me"
+    ])
+    
     if request.active_files:
         # --- PATH 1: FOCUS MODE ---
-        # If the user has files in their focus tray, we use the new direct RAG function.
+        # If the user has files in their focus tray, use focused RAG
         response_data = answer_from_focused_files(
             question=request.question,
             chat_history=request.chat_history,
-            active_files=request.active_files,
-            user_email=user_email
-        )
-    else:
-        # --- PATH 2: DISCOVERY MODE ---
-        # If the focus tray is empty, we use the original advanced search pipeline.
-        print(f"--- Received question: '{request.question}' from user: {user_email} ---")
-        
-        decomposed_query = decompose_query_with_llm(request.question, request.chat_history)
-        print(f"--- Decomposed Query: {decomposed_query} ---")
-        
-        semantic_text = decomposed_query.get("semantic_content", request.question)
-        query_vector = text_embedder_model.encode(semantic_text).tolist()
-
-        retrieved_chunks = search_knowledge_hub(
-            query_text_for_reranking=semantic_text,
-            query_vector=query_vector,
+            focus_files=request.active_files,
             user_email=user_email,
-            metadata_filters=decomposed_query.get("metadata_filters", {})
-            # We don't pass active_files here because it's empty
+            focus_session_id=request.session_id
         )
-        print(f"--- Retrieved {len(retrieved_chunks)} chunks for user {user_email} after re-ranking. ---")
+    elif is_file_search:
+        # --- PATH 2: FILE SEARCH MODE ---
+        # User is explicitly searching for files
+        search_results = llm_powered_file_search(
+            query=request.question,
+            user_email=user_email,
+            chat_history=request.chat_history,
+            limit=5  # Return more files for better coverage
+        )
         
-        final_answer = generate_final_answer(request.question, request.chat_history, retrieved_chunks)
-
-        response_data = {
-            "answer": final_answer,
-            "results": [chunk.payload for chunk in retrieved_chunks]
-        }
+        # Format response for file search
+        if search_results.get("status") == "success" and search_results.get("files"):
+            files_text = "\n\n".join([
+                f"📁 **{file['file_name']}** (Relevance: {file['relevance_score']*100:.1f}%)\n"
+                f"   {file['description']}"
+                for file in search_results["files"]
+            ])
+            response_data = {
+                "answer": f"I found {len(search_results['files'])} relevant files:\n\n{files_text}",
+                "citations": search_results["files"],
+                "search_mode": True
+            }
+        else:
+            response_data = {
+                "answer": search_results.get("message", "No files found matching your description."),
+                "citations": [],
+                "search_mode": True
+            }
+    else:
+        # --- PATH 3: GENERAL Q&A MODE ---
+        # General question answering across entire knowledge base
+        response_data = answer_general_knowledge_base(
+            question=request.question,
+            chat_history=request.chat_history,
+            user_email=user_email,
+            session_id=request.session_id
+        )
     
     # Store citations in database if session_id is provided
-    if request.session_id and response_data.get("results"):
+    if request.session_id:
         try:
             # Verify session belongs to user
             session = db.query(ChatSession).filter(
@@ -1124,15 +1152,49 @@ def ask_question(
                 ).order_by(ChatMessage.id.desc()).first()
                 
                 if last_message:
-                    # Add citations for the last message
-                    for result in response_data["results"]:
-                        metadata = result.get("metadata", {})
-                        citation = ChatCitation(
-                            message_id=last_message.id,
-                            file_name=metadata.get("file_name", "Unknown"),
-                            source_url=metadata.get("source"),
-                            chunk_content=result.get("page_content", "")[:1000]  # Limit to 1000 chars
-                        )
+                    # Delete existing citations for this message
+                    db.query(ChatCitation).filter(ChatCitation.message_id == last_message.id).delete()
+                    
+                    # Add new citations based on response type
+                    citations_to_save = []
+                    
+                    if response_data.get("citations"):
+                        # New format with citations array
+                        citations_to_save = response_data["citations"]
+                    elif response_data.get("results"):
+                        # Legacy format with results array
+                        for result in response_data["results"]:
+                            metadata = result.get("metadata", {})
+                            citations_to_save.append({
+                                "file_name": metadata.get("file_name", "Unknown"),
+                                "file_id": metadata.get("file_id"),
+                                "source_url": metadata.get("source"),
+                                "chunk_content": result.get("page_content", "")[:1000]
+                            })
+                    
+                    # Save citations to database
+                    for idx, citation_data in enumerate(citations_to_save, 1):
+                        # Handle both file search and Q&A citation formats
+                        if response_data.get("search_mode"):
+                            # File search mode - citations are file descriptions
+                            citation = ChatCitation(
+                                message_id=last_message.id,
+                                file_name=citation_data.get("file_name", "Unknown"),
+                                file_id=citation_data.get("file_id"),
+                                chunk_content=citation_data.get("description", ""),
+                                source_url=None
+                            )
+                        else:
+                            # Q&A mode - citations are text chunks
+                            citation = ChatCitation(
+                                message_id=last_message.id,
+                                file_name=citation_data.get("file_name", "Unknown"),
+                                file_id=citation_data.get("file_id"),
+                                source_url=citation_data.get("source_url"),
+                                chunk_content=citation_data.get("chunk_content", ""),
+                                highlight_start=citation_data.get("highlight_start"),
+                                highlight_end=citation_data.get("highlight_end")
+                            )
                         db.add(citation)
                     
                     db.commit()
@@ -1325,7 +1387,31 @@ def list_chat_sessions(
     ).order_by(ChatSession.updated_at.desc()).offset(offset).limit(limit).all()
     
     # Convert to response models
-    session_responses = [ChatSessionResponse.from_orm(session) for session in sessions]
+    session_responses = []
+    for session in sessions:
+        session_dict = {
+            "id": session.id,
+            "title": session.title,
+            "created_at": session.created_at,
+            "updated_at": session.updated_at,
+            "mode": session.mode if hasattr(session, 'mode') else 'general',
+            "focus_sessions": []
+        }
+        
+        # Add focus sessions if in research mode
+        if hasattr(session, 'focus_sessions') and session.focus_sessions:
+            session_dict["focus_sessions"] = [
+                {
+                    "id": fs.id,
+                    "name": fs.name,
+                    "state": fs.state,
+                    "focus_files": fs.focus_files,
+                    "created_at": fs.created_at
+                }
+                for fs in session.focus_sessions
+            ]
+        
+        session_responses.append(session_dict)
     
     return {
         "sessions": session_responses,
@@ -1352,8 +1438,7 @@ def create_chat_session(
     new_session = ChatSession(
         user_email=user_email,
         title=request.title,
-        is_focus_mode=request.is_focus_mode,
-        focus_files=request.focus_files
+        mode=request.mode
     )
     
     db.add(new_session)
@@ -1983,8 +2068,11 @@ def export_chats_markdown(
     if not chat_ids:
         raise HTTPException(status_code=400, detail="No chat IDs provided")
     
-    # Fetch chat sessions with messages
-    sessions = db.query(ChatSession).filter(
+    # Fetch chat sessions with messages and citations eagerly loaded
+    from sqlalchemy.orm import joinedload
+    sessions = db.query(ChatSession).options(
+        joinedload(ChatSession.messages).joinedload(ChatMessage.citations)
+    ).filter(
         ChatSession.id.in_(chat_ids),
         ChatSession.user_email == user_email
     ).all()
@@ -2078,13 +2166,15 @@ def generate_markdown_export(sessions, export_options):
                 content.append("")
                 
                 # Add citations if available and requested
-                if export_options.get("include_citations", True) and message.citations:
+                if export_options.get("include_citations", True) and hasattr(message, 'citations') and message.citations:
                     content.append("**Sources:**")
                     for citation in message.citations:
-                        if citation.source_url:
-                            content.append(f"- [{citation.file_name}]({citation.source_url})")
+                        file_name = getattr(citation, 'file_name', 'Unknown')
+                        source_url = getattr(citation, 'source_url', None)
+                        if source_url:
+                            content.append(f"- [{file_name}]({source_url})")
                         else:
-                            content.append(f"- {citation.file_name}")
+                            content.append(f"- {file_name}")
                     content.append("")
         
         content.append("---")
@@ -2142,21 +2232,32 @@ def create_share_link(
         raise HTTPException(status_code=404, detail="User not found")
     
     # Create share link
+    # Convert hours to days for the service
+    expires_in_days = None
+    if request.expires_in_hours:
+        expires_in_days = request.expires_in_hours / 24
+    
+    # Hash password if provided
+    password_hash = None
+    if request.require_password and request.password:
+        from security import hash_password
+        password_hash = hash_password(request.password)
+    
     share_link = ShareLinkService.create_share_link(
         db=db,
         user_id=user.id,
         chat_session_id=session_id,
         title=request.title,
         description=request.description,
-        expires_in_hours=request.expires_in_hours,
+        expires_in_days=expires_in_days,
         max_views=request.max_views,
         allow_comments=request.allow_comments,
         require_password=request.require_password,
-        password=request.password,
+        password_hash=password_hash,
         allowed_emails=request.allowed_emails
     )
     
-    # Build share URL
+    # Build share URL - point to frontend for React app, backend will handle direct access
     base_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
     share_url = f"{base_url}/shared/{share_link.share_token}"
     
@@ -2172,35 +2273,339 @@ def create_share_link(
     }
 
 
+def generate_shared_chat_html(share_link, session, messages, views_remaining):
+    """Generate HTML for displaying shared chat"""
+    
+    # Convert messages to HTML
+    messages_html = ""
+    for msg in messages:
+        sender_class = "user-message" if msg["sender"] == "user" else "assistant-message"
+        
+        # Format message content with markdown support
+        content = msg["content"].replace("\n", "<br>")
+        
+        # Add citations if available
+        citations_html = ""
+        if "citations" in msg and msg["citations"]:
+            citations_html = '<div class="citations">'
+            for i, citation in enumerate(msg["citations"], 1):
+                citations_html += f'''
+                <div class="citation">
+                    <span class="citation-number">[{i}]</span>
+                    <span class="citation-file">{citation.get("file_name", "Unknown")}</span>
+                    <div class="citation-content">{citation.get("chunk_content", "")[:200]}...</div>
+                </div>
+                '''
+            citations_html += '</div>'
+        
+        messages_html += f'''
+        <div class="message {sender_class}">
+            <div class="message-header">
+                <span class="sender">{msg["sender"].title()}</span>
+                <span class="timestamp">{msg.get("timestamp", "")}</span>
+            </div>
+            <div class="message-content">
+                {content}
+                {citations_html}
+            </div>
+        </div>
+        '''
+    
+    html = f'''
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{share_link.title} - Shared Chat</title>
+    <style>
+        * {{
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }}
+        
+        body {{
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            overflow-y: auto;
+        }}
+        
+        .container {{
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            max-height: 90vh;
+        }}
+        
+        .header {{
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+            border-bottom: 1px solid #e5e7eb;
+        }}
+        
+        .header h1 {{
+            font-size: 28px;
+            margin-bottom: 10px;
+            font-weight: 600;
+        }}
+        
+        .header .description {{
+            font-size: 16px;
+            opacity: 0.9;
+            margin-bottom: 15px;
+        }}
+        
+        .metadata {{
+            display: flex;
+            justify-content: center;
+            gap: 30px;
+            font-size: 14px;
+            opacity: 0.8;
+            flex-wrap: wrap;
+        }}
+        
+        .metadata span {{
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }}
+        
+        .chat-container {{
+            flex: 1;
+            overflow-y: auto;
+            padding: 30px;
+            background: #f9fafb;
+            min-height: 0;
+        }}
+        
+        .message {{
+            margin-bottom: 25px;
+            animation: fadeIn 0.3s ease-in;
+        }}
+        
+        @keyframes fadeIn {{
+            from {{
+                opacity: 0;
+                transform: translateY(10px);
+            }}
+            to {{
+                opacity: 1;
+                transform: translateY(0);
+            }}
+        }}
+        
+        .user-message .message-content {{
+            background: #e0f2fe;
+            color: #0c4a6e;
+            padding: 15px 20px;
+            border-radius: 18px 18px 4px 18px;
+            margin-left: auto;
+            max-width: 70%;
+            border: 1px solid #7dd3fc;
+        }}
+        
+        .assistant-message .message-content {{
+            background: white;
+            color: #1f2937;
+            padding: 15px 20px;
+            border-radius: 18px 18px 18px 4px;
+            max-width: 85%;
+            border: 1px solid #e5e7eb;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        }}
+        
+        .message-header {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+            padding: 0 5px;
+        }}
+        
+        .user-message .message-header {{
+            flex-direction: row-reverse;
+        }}
+        
+        .sender {{
+            font-weight: 600;
+            font-size: 14px;
+            color: #6b7280;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }}
+        
+        .timestamp {{
+            font-size: 12px;
+            color: #9ca3af;
+        }}
+        
+        .citations {{
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid #e5e7eb;
+        }}
+        
+        .citation {{
+            background: #f3f4f6;
+            padding: 10px;
+            border-radius: 8px;
+            margin-bottom: 8px;
+            border-left: 3px solid #8b5cf6;
+        }}
+        
+        .citation-number {{
+            font-weight: 600;
+            color: #8b5cf6;
+            margin-right: 8px;
+        }}
+        
+        .citation-file {{
+            font-weight: 500;
+            color: #4b5563;
+            font-size: 14px;
+        }}
+        
+        .citation-content {{
+            margin-top: 5px;
+            font-size: 13px;
+            color: #6b7280;
+            line-height: 1.5;
+        }}
+        
+        .footer {{
+            padding: 20px;
+            background: white;
+            border-top: 1px solid #e5e7eb;
+            text-align: center;
+            color: #6b7280;
+            font-size: 14px;
+        }}
+        
+        .warning {{
+            background: #fef3c7;
+            color: #92400e;
+            padding: 10px 15px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+            border: 1px solid #fcd34d;
+        }}
+        
+        /* Scrollbar styling */
+        .chat-container::-webkit-scrollbar {{
+            width: 8px;
+        }}
+        
+        .chat-container::-webkit-scrollbar-track {{
+            background: #f1f1f1;
+            border-radius: 10px;
+        }}
+        
+        .chat-container::-webkit-scrollbar-thumb {{
+            background: #888;
+            border-radius: 10px;
+        }}
+        
+        .chat-container::-webkit-scrollbar-thumb:hover {{
+            background: #555;
+        }}
+        
+        /* Responsive design */
+        @media (max-width: 768px) {{
+            .container {{
+                max-height: 100vh;
+                border-radius: 0;
+            }}
+            
+            body {{
+                padding: 0;
+            }}
+            
+            .user-message .message-content,
+            .assistant-message .message-content {{
+                max-width: 95%;
+            }}
+            
+            .chat-container {{
+                padding: 20px;
+            }}
+        }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>{share_link.title}</h1>
+            {f'<div class="description">{share_link.description}</div>' if share_link.description else ''}
+            <div class="metadata">
+                <span>📅 Created: {share_link.created_at.strftime('%B %d, %Y') if share_link.created_at else 'Unknown'}</span>
+                {f'<span>👁️ Views remaining: {views_remaining}</span>' if views_remaining is not None else ''}
+                {f'<span>⏱️ Expires: {share_link.expires_at.strftime("%B %d, %Y") if share_link.expires_at else "Never"}</span>' if share_link.expires_at else '<span>⏱️ No expiration</span>'}
+            </div>
+        </div>
+        
+        <div class="chat-container">
+            {f'<div class="warning">⚠️ This link will expire after {views_remaining} more view(s)</div>' if views_remaining and views_remaining <= 5 else ''}
+            {messages_html}
+        </div>
+        
+        <div class="footer">
+            <p>Shared from Knowledge Hub • {session.title}</p>
+            <p style="margin-top: 5px; font-size: 12px; opacity: 0.7;">This is a read-only view of the conversation</p>
+        </div>
+    </div>
+</body>
+</html>
+    '''
+    
+    return html
+
+
 @app.get("/shared/{share_token}", tags=["Chat Sharing"])
 def get_shared_chat(
     share_token: str,
     password: Optional[str] = None,
     viewer_email: Optional[str] = None,
     request: Request = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    format: Optional[str] = "html"  # Default to HTML for browser viewing
 ):
     """Get a shared chat by its share token (public endpoint, no auth required)"""
     
-    # Get share link and validate access
-    share_data = ShareLinkService.get_share_link(
+    # Get share link
+    share_link = ShareLinkService.get_share_link(
         db=db,
-        share_token=share_token,
-        password=password,
-        viewer_email=viewer_email
+        share_token=share_token
     )
     
-    if not share_data:
-        raise HTTPException(status_code=404, detail="Share link not found or invalid")
+    if not share_link:
+        raise HTTPException(status_code=404, detail="Share link not found or expired")
+    
+    # Verify access permissions
+    if not ShareLinkService.verify_share_access(
+        share_link=share_link,
+        viewer_email=viewer_email,
+        password=password
+    ):
+        raise HTTPException(status_code=403, detail="Access denied. Invalid password or permissions.")
     
     # Log access
     ip_address = request.client.host if request else "unknown"
     user_agent = request.headers.get("user-agent", "unknown") if request else "unknown"
     referrer = request.headers.get("referer", None) if request else None
     
-    ShareLinkService.log_access(
+    ShareLinkService.record_access(
         db=db,
-        share_link_id=share_data["id"],
+        share_link=share_link,
         ip_address=ip_address,
         user_agent=user_agent,
         referrer=referrer,
@@ -2208,7 +2613,12 @@ def get_shared_chat(
     )
     
     # Get chat session with messages
-    session = share_data["chat_session"]
+    session = db.query(ChatSession).filter(
+        ChatSession.id == share_link.chat_session_id
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
     
     # Format response
     messages = []
@@ -2221,23 +2631,54 @@ def get_shared_chat(
             "message_type": msg.message_type
         }
         
-        # Include citations if available
+        # Include citations if available with sequential numbering
         if msg.citations:
             message_data["citations"] = [
                 {
-                    "id": citation.id,
+                    "id": idx + 1,  # Sequential numbering for display
+                    "db_id": citation.id,  # Keep database ID
                     "file_name": citation.file_name,
                     "source_url": citation.source_url,
                     "chunk_content": citation.chunk_content
                 }
-                for citation in msg.citations
+                for idx, citation in enumerate(msg.citations)
             ]
         
         messages.append(message_data)
     
+    # Calculate views remaining
+    views_remaining = None
+    if share_link.max_views:
+        views_remaining = share_link.max_views - share_link.current_views
+    
+    # Check if request wants JSON (from fetch API or explicit format)
+    accept_header = request.headers.get("accept", "") if request else ""
+    user_agent = request.headers.get("user-agent", "") if request else ""
+    
+    # Return JSON if:
+    # 1. Accept header explicitly asks for application/json
+    # 2. Format parameter is set to "json"
+    # 3. Request is from XMLHttpRequest/fetch (not a direct browser navigation)
+    is_json_request = (
+        "application/json" in accept_header or 
+        format == "json" or
+        "XMLHttpRequest" in user_agent
+    )
+    
+    if not is_json_request:
+        # Generate HTML response for browser viewing
+        html_content = generate_shared_chat_html(
+            share_link=share_link,
+            session=session,
+            messages=messages,
+            views_remaining=views_remaining
+        )
+        return HTMLResponse(content=html_content)
+    
+    # Return JSON for API calls
     return {
-        "title": share_data["title"],
-        "description": share_data["description"],
+        "title": share_link.title,
+        "description": share_link.description,
         "chat_session": {
             "id": session.id,
             "title": session.title,
@@ -2245,8 +2686,10 @@ def get_shared_chat(
             "updated_at": session.updated_at.isoformat(),
             "messages": messages
         },
-        "allow_comments": share_data["allow_comments"],
-        "views_remaining": share_data["views_remaining"]
+        "allow_comments": share_link.allow_comments,
+        "views_remaining": views_remaining,
+        "created_at": share_link.created_at.isoformat() if share_link.created_at else None,
+        "expires_at": share_link.expires_at.isoformat() if share_link.expires_at else None
     }
 
 
@@ -2314,13 +2757,13 @@ def list_chat_share_links(
     share_links = query.order_by(ShareLink.created_at.desc()).all()
     
     # Format response
-    base_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+    base_url = os.getenv("FRONTEND_URL", "http://localhost:3002")
     
     return {
         "share_links": [
             {
                 "id": link.id,
-                "share_url": f"{base_url}/shared/{link.share_token}",
+                "share_url": f"http://localhost:3000/shared/{link.share_token}",
                 "title": link.title,
                 "description": link.description,
                 "is_active": link.is_active,
@@ -2510,18 +2953,21 @@ def export_single_chat(
         )
         
     elif request.format == "pdf":
-        # PDF export requires wkhtmltopdf to be installed
-        try:
-            pdf_bytes = ExportService.export_to_pdf([session_data])
-            return StreamingResponse(
-                io.BytesIO(pdf_bytes),
-                media_type="application/pdf",
-                headers={
-                    "Content-Disposition": f"attachment; filename=chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.pdf"
-                }
-            )
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"PDF export failed: {str(e)}")
+        # Since PDF generation requires external tools, convert to HTML with print-friendly styling
+        html_content = ExportService.export_to_html(
+            [session_data],
+            include_styling=True,
+            dark_mode=request.dark_mode
+        )
+        
+        # Return HTML with PDF-like styling that can be printed to PDF
+        return StreamingResponse(
+            io.BytesIO(html_content.encode()),
+            media_type="text/html",
+            headers={
+                "Content-Disposition": f"attachment; filename=chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.html"
+            }
+        )
     
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported export format: {request.format}")
@@ -2665,6 +3111,695 @@ def get_available_export_formats():
         ]
     }
 
+
+# ============== Chat V2 Endpoints (Complete Rewrite) ==============
+
+# V2 Pydantic Models
+class ChatSessionV2Request(BaseModel):
+    title: Optional[str] = "New Conversation"
+    mode: str = "general"  # 'general' or 'research'
+
+class FileSearchRequest(BaseModel):
+    query: str
+    session_id: int
+    chat_history: Optional[List[Dict]] = []
+
+class FocusSessionRequest(BaseModel):
+    name: str
+    files: List[Dict]  # [{file_id, file_name, file_type}]
+
+class ChatMessageV2Request(BaseModel):
+    content: str
+    sender: str
+    message_type: str = "text"
+    focus_session_id: Optional[int] = None
+
+class FilePreviewRequest(BaseModel):
+    file_id: str
+    chunk_text: str
+    context_lines: int = 10
+
+@app.post("/api/v2/chat/sessions", tags=["Chat V2"])
+def create_chat_session_v2(
+    request: ChatSessionV2Request,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Create a new chat session with mode support."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    session = ChatSession(
+        user_email=user_email,
+        title=request.title,
+        mode=request.mode
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    
+    return {
+        "id": session.id,
+        "title": session.title,
+        "mode": session.mode,
+        "created_at": session.created_at,
+        "updated_at": session.updated_at
+    }
+
+@app.get("/api/v2/chat/sessions", tags=["Chat V2"])
+def list_chat_sessions_v2(
+    mode: Optional[str] = None,
+    days: int = 15,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """List chat sessions with optional filtering."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    query = db.query(ChatSession).filter(ChatSession.user_email == user_email)
+    
+    if mode:
+        query = query.filter(ChatSession.mode == mode)
+    
+    # Filter by days for research mode
+    if mode == "research" and days:
+        from datetime import datetime, timedelta
+        cutoff_date = datetime.now() - timedelta(days=days)
+        query = query.filter(ChatSession.created_at >= cutoff_date)
+    
+    sessions = query.order_by(ChatSession.updated_at.desc()).all()
+    
+    return {
+        "sessions": [
+            {
+                "id": s.id,
+                "title": s.title,
+                "mode": s.mode,
+                "created_at": s.created_at,
+                "updated_at": s.updated_at,
+                "message_count": len(s.messages),
+                "has_focus_sessions": len(s.focus_sessions) > 0 if hasattr(s, 'focus_sessions') else False
+            }
+            for s in sessions
+        ]
+    }
+
+@app.get("/api/v2/chat/sessions/{session_id}", tags=["Chat V2"])
+def get_chat_session_v2(
+    session_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Get detailed chat session with messages and focus sessions."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    
+    # Get messages with citations
+    messages = []
+    for msg in session.messages:
+        # Number citations 1, 2, 3... for display (matching how they appear in message text)
+        citations = [
+            {
+                "id": idx + 1,  # Use sequential numbering for display
+                "db_id": c.id,  # Keep database ID for reference
+                "file_name": c.file_name,
+                "file_id": c.file_id,
+                "chunk_content": c.chunk_content,
+                "highlight_start": c.highlight_start,
+                "highlight_end": c.highlight_end
+            }
+            for idx, c in enumerate(msg.citations)
+        ]
+        
+        messages.append({
+            "id": msg.id,
+            "content": msg.content,
+            "sender": msg.sender,
+            "timestamp": msg.timestamp,
+            "message_type": msg.message_type,
+            "focus_session_id": msg.focus_session_id,
+            "citations": citations
+        })
+    
+    # Get focus sessions if research mode
+    focus_sessions = []
+    if session.mode == "research" and hasattr(session, 'focus_sessions'):
+        for fs in session.focus_sessions:
+            focus_sessions.append({
+                "id": fs.id,
+                "name": fs.name,
+                "focus_files": fs.focus_files,
+                "state": fs.state,
+                "created_at": fs.created_at,
+                "closed_at": fs.closed_at,
+                "message_count": len([m for m in session.messages if m.focus_session_id == fs.id])
+            })
+    
+    return {
+        "id": session.id,
+        "title": session.title,
+        "mode": session.mode,
+        "created_at": session.created_at,
+        "updated_at": session.updated_at,
+        "messages": messages,
+        "focus_sessions": focus_sessions
+    }
+
+@app.post("/api/v2/chat/file-search", tags=["Chat V2"])
+async def search_files_v2(
+    request: FileSearchRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """LLM-powered file search for research mode."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Verify session exists and is research mode
+    session = db.query(ChatSession).filter(
+        ChatSession.id == request.session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    
+    if session.mode != "research":
+        raise HTTPException(status_code=400, detail="File search only available in research mode")
+    
+    # Perform LLM-powered search
+    search_results = llm_powered_file_search(
+        query=request.query,
+        user_email=user_email,
+        chat_history=request.chat_history,
+        limit=3
+    )
+    
+    # Save search query as a message
+    search_message = ChatMessage(
+        session_id=request.session_id,
+        content=request.query,
+        sender="user",
+        message_type="file_search"
+    )
+    db.add(search_message)
+    db.commit()
+    
+    # Save search results as assistant message with "files"
+    if search_results["status"] == "success" and search_results["files"]:
+        files_description = "I found these relevant files based on your description:\n\n"
+        for i, file in enumerate(search_results["files"], 1):
+            files_description += f"{i}. **{file['file_name']}**\n"
+            files_description += f"   {file['description']}\n"
+            files_description += f"   Relevance: {file['relevance_score']}\n\n"
+        
+        result_message = ChatMessage(
+            session_id=request.session_id,
+            content=files_description,
+            sender="assistant",
+            message_type="file_search"
+        )
+        db.add(result_message)
+        
+        # Add file info as citations for pinning capability
+        db.commit()
+        db.refresh(result_message)
+        
+        for file in search_results["files"]:
+            citation = ChatCitation(
+                message_id=result_message.id,
+                file_name=file["file_name"],
+                file_id=file["file_id"],
+                chunk_content=json.dumps(file["preview_chunks"][:1]) if file.get("preview_chunks") else None
+            )
+            db.add(citation)
+        
+        db.commit()
+        db.refresh(result_message)
+        
+        search_results["message_id"] = result_message.id
+    
+    return search_results
+
+@app.post("/api/v2/chat/sessions/{session_id}/focus", tags=["Chat V2"])
+def create_focus_session(
+    session_id: int,
+    request: FocusSessionRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Create a new focus session within a research chat."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Verify session
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session or session.mode != "research":
+        raise HTTPException(status_code=400, detail="Invalid session or not research mode")
+    
+    # Close any active focus sessions
+    active_focus = db.query(FocusSession).filter(
+        FocusSession.chat_session_id == session_id,
+        FocusSession.state == "active"
+    ).first()
+    
+    if active_focus:
+        active_focus.state = "closed"
+        active_focus.closed_at = func.now()
+    
+    # Create new focus session
+    focus_session = FocusSession(
+        chat_session_id=session_id,
+        name=request.name,
+        focus_files=request.files,
+        state="active"
+    )
+    
+    db.add(focus_session)
+    db.commit()
+    db.refresh(focus_session)
+    
+    return {
+        "id": focus_session.id,
+        "name": focus_session.name,
+        "focus_files": focus_session.focus_files,
+        "state": focus_session.state,
+        "created_at": focus_session.created_at
+    }
+
+@app.post("/api/v2/chat/focus/{focus_id}/close", tags=["Chat V2"])
+def close_focus_session(
+    focus_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Close a focus session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Get focus session with user verification
+    focus_session = db.query(FocusSession).join(ChatSession).filter(
+        FocusSession.id == focus_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not focus_session:
+        raise HTTPException(status_code=404, detail="Focus session not found")
+    
+    focus_session.state = "closed"
+    focus_session.closed_at = func.now()
+    db.commit()
+    
+    return {"status": "success", "message": "Focus session closed"}
+
+@app.post("/api/v2/chat/focus/{focus_id}/reenter", tags=["Chat V2"])
+def reenter_focus_session(
+    focus_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Re-enter a previously closed focus session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Get the focus session
+    focus_session = db.query(FocusSession).filter(
+        FocusSession.id == focus_id
+    ).first()
+    
+    if not focus_session:
+        raise HTTPException(status_code=404, detail="Focus session not found")
+    
+    # Verify the parent chat session belongs to the user
+    chat_session = db.query(ChatSession).filter(
+        ChatSession.id == focus_session.chat_session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not chat_session:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    # Close any currently active focus sessions for this chat
+    db.query(FocusSession).filter(
+        FocusSession.chat_session_id == chat_session.id,
+        FocusSession.state == "active"
+    ).update({"state": "closed", "closed_at": func.now()})
+    
+    # Reactivate the selected focus session
+    focus_session.state = "active"
+    focus_session.closed_at = None
+    db.commit()
+    db.refresh(focus_session)
+    
+    return {
+        "status": "success",
+        "focus_session": {
+            "id": focus_session.id,
+            "name": focus_session.name,
+            "focus_files": focus_session.focus_files,
+            "state": focus_session.state,
+            "created_at": focus_session.created_at
+        }
+    }
+
+@app.put("/api/v2/chat/focus/{focus_id}/files", tags=["Chat V2"])
+def add_files_to_focus_session(
+    focus_id: int,
+    request: dict,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Add more files to an existing focus session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Get the focus session
+    focus_session = db.query(FocusSession).filter(
+        FocusSession.id == focus_id
+    ).first()
+    
+    if not focus_session:
+        raise HTTPException(status_code=404, detail="Focus session not found")
+    
+    # Verify the parent chat session belongs to the user
+    chat_session = db.query(ChatSession).filter(
+        ChatSession.id == focus_session.chat_session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not chat_session:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    # Add new files to the focus session
+    new_files = request.get("files", [])
+    if new_files:
+        existing_file_ids = {f.get("file_id") for f in focus_session.focus_files or []}
+        for file in new_files:
+            if file.get("file_id") not in existing_file_ids:
+                focus_session.focus_files.append(file)
+        
+        db.commit()
+        db.refresh(focus_session)
+    
+    return {
+        "status": "success",
+        "focus_session": {
+            "id": focus_session.id,
+            "name": focus_session.name,
+            "focus_files": focus_session.focus_files,
+            "state": focus_session.state
+        }
+    }
+
+@app.post("/api/v2/chat/ask", tags=["Chat V2"])
+async def ask_question_v2(
+    request: AskRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Universal Q&A endpoint for both general and focused modes."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Get session details
+    session = None
+    focus_session = None
+    
+    if request.session_id:
+        session = db.query(ChatSession).filter(
+            ChatSession.id == request.session_id,
+            ChatSession.user_email == user_email
+        ).first()
+        
+        if not session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        
+        # Check for active focus session
+        if session.mode == "research":
+            focus_session = db.query(FocusSession).filter(
+                FocusSession.chat_session_id == session.id,
+                FocusSession.state == "active"
+            ).first()
+    
+    # Save user question
+    user_message = ChatMessage(
+        session_id=request.session_id,
+        content=request.question,
+        sender="user",
+        message_type="query",
+        focus_session_id=focus_session.id if focus_session else None
+    )
+    db.add(user_message)
+    db.commit()
+    
+    # Determine which Q&A function to use
+    if focus_session:
+        # Use focused Q&A with focus session files
+        result = answer_from_focused_files(
+            question=request.question,
+            chat_history=request.chat_history,
+            focus_files=focus_session.focus_files,
+            user_email=user_email,
+            focus_session_id=focus_session.id
+        )
+    else:
+        # Use general knowledge base Q&A
+        result = answer_general_knowledge_base(
+            question=request.question,
+            chat_history=request.chat_history,
+            user_email=user_email,
+            session_id=request.session_id
+        )
+    
+    # Save assistant response with citations
+    assistant_message = ChatMessage(
+        session_id=request.session_id,
+        content=result["answer"],
+        sender="assistant",
+        message_type="response",
+        focus_session_id=focus_session.id if focus_session else None
+    )
+    db.add(assistant_message)
+    db.commit()
+    db.refresh(assistant_message)
+    
+    # Add citations
+    if result.get("citations"):
+        for citation_data in result["citations"]:
+            citation = ChatCitation(
+                message_id=assistant_message.id,
+                file_name=citation_data.get("file_name", ""),
+                file_id=citation_data.get("file_id"),
+                chunk_content=citation_data.get("chunk_content"),
+                highlight_start=citation_data.get("highlight_start"),
+                highlight_end=citation_data.get("highlight_end")
+            )
+            db.add(citation)
+        
+        db.commit()
+        db.refresh(assistant_message)
+    
+    # Update session timestamp
+    session.updated_at = func.now()
+    db.commit()
+    
+    return {
+        "answer": result["answer"],
+        "citations": result.get("citations", []),
+        "message_id": assistant_message.id,
+        "focus_session_id": focus_session.id if focus_session else None,
+        "mode": "focused" if focus_session else "general"
+    }
+
+@app.post("/api/v2/chat/file-preview", tags=["Chat V2"])
+def get_file_preview_v2(
+    request: FilePreviewRequest,
+    current_user: dict = Depends(get_google_credentials)
+):
+    """Get file preview with text highlighting."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    preview = get_file_preview_with_highlights(
+        file_id=request.file_id,
+        chunk_text=request.chunk_text,
+        user_email=user_email,
+        context_lines=request.context_lines
+    )
+    
+    if preview["status"] != "success":
+        raise HTTPException(status_code=404, detail=preview.get("message", "Preview not available"))
+    
+    return preview
+
+@app.delete("/api/v2/chat/sessions/{session_id}", tags=["Chat V2"])
+def delete_chat_session_v2(
+    session_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Delete a chat session and all related data."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    
+    db.delete(session)
+    db.commit()
+    
+    return {"status": "success", "message": "Session deleted"}
+
+@app.post("/api/v2/chat/sessions/{session_id}/export", tags=["Chat V2"])
+def export_chat_session_v2(
+    session_id: int,
+    request: dict,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Export a chat session in the specified format (markdown, pdf, json)."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Use the existing export function
+    export_request = ExportChatRequest(
+        format=request.get("format", "markdown"),
+        include_metadata=request.get("include_metadata", True),
+        include_timestamps=request.get("include_timestamps", True),
+        include_citations=request.get("include_citations", True),
+        include_focus_files=request.get("include_focus_files", True),
+        dark_mode=request.get("dark_mode", True)
+    )
+    
+    return export_single_chat(session_id, export_request, current_user, db)
+
+@app.post("/api/v2/chat/sessions/{session_id}/share", tags=["Chat V2"])
+def share_chat_session_v2(
+    session_id: int,
+    request: dict,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Create a shareable link for a chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Get user ID
+    user = db.query(User).filter(User.email == user_email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Verify chat session exists and belongs to user
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    
+    # Convert hours to days for the service
+    expires_in_days = None
+    expires_in_hours = request.get("expires_in_hours", 168)
+    if expires_in_hours:
+        expires_in_days = expires_in_hours / 24
+    
+    # Hash password if provided
+    password_hash = None
+    if request.get("require_password") and request.get("password"):
+        from security import hash_password
+        password_hash = hash_password(request.get("password"))
+    
+    # Create share link
+    share_link = ShareLinkService.create_share_link(
+        db=db,
+        user_id=user.id,
+        chat_session_id=session_id,
+        title=request.get("title", "Shared Chat"),
+        description=request.get("description"),
+        expires_in_days=expires_in_days,
+        max_views=request.get("max_views"),
+        allow_comments=request.get("allow_comments", False),
+        require_password=request.get("require_password", False),
+        password_hash=password_hash,
+        allowed_emails=request.get("allowed_emails")
+    )
+    
+    # Build share URL
+    # Build share URL - point to frontend for React app, backend will handle direct access
+    base_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+    share_url = f"{base_url}/shared/{share_link.share_token}"
+    
+    return {
+        "id": share_link.id,
+        "share_url": share_url,
+        "share_token": share_link.share_token,
+        "title": share_link.title,
+        "expires_at": share_link.expires_at.isoformat() if share_link.expires_at else None,
+        "max_views": share_link.max_views,
+        "allow_comments": share_link.allow_comments,
+        "require_password": share_link.require_password
+    }
+
+class RenameSessionRequest(BaseModel):
+    title: str
+
+@app.put("/api/v2/chat/sessions/{session_id}/rename", tags=["Chat V2"])
+def rename_chat_session_v2(
+    session_id: int,
+    request: RenameSessionRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Rename a chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    
+    session.title = request.title
+    session.updated_at = func.now()
+    db.commit()
+    
+    return {"status": "success", "title": request.title}
 
 @app.get("/")
 def read_root():

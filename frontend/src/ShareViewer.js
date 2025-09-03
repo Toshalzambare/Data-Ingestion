@@ -33,7 +33,11 @@ const ShareViewer = () => {
         url.searchParams.append('password', passwordAttempt);
       }
       
-      const response = await fetch(url);
+      const response = await fetch(url, {
+        headers: {
+          'Accept': 'application/json'
+        }
+      });
       
       if (response.status === 401) {
         setRequiresPassword(true);

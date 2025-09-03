@@ -1,0 +1,501 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import ChatHistorySidebar from '../shared/ChatHistorySidebar';
+import GeneralCitationPanel from './GeneralCitationPanel';
+import FilePreviewModal from '../shared/FilePreviewModal';
+import FilePreviewWindow from '../shared/FilePreviewWindow';
+import ChatExportMenu from '../shared/ChatExportMenu';
+import { useChatState } from '../hooks/useChatState';
+import './GeneralChatView.css';
+
+const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
+  const {
+    sessions,
+    currentSession,
+    messages,
+    isLoading,
+    error,
+    loadSessions,
+    createSession,
+    loadSession,
+    deleteSession,
+    renameSession,
+    sendMessage,
+    getFilePreview,
+    setError
+  } = useChatState('general');
+
+  const [inputValue, setInputValue] = useState('');
+  const [selectedCitations, setSelectedCitations] = useState([]);
+  const [previewFile, setPreviewFile] = useState(null);
+  const [windowPreviewFile, setWindowPreviewFile] = useState(null);
+  const [isTyping, setIsTyping] = useState(false);
+  const [expandedCitations, setExpandedCitations] = useState(new Set());
+  
+  const messagesEndRef = useRef(null);
+  const inputRef = useRef(null);
+  const citationMapRef = useRef(new Map());
+
+  // Load sessions on mount
+  useEffect(() => {
+    loadSessions();
+  }, [loadSessions]);
+
+  // Update parent loading state
+  useEffect(() => {
+    setParentLoading(isLoading);
+  }, [isLoading, setParentLoading]);
+
+  // Auto-scroll to bottom
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  // Update citation map when messages change
+  useEffect(() => {
+    citationMapRef.current.clear();
+    messages.forEach(msg => {
+      if (msg.citations && msg.citations.length > 0) {
+        msg.citations.forEach(citation => {
+          citationMapRef.current.set(`${msg.id}-${citation.id}`, citation);
+        });
+      }
+    });
+  }, [messages]);
+
+  // Handle session selection
+  const handleSelectSession = async (session) => {
+    if (session.id !== currentSession?.id) {
+      const loadedSession = await loadSession(session.id);
+      
+      // Restore citations from the last assistant message to show in CitationPanel
+      if (loadedSession && loadedSession.messages) {
+        const lastAssistantMsg = [...loadedSession.messages]
+          .reverse()
+          .find(msg => msg.sender === 'assistant' && msg.citations?.length > 0);
+        
+        if (lastAssistantMsg && lastAssistantMsg.citations) {
+          // Citations already have sequential numbering from backend (1, 2, 3...)
+          // Just set them directly to show in the citation panel
+          setSelectedCitations(lastAssistantMsg.citations.map(c => ({
+            ...c,
+            score: c.score || 0.95
+          })));
+        } else {
+          setSelectedCitations([]);
+        }
+      } else {
+        setSelectedCitations([]);
+      }
+      
+      setExpandedCitations(new Set());
+    }
+  };
+
+  // Handle new chat
+  const handleNewChat = async () => {
+    const newSession = await createSession('New Conversation');
+    if (newSession) {
+      setSelectedCitations([]);
+      setExpandedCitations(new Set());
+    }
+  };
+
+  // Handle send message
+  const handleSendMessage = async () => {
+    if (!inputValue.trim() || isLoading) return;
+
+    const question = inputValue.trim();
+    setInputValue('');
+    setIsTyping(false);
+    
+    // Create session if needed
+    let session = currentSession;
+    if (!session) {
+      session = await createSession('New Conversation');
+      if (!session) return;
+    }
+
+    // Build chat history
+    const chatHistory = messages
+      .filter(m => m.message_type !== 'file_search')
+      .map(m => ({
+        sender: m.sender,
+        content: m.content
+      }));
+
+    try {
+      const result = await sendMessage(question, chatHistory);
+      
+      // Show only citations that are actually referenced in the answer
+      if (result?.citations?.length > 0 && result?.answer) {
+        // Extract citation numbers from the answer text
+        const citationRegex = /\[(\d+)\]/g;
+        const usedCitationNumbers = new Set();
+        let match;
+        
+        while ((match = citationRegex.exec(result.answer)) !== null) {
+          usedCitationNumbers.add(parseInt(match[1]));
+        }
+        
+        // Filter citations to only show the ones that are referenced
+        const referencedCitations = result.citations.filter(citation => 
+          usedCitationNumbers.has(citation.id)
+        );
+        
+        // If no citations are explicitly referenced, show top 3 most relevant
+        if (referencedCitations.length === 0 && result.citations.length > 0) {
+          setSelectedCitations(result.citations.slice(0, 3));
+        } else {
+          setSelectedCitations(referencedCitations);
+        }
+      } else {
+        setSelectedCitations([]);
+      }
+    } catch (err) {
+      console.error('Failed to send message:', err);
+    }
+  };
+
+  // Handle citation click from inline text
+  const handleInlineCitationClick = useCallback((messageId, citationNumber) => {
+    const message = messages.find(m => m.id === messageId);
+    if (!message || !message.citations) return;
+    
+    const citation = message.citations.find(c => c.id === citationNumber);
+    if (citation) {
+      handleCitationClick(citation);
+    }
+  }, [messages]);
+
+  // Toggle citation expansion
+  const toggleCitationExpansion = (citationKey) => {
+    const newExpanded = new Set(expandedCitations);
+    if (newExpanded.has(citationKey)) {
+      newExpanded.delete(citationKey);
+    } else {
+      newExpanded.add(citationKey);
+    }
+    setExpandedCitations(newExpanded);
+  };
+
+  // Handle citation click
+  const handleCitationClick = async (citation, openInWindow = true) => {
+    console.log('Citation clicked:', citation);
+    
+    // Ensure we have proper citation data
+    const citationData = {
+      ...citation,
+      file_id: citation.file_id || citation.google_file_id,
+      file_name: citation.file_name || citation.fileName,
+      chunk_content: citation.chunk_content || citation.content || ''
+    };
+    
+    // If it has a file_id and chunk_content, show preview
+    if (citationData.file_id && citationData.chunk_content) {
+      if (openInWindow) {
+        // Open in new window - force update
+        setWindowPreviewFile(null);
+        setTimeout(() => {
+          setWindowPreviewFile(citationData);
+          // Clear after opening to allow re-opening
+          setTimeout(() => setWindowPreviewFile(null), 500);
+        }, 50);
+      } else {
+        // Open in modal (fallback)
+        try {
+          const preview = await getFilePreview(
+            citationData.file_id,
+            citationData.chunk_content,
+            20
+          );
+          
+          if (preview && preview.status === 'success') {
+            setPreviewFile({
+              ...citationData,
+              ...preview,
+              highlight_text: citationData.chunk_content
+            });
+          }
+        } catch (err) {
+          console.error('Failed to get file preview:', err);
+          // Try opening with just the citation data
+          setPreviewFile(citationData);
+        }
+      }
+    } else {
+      console.warn('Citation missing required data:', citationData);
+      // Still try to show what we have
+      if (openInWindow) {
+        setWindowPreviewFile(citationData);
+        setTimeout(() => setWindowPreviewFile(null), 500);
+      } else {
+        setPreviewFile(citationData);
+      }
+    }
+  };
+
+  // Handle key press
+  const handleKeyPress = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage();
+    }
+  };
+
+  // Parse message content for inline citations
+  const parseMessageContent = (content, messageId) => {
+    const citationRegex = /\[(\d+)\]/g;
+    const parts = [];
+    let lastIndex = 0;
+    let match;
+
+    while ((match = citationRegex.exec(content)) !== null) {
+      // Add text before citation
+      if (match.index > lastIndex) {
+        parts.push({
+          type: 'text',
+          content: content.slice(lastIndex, match.index)
+        });
+      }
+      
+      // Add citation
+      parts.push({
+        type: 'citation',
+        number: parseInt(match[1]),
+        content: match[0],
+        messageId: messageId
+      });
+      
+      lastIndex = match.index + match[0].length;
+    }
+
+    // Add remaining text
+    if (lastIndex < content.length) {
+      parts.push({
+        type: 'text',
+        content: content.slice(lastIndex)
+      });
+    }
+
+    return parts.length > 0 ? parts : [{ type: 'text', content }];
+  };
+
+  // Render message with citations
+  const renderMessage = (message) => {
+    const parts = parseMessageContent(message.content, message.id);
+    
+    return (
+      <div className="message-content">
+        {parts.map((part, index) => {
+          if (part.type === 'citation') {
+            const citation = message.citations?.find(c => c.id === part.number);
+            return (
+              <span
+                key={index}
+                className="inline-citation"
+                onClick={() => citation && handleCitationClick(citation)}
+                title={citation?.file_name || `Citation ${part.number}`}
+              >
+                {part.content}
+              </span>
+            );
+          }
+          
+          // Format text with markdown-like styling
+          let formattedContent = part.content;
+          
+          // Bold text
+          formattedContent = formattedContent.replace(
+            /\*\*(.*?)\*\*/g,
+            '<strong>$1</strong>'
+          );
+          
+          // Italic text
+          formattedContent = formattedContent.replace(
+            /\*(.*?)\*/g,
+            '<em>$1</em>'
+          );
+          
+          // Code blocks
+          formattedContent = formattedContent.replace(
+            /`(.*?)`/g,
+            '<code>$1</code>'
+          );
+          
+          // Line breaks
+          formattedContent = formattedContent.replace(/\n/g, '<br/>');
+          
+          return (
+            <span 
+              key={index} 
+              dangerouslySetInnerHTML={{ __html: formattedContent }}
+            />
+          );
+        })}
+      </div>
+    );
+  };
+
+  return (
+    <div className="general-chat-view">
+      <ChatHistorySidebar
+        sessions={sessions}
+        currentSession={currentSession}
+        onSelectSession={handleSelectSession}
+        onNewChat={handleNewChat}
+        onDeleteSession={deleteSession}
+        onRenameSession={renameSession}
+        mode="general"
+      />
+
+      <div className="chat-main-panel">
+        {currentSession && (
+          <div className="chat-panel-header">
+            <div className="chat-title">{currentSession.title}</div>
+            <ChatExportMenu
+              sessionId={currentSession.id}
+              sessionTitle={currentSession.title}
+              messages={messages}
+              citations={selectedCitations}
+            />
+          </div>
+        )}
+        <div className="chat-messages">
+          {!currentSession && !messages.length ? (
+            <div className="chat-welcome">
+              <h2>Welcome to General Chat</h2>
+              <p>Ask questions across your entire knowledge base</p>
+              <p>Start by typing a question below or selecting a previous conversation</p>
+            </div>
+          ) : (
+            <>
+              {messages.map((message) => (
+                <div
+                  key={message.id}
+                  className={`chat-message ${message.sender}`}
+                >
+                  <div className="message-header">
+                    <span className="message-sender">
+                      {message.sender === 'user' ? 'You' : 'Assistant'}
+                    </span>
+                    <span className="message-time">
+                      {new Date(message.timestamp).toLocaleTimeString()}
+                    </span>
+                  </div>
+                  {renderMessage(message)}
+                  {message.citations && message.citations.length > 0 && (
+                    <div className="message-citations">
+                      <div className="citations-header">
+                        Sources ({message.citations.length})
+                      </div>
+                      {message.citations.map((citation) => (
+                        <div
+                          key={citation.id}
+                          className="citation-item"
+                          onClick={() => handleCitationClick(citation)}
+                        >
+                          <span className="citation-number">[{citation.id}]</span>
+                          <span className="citation-file">{citation.file_name}</span>
+                          {expandedCitations.has(`${message.id}-${citation.id}`) && (
+                            <div className="citation-content">
+                              {citation.chunk_content}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              
+              {isLoading && (
+                <div className="chat-message assistant loading">
+                  <div className="message-header">
+                    <span className="message-sender">Assistant</span>
+                    <span className="message-time">
+                      {new Date().toLocaleTimeString()}
+                    </span>
+                  </div>
+                  <div className="typing-indicator">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                  </div>
+                </div>
+              )}
+              
+              <div ref={messagesEndRef} />
+            </>
+          )}
+        </div>
+
+        <div className="chat-input-container">
+          {error && (
+            <div className="chat-error">
+              {error}
+              <button onClick={() => setError(null)}>×</button>
+            </div>
+          )}
+          
+          <div className="chat-input-wrapper">
+            <textarea
+              ref={inputRef}
+              className="chat-input"
+              value={inputValue}
+              onChange={(e) => {
+                setInputValue(e.target.value);
+                setIsTyping(true);
+              }}
+              onKeyPress={handleKeyPress}
+              placeholder="Ask a question..."
+              disabled={isLoading}
+              rows={3}
+            />
+            <button
+              className="chat-send-button"
+              onClick={handleSendMessage}
+              disabled={!inputValue.trim() || isLoading}
+            >
+              {isLoading ? (
+                <div className="loading-spinner">
+                  <div className="spinner"></div>
+                </div>
+              ) : (
+                'Send'
+              )}
+            </button>
+          </div>
+          
+          {isTyping && inputValue.trim() && (
+            <div className="typing-hint">Press Enter to send, Shift+Enter for new line</div>
+          )}
+        </div>
+      </div>
+
+      <GeneralCitationPanel
+        citations={selectedCitations}
+        onCitationClick={handleCitationClick}
+        onToggleExpand={toggleCitationExpansion}
+        expandedCitations={expandedCitations}
+      />
+
+      {/* File Preview Window */}
+      {windowPreviewFile && (
+        <FilePreviewWindow
+          file={windowPreviewFile}
+          getFilePreview={getFilePreview}
+        />
+      )}
+      
+      {/* File Preview Modal (fallback) */}
+      {previewFile && (
+        <FilePreviewModal
+          file={previewFile}
+          onClose={() => setPreviewFile(null)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default GeneralChatView;

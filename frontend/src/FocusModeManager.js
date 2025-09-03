@@ -26,7 +26,7 @@ const FocusModeManager = ({
       loadFocusHistory();
       loadFocusStatistics();
     }
-  }, [isOpen, currentUser]);
+  }, [isOpen, currentUser, chatSessions]);
 
   const loadFocusTemplates = async () => {
     try {
@@ -44,15 +44,31 @@ const FocusModeManager = ({
 
   const loadFocusHistory = async () => {
     try {
-      const response = await fetch('http://localhost:8000/focus-history', {
-        credentials: 'include'
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setFocusHistory(data.history || []);
+      // First try to use local chat sessions if available
+      if (chatSessions && chatSessions.length > 0) {
+        const focusSessions = chatSessions.filter(session => 
+          session.is_focus_mode || (session.focus_files && session.focus_files.length > 0)
+        );
+        setFocusHistory(focusSessions);
+      } else {
+        // Fallback to API call
+        const response = await fetch('http://localhost:8000/focus-history', {
+          credentials: 'include'
+        });
+        if (response.ok) {
+          const data = await response.json();
+          setFocusHistory(data.history || []);
+        }
       }
     } catch (error) {
       console.error('Error loading focus history:', error);
+      // Use local chat sessions as fallback
+      if (chatSessions) {
+        const focusSessions = chatSessions.filter(session => 
+          session.is_focus_mode || (session.focus_files && session.focus_files.length > 0)
+        );
+        setFocusHistory(focusSessions);
+      }
     }
   };
 

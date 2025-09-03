@@ -34,8 +34,13 @@ def ingest_file_task(file_path: str, user_email: str):
         ingest_file(file_path, user_email) # Pass user_email
     finally:
         if os.path.exists(file_path) and "temp_files" in file_path:
-            os.remove(file_path)
-            print(f"Celery worker: Deleted temporary file {file_path}")
+            try:
+                os.remove(file_path)
+                print(f"Celery worker: Deleted temporary file {file_path}")
+            except PermissionError:
+                print(f"Celery worker: Warning - could not delete {file_path}, file may still be in use")
+            except Exception as e:
+                print(f"Celery worker: Error deleting file: {e}")
             
     return {"status": "success", "processed_file": file_path}
 
@@ -182,8 +187,11 @@ def sync_selection_task(self, user_email: str, selected_file_ids: list, selected
         total_weight = sum(task['weight'] for task in tasks_to_run)
         total_tasks = len(tasks_to_run)
         
-        # Initialize progress tracking for concurrent execution
+        # Initialize progress tracking for concurrent execution - this will clear any old progress data
         progress_tracker.init_sync(user_email, total_tasks, total_weight)
+        
+        # Clear any stale progress messages by publishing a fresh start message
+        publish_progress(user_email, 0, "", is_done=False, event="clear_progress")
         
         print(f"Starting sync for user {user_email}: {total_tasks} tasks, total weight: {total_weight}")
         publish_progress(user_email, 0, f"Starting sync for {total_tasks} items (text files prioritized)...", is_done=False)

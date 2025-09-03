@@ -3,7 +3,7 @@ import './ChatExport.css';
 
 const ChatExport = ({ isOpen, onClose, chatData, chatSessions }) => {
   const [exportOptions, setExportOptions] = useState({
-    format: 'pdf',
+    format: 'html',  // HTML format works best and can be printed to PDF
     includeCitations: true,
     includeTimestamps: true,
     includeFocusFiles: true,
@@ -34,13 +34,10 @@ const ChatExport = ({ isOpen, onClose, chatData, chatSessions }) => {
       console.error('Error fetching export formats:', error);
       // Fallback formats
       setAvailableFormats([
-        { id: 'json', name: 'JSON', description: 'Machine-readable format' },
-        { id: 'markdown', name: 'Markdown', description: 'Plain text with formatting' },
-        { id: 'html', name: 'HTML', description: 'Web page format' },
-        { id: 'pdf', name: 'PDF', description: 'Document format' },
-        { id: 'docx', name: 'Word', description: 'Microsoft Word' },
-        { id: 'csv', name: 'CSV', description: 'Spreadsheet data' },
-        { id: 'excel', name: 'Excel', description: 'Microsoft Excel' }
+        { id: 'json', name: 'JSON', description: 'Machine-readable format', extension: '.json' },
+        { id: 'markdown', name: 'Markdown', description: 'Plain text with formatting', extension: '.md' },
+        { id: 'html', name: 'HTML', description: 'Web page format (Print to PDF)', extension: '.html' },
+        { id: 'csv', name: 'CSV', description: 'Spreadsheet data', extension: '.csv' }
       ]);
     }
   };
@@ -88,7 +85,7 @@ const ChatExport = ({ isOpen, onClose, chatData, chatSessions }) => {
 
   const exportSingleChat = async (chatId, format) => {
     try {
-      const response = await fetch(`http://localhost:8000/chats/${chatId}/export`, {
+      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${chatId}/export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

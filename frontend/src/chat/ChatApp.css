@@ -1,0 +1,104 @@
+.chat-app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: #0d1117;
+}
+
+.chat-app-header {
+  background: #161b22;
+  border-bottom: 1px solid #30363d;
+  padding: 0;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+}
+
+.chat-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 2px solid #30363d;
+}
+
+.chat-tab {
+  flex: 1;
+  max-width: 200px;
+  padding: 16px 24px;
+  background: transparent;
+  border: none;
+  border-bottom: 3px solid transparent;
+  color: #8b949e;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+  top: 2px;
+}
+
+.chat-tab:hover:not(:disabled) {
+  background: rgba(139, 148, 158, 0.1);
+  color: #c9d1d9;
+}
+
+.chat-tab.active {
+  color: #58a6ff;
+  border-bottom-color: #58a6ff;
+  background: #0d1117;
+}
+
+.chat-tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.tab-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.chat-app-info {
+  padding: 12px 24px;
+  background: #161b22;
+  border-top: 1px solid #30363d;
+}
+
+.info-text {
+  font-size: 13px;
+  color: #8b949e;
+  font-style: italic;
+}
+
+.chat-app-content {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Loading overlay */
+.chat-loading-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(13, 17, 23, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.chat-loading-spinner {
+  width: 48px;
+  height: 48px;
+  border: 4px solid #30363d;
+  border-top-color: #58a6ff;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}

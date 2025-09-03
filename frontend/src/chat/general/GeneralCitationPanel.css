@@ -1,0 +1,357 @@
+/* General Citation Panel - Dark Theme */
+.citation-panel {
+  width: 380px;
+  min-width: 320px;
+  max-width: 450px;
+  height: 100%;
+  background: #0d1117;
+  border-left: 1px solid #30363d;
+  display: flex;
+  flex-direction: column;
+  color: #c9d1d9;
+  flex-shrink: 0;
+}
+
+/* Panel Header */
+.citation-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid #30363d;
+  background: #161b22;
+}
+
+.citation-panel-header h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #f0f6fc;
+}
+
+.citation-panel-header svg {
+  color: #58a6ff;
+}
+
+.citation-count {
+  font-size: 12px;
+  color: #8b949e;
+  background: #21262d;
+  padding: 4px 8px;
+  border-radius: 12px;
+  font-weight: 500;
+}
+
+/* Panel Tools */
+.citation-panel-tools {
+  padding: 12px 16px;
+  border-bottom: 1px solid #30363d;
+  background: #0d1117;
+}
+
+.citation-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  transition: border-color 0.2s ease;
+}
+
+.citation-search:focus-within {
+  border-color: #58a6ff;
+}
+
+.citation-search svg {
+  width: 16px;
+  height: 16px;
+  color: #8b949e;
+}
+
+.citation-search input {
+  flex: 1;
+  background: none;
+  border: none;
+  outline: none;
+  color: #c9d1d9;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.citation-search input::placeholder {
+  color: #484f58;
+}
+
+/* Panel Content */
+.citation-panel-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.citation-panel-content::-webkit-scrollbar {
+  width: 8px;
+}
+
+.citation-panel-content::-webkit-scrollbar-track {
+  background: #161b22;
+  border-radius: 4px;
+}
+
+.citation-panel-content::-webkit-scrollbar-thumb {
+  background: #30363d;
+  border-radius: 4px;
+}
+
+.citation-panel-content::-webkit-scrollbar-thumb:hover {
+  background: #484f58;
+}
+
+/* Citation List */
+.citation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Citation Card */
+.citation-card {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  overflow: hidden;
+  transition: all 0.2s ease;
+}
+
+.citation-card:hover {
+  border-color: #58a6ff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.citation-card.expanded {
+  border-color: #58a6ff;
+}
+
+/* Citation Header */
+.citation-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.citation-header:hover {
+  background: #1c2128;
+}
+
+.citation-number {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  background: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #58a6ff;
+}
+
+.citation-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.citation-filename {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #f0f6fc;
+  word-break: break-word;
+}
+
+.citation-filename svg {
+  width: 14px;
+  height: 14px;
+  color: #8b949e;
+  flex-shrink: 0;
+}
+
+.citation-score {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.score-value {
+  font-size: 11px;
+  font-weight: 600;
+  color: #3fb950;
+  background: rgba(63, 185, 80, 0.1);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+/* Citation Content */
+.citation-content {
+  padding: 0 12px 12px 12px;
+}
+
+.citation-text {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #8b949e;
+  background: #0d1117;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid #21262d;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.citation-expand-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 4px 8px;
+  background: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  color: #58a6ff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.citation-expand-btn:hover {
+  background: #30363d;
+  transform: translateY(-1px);
+}
+
+.citation-expand-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Citation Actions */
+.citation-actions {
+  display: flex;
+  gap: 8px;
+  padding: 0 12px 12px 12px;
+}
+
+.citation-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #8b949e;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.citation-action-btn:hover {
+  background: #30363d;
+  color: #f0f6fc;
+  transform: translateY(-1px);
+}
+
+.citation-action-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Empty State */
+.citation-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 20px;
+  text-align: center;
+}
+
+.citation-empty svg {
+  width: 48px;
+  height: 48px;
+  color: #30363d;
+  margin-bottom: 16px;
+}
+
+.citation-empty p {
+  margin: 0 0 8px 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: #8b949e;
+}
+
+.citation-empty span {
+  font-size: 12px;
+  color: #484f58;
+}
+
+/* Panel Footer */
+.citation-panel-footer {
+  display: flex;
+  gap: 8px;
+  padding: 16px;
+  border-top: 1px solid #30363d;
+  background: #161b22;
+}
+
+.citation-panel-footer .citation-action-btn {
+  flex: 1;
+  justify-content: center;
+}
+
+/* Responsive Design */
+@media (max-width: 1200px) {
+  .citation-panel {
+    width: 300px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .citation-panel {
+    position: fixed;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 350px;
+    transform: translateX(100%);
+    transition: transform 0.3s ease;
+    z-index: 100;
+    box-shadow: -4px 0 12px rgba(0, 0, 0, 0.3);
+  }
+  
+  .citation-panel.visible {
+    transform: translateX(0);
+  }
+}
+
+@media (max-width: 768px) {
+  .citation-panel {
+    width: 100%;
+  }
+}

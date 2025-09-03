@@ -163,28 +163,33 @@ class ExportService:
     ) -> bytes:
         """Export chat sessions to PDF format"""
         
-        # Generate HTML first
-        html_content = ExportService.export_to_html(chat_sessions, include_styling=True)
-        
-        # Configure PDF options
-        options = {
-            'page-size': 'A4',
-            'margin-top': '20mm',
-            'margin-right': '15mm',
-            'margin-bottom': '20mm',
-            'margin-left': '15mm',
-            'encoding': "UTF-8",
-            'no-outline': None,
-            'enable-local-file-access': None
-        }
-        
-        # Generate PDF
-        if output_path:
-            pdfkit.from_string(html_content, output_path, options=options)
-            with open(output_path, 'rb') as f:
-                return f.read()
-        else:
-            return pdfkit.from_string(html_content, False, options=options)
+        try:
+            # Generate HTML first
+            html_content = ExportService.export_to_html(chat_sessions, include_styling=True)
+            
+            # Configure PDF options
+            options = {
+                'page-size': 'A4',
+                'margin-top': '20mm',
+                'margin-right': '15mm',
+                'margin-bottom': '20mm',
+                'margin-left': '15mm',
+                'encoding': "UTF-8",
+                'no-outline': None,
+                'enable-local-file-access': None
+            }
+            
+            # Generate PDF
+            if output_path:
+                pdfkit.from_string(html_content, output_path, options=options)
+                with open(output_path, 'rb') as f:
+                    return f.read()
+            else:
+                return pdfkit.from_string(html_content, False, options=options)
+        except Exception as e:
+            # Fallback to HTML if PDF generation fails
+            print(f"PDF generation failed: {e}. Returning HTML as fallback.")
+            return ExportService.export_to_html(chat_sessions, include_styling=True).encode('utf-8')
     
     @staticmethod
     def export_to_docx(

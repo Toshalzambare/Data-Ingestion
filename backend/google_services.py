@@ -330,8 +330,14 @@ def download_google_drive_file(service, file_id, file_name):
     while not done:
         status, done = downloader.next_chunk()
         print(f"Download {temp_filename}: {int(status.progress() * 100)}%.")
+    
+    # Write file and ensure it's properly closed
     with open(temp_file_path, "wb") as f:
         f.write(fh.getvalue())
+    
+    # Close the BytesIO buffer to free memory
+    fh.close()
+    
     return temp_file_path
 
 
@@ -447,8 +453,21 @@ def ingest_single_drive_file(user_email: str, google_file_id: str, start_weight:
             
     finally:
         if temp_path and os.path.exists(temp_path):
-            os.remove(temp_path)
-            print(f"--- Cleaned up temporary file: {os.path.basename(temp_path)} ---")
+            try:
+                os.remove(temp_path)
+                print(f"--- Cleaned up temporary file: {os.path.basename(temp_path)} ---")
+            except PermissionError as e:
+                print(f"--- Warning: Could not delete temp file {os.path.basename(temp_path)}: {e} ---")
+                # Try again after a short delay
+                import time
+                time.sleep(0.5)
+                try:
+                    os.remove(temp_path)
+                    print(f"--- Successfully deleted on retry: {os.path.basename(temp_path)} ---")
+                except:
+                    print(f"--- File will be cleaned up later: {os.path.basename(temp_path)} ---")
+            except Exception as e:
+                print(f"--- Error deleting temp file: {e} ---")
         db.close()
 
 def _get_credentials_for_user(user_email: str) -> Credentials | None:

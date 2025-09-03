@@ -65,15 +65,18 @@ class ChatSession(Base):
     title = Column(String, nullable=False, default="New Conversation")
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
-    is_focus_mode = Column(Boolean, default=False, nullable=False)
-    focus_files = Column(JSON, nullable=True)  # Store active files as JSON array
+    mode = Column(String, default="general", nullable=False)  # 'general' or 'research'
     is_pinned = Column(Boolean, default=False, nullable=False)
     tags = Column(JSON, nullable=True)  # Store tags as JSON array
     
-    # Relationship to messages (for cascade delete)
+    # Deprecated fields (kept for backward compatibility during migration)
+    is_focus_mode = Column(Boolean, default=False, nullable=False)
+    focus_files = Column(JSON, nullable=True)
+    
+    # Relationships
     messages = relationship("ChatMessage", back_populates="session", cascade="all, delete-orphan")
-    # Relationship to share links
     share_links = relationship("ShareLink", back_populates="chat_session", cascade="all, delete-orphan")
+    focus_sessions = relationship("FocusSession", back_populates="chat_session", cascade="all, delete-orphan")
 
 
 class ChatMessage(Base):
@@ -82,13 +85,15 @@ class ChatMessage(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     session_id = Column(Integer, ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True, nullable=False)
+    focus_session_id = Column(Integer, ForeignKey("focus_sessions.id", ondelete="SET NULL"), index=True, nullable=True)
     content = Column(Text, nullable=False)
     sender = Column(String, nullable=False)  # 'user' or 'assistant'
     timestamp = Column(DateTime, server_default=func.now(), nullable=False)
-    message_type = Column(String, default="text", nullable=False)  # 'text', 'query', 'response'
+    message_type = Column(String, default="text", nullable=False)  # 'text', 'query', 'response', 'file_search'
     
     # Relationships
     session = relationship("ChatSession", back_populates="messages")
+    focus_session = relationship("FocusSession", back_populates="messages")
     citations = relationship("ChatCitation", back_populates="message", cascade="all, delete-orphan")
 
 
@@ -102,9 +107,28 @@ class ChatCitation(Base):
     source_url = Column(String, nullable=True)  # Optional URL for web sources
     chunk_content = Column(Text, nullable=True)  # Preview of the source content
     file_id = Column(String, nullable=True)  # Google Drive file ID or other identifier
+    highlight_start = Column(Integer, nullable=True)  # Character position for highlighting
+    highlight_end = Column(Integer, nullable=True)  # Character position for highlighting
     
     # Relationship
     message = relationship("ChatMessage", back_populates="citations")
+
+
+class FocusSession(Base):
+    """Focus sessions within research mode chats."""
+    __tablename__ = "focus_sessions"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    chat_session_id = Column(Integer, ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True, nullable=False)
+    name = Column(String, nullable=False)
+    focus_files = Column(JSON, nullable=False)  # Array of {file_id, file_name, file_type} objects
+    state = Column(String, default="active", nullable=False)  # 'active', 'closed'
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    closed_at = Column(DateTime, nullable=True)
+    
+    # Relationships
+    chat_session = relationship("ChatSession", back_populates="focus_sessions")
+    messages = relationship("ChatMessage", back_populates="focus_session")
 
 
 class SharedChat(Base):

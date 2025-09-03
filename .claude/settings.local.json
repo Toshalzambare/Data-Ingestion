@@ -16,7 +16,15 @@
       "Bash(cd:*)",
       "Bash(dir:*)",
       "Bash(findstr:*)",
-      "mcp__ide__getDiagnostics"
+      "mcp__ide__getDiagnostics",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(grep:*)",
+      "Bash(taskkill:*)",
+      "Bash(set PORT=3001)",
+      "Bash(sed:*)",
+      "Bash(uvicorn:*)",
+      "Bash(PORT=3001 npm start)"
     ],
     "deny": [],
     "ask": []

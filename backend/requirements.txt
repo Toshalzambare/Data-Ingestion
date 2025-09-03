@@ -105,5 +105,5 @@ opencv-python-headless
 
 # Utilities
 python-dotenv
-passlib
+passlib[bcrypt]
 pdfkit
