@@ -1,22 +1,22 @@
-/* Focus Citation Panel Styles */
+/* Focus Citation Panel Styles - Dark Theme */
 .focus-citation-panel {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: #ffffff;
-  border-left: 1px solid #e0e0e0;
+  background: #0d1117;
   overflow: hidden;
+  width: 100%;
 }
 
 /* Panel Header */
 .focus-citation-panel .panel-header {
   padding: 16px;
-  border-bottom: 1px solid #e0e0e0;
-  background: #f8f9fa;
+  border-bottom: 1px solid #30363d;
+  background: #161b22;
 }
 
 .focus-citation-panel .panel-header.focus-mode {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #1f6feb 0%, #8957e5 100%);
   color: white;
 }
 
@@ -75,7 +75,7 @@
 /* Panel Tools */
 .focus-citation-panel .panel-tools {
   padding: 12px 16px;
-  border-bottom: 1px solid #e0e0e0;
+  border-bottom: 1px solid #30363d;
 }
 
 .focus-citation-panel .citation-search {
@@ -87,23 +87,25 @@
 .focus-citation-panel .citation-search svg {
   position: absolute;
   left: 12px;
-  color: #6b7280;
+  color: #8b949e;
   pointer-events: none;
 }
 
 .focus-citation-panel .citation-search input {
   width: 100%;
   padding: 8px 12px 8px 36px;
-  border: 1px solid #e0e0e0;
+  border: 1px solid #30363d;
   border-radius: 6px;
   font-size: 14px;
   outline: none;
   transition: all 0.2s ease;
+  background: #0d1117;
+  color: #c9d1d9;
 }
 
 .focus-citation-panel .citation-search input:focus {
-  border-color: #667eea;
-  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+  border-color: #58a6ff;
+  box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.1);
 }
 
 /* Panel Content */
@@ -121,26 +123,28 @@
 
 /* Citation Card */
 .focus-citation-panel .citation-card {
-  background: #ffffff;
-  border: 1px solid #e0e0e0;
+  background: #161b22;
+  border: 1px solid #30363d;
   border-radius: 8px;
   padding: 12px;
   transition: all 0.2s ease;
   cursor: pointer;
+  overflow: hidden;
 }
 
 .focus-citation-panel .citation-card.focus-citation {
-  border-left: 3px solid #667eea;
+  border-left: 3px solid #8957e5;
 }
 
 .focus-citation-panel .citation-card:hover {
-  border-color: #667eea;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border-color: #8957e5;
+  box-shadow: 0 2px 8px rgba(137, 87, 229, 0.15);
   transform: translateY(-1px);
+  background: #1c2128;
 }
 
 .focus-citation-panel .citation-card.expanded {
-  background: #f8f9fa;
+  background: #1c2128;
 }
 
 .focus-citation-panel .citation-header {
@@ -151,7 +155,7 @@
 }
 
 .focus-citation-panel .citation-number {
-  background: #667eea;
+  background: linear-gradient(135deg, #1f6feb 0%, #8957e5 100%);
   color: white;
   padding: 2px 6px;
   border-radius: 4px;
@@ -172,23 +176,33 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
-  color: #1f2937;
+  color: #c9d1d9;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.focus-citation-panel .citation-filename span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
 }
 
 .focus-citation-panel .citation-filename svg {
-  color: #6b7280;
+  color: #8b949e;
   flex-shrink: 0;
 }
 
 .focus-citation-panel .citation-score {
-  background: #f3f4f6;
+  background: rgba(57, 211, 83, 0.1);
   padding: 2px 8px;
   border-radius: 12px;
   font-size: 12px;
-  color: #4b5563;
+  color: #39d353;
   font-weight: 500;
+  border: 1px solid rgba(57, 211, 83, 0.3);
 }
 
 /* Citation Content */
@@ -200,14 +214,14 @@
 .focus-citation-panel .citation-text {
   font-size: 13px;
   line-height: 1.6;
-  color: #4b5563;
+  color: #8b949e;
   word-wrap: break-word;
 }
 
 .focus-citation-panel .citation-expand-btn {
   background: none;
   border: none;
-  color: #667eea;
+  color: #58a6ff;
   font-size: 12px;
   cursor: pointer;
   padding: 4px 0;
@@ -219,7 +233,7 @@
 }
 
 .focus-citation-panel .citation-expand-btn:hover {
-  color: #764ba2;
+  color: #8957e5;
   transform: translateX(2px);
 }
 
@@ -231,8 +245,8 @@
 }
 
 .focus-citation-panel .citation-action-btn {
-  background: #f3f4f6;
-  border: 1px solid #e5e7eb;
+  background: #21262d;
+  border: 1px solid #30363d;
   padding: 6px 10px;
   border-radius: 4px;
   font-size: 12px;
@@ -241,12 +255,14 @@
   align-items: center;
   gap: 4px;
   transition: all 0.2s ease;
+  color: #c9d1d9;
 }
 
 .focus-citation-panel .citation-action-btn:hover {
-  background: #e5e7eb;
-  border-color: #d1d5db;
+  background: #30363d;
+  border-color: #58a6ff;
   transform: translateY(-1px);
+  color: #58a6ff;
 }
 
 /* Empty State */
@@ -257,11 +273,11 @@
   justify-content: center;
   padding: 48px 24px;
   text-align: center;
-  color: #6b7280;
+  color: #8b949e;
 }
 
 .focus-citation-panel .empty-state svg {
-  color: #d1d5db;
+  color: #484f58;
   margin-bottom: 16px;
 }
 
@@ -269,34 +285,35 @@
   margin: 0 0 4px 0;
   font-size: 16px;
   font-weight: 500;
-  color: #4b5563;
+  color: #c9d1d9;
 }
 
 .focus-citation-panel .empty-state span {
   font-size: 14px;
-  color: #9ca3af;
+  color: #8b949e;
 }
 
 /* Panel Footer */
 .focus-citation-panel .panel-footer {
   padding: 12px 16px;
-  border-top: 1px solid #e0e0e0;
-  background: #f8f9fa;
+  border-top: 1px solid #30363d;
+  background: #161b22;
 }
 
 .focus-citation-panel .panel-footer .citation-action-btn {
   width: 100%;
   justify-content: center;
-  background: white;
-  border: 1px solid #e0e0e0;
+  background: #21262d;
+  border: 1px solid #30363d;
   padding: 8px 16px;
   font-weight: 500;
+  color: #c9d1d9;
 }
 
 .focus-citation-panel .panel-footer .citation-action-btn:hover {
-  background: #f3f4f6;
-  border-color: #667eea;
-  color: #667eea;
+  background: #30363d;
+  border-color: #58a6ff;
+  color: #58a6ff;
 }
 
 /* Scrollbar Styling */
@@ -305,16 +322,17 @@
 }
 
 .focus-citation-panel .panel-content::-webkit-scrollbar-track {
-  background: #f3f4f6;
+  background: #161b22;
+  border-radius: 3px;
 }
 
 .focus-citation-panel .panel-content::-webkit-scrollbar-thumb {
-  background: #d1d5db;
+  background: #30363d;
   border-radius: 3px;
 }
 
 .focus-citation-panel .panel-content::-webkit-scrollbar-thumb:hover {
-  background: #9ca3af;
+  background: #484f58;
 }
 
 /* Animation */
@@ -333,32 +351,7 @@
   animation: slideIn 0.3s ease-out;
 }
 
-/* Dark Mode Support (optional) */
-@media (prefers-color-scheme: dark) {
-  .focus-citation-panel {
-    background: #1f2937;
-    border-left-color: #374151;
-  }
-  
-  .focus-citation-panel .panel-header {
-    background: #111827;
-    border-bottom-color: #374151;
-  }
-  
-  .focus-citation-panel .citation-card {
-    background: #1f2937;
-    border-color: #374151;
-  }
-  
-  .focus-citation-panel .citation-card:hover {
-    background: #111827;
-  }
-  
-  .focus-citation-panel .citation-filename {
-    color: #f3f4f6;
-  }
-  
-  .focus-citation-panel .citation-text {
-    color: #d1d5db;
-  }
+/* Animation for smooth entry */
+.focus-citation-panel {
+  animation: slideIn 0.3s ease-out;
 }

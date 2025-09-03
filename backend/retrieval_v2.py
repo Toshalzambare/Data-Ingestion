@@ -1,6 +1,7 @@
 # In backend/retrieval_v2.py
 
 import json
+import hashlib
 import numpy as np
 from typing import List, Dict, Optional, Any
 from llm_services import get_ollama_response
@@ -161,7 +162,12 @@ def llm_powered_file_search(
         
         for result in search_results:
             file_name = result.payload['metadata']['file_name']
-            file_id = result.payload['metadata'].get('file_id', '')
+            # Get file_id which should always be present now
+            file_id = result.payload['metadata'].get('file_id')
+            # If file_id is missing (old data), generate it the same way
+            if not file_id:
+                user_email = result.payload['metadata']['user_email']
+                file_id = hashlib.sha256(f"{user_email}:{file_name}".encode()).hexdigest()[:16]
             
             if file_name not in file_scores:
                 file_scores[file_name] = {
@@ -213,31 +219,67 @@ def llm_powered_file_search(
             final_scores.sort(key=lambda x: x['score'], reverse=True)
             top_files = final_scores[:limit]
             
-            # Step 8: Generate file descriptions using LLM
-            enriched_files = []
-            for file_data in top_files:
-                summary_prompt = f"""
-                Based on these excerpts from the file "{file_data['file_name']}":
+            # Step 8: Generate file descriptions using ONE LLM call for ALL files
+            if top_files:
+                # Build a single prompt for all files
+                batch_prompt = f"""
+                User searched for: "{query}"
                 
-                {chr(10).join([chunk['content'][:500] for chunk in file_data['chunks'][:3]])}
+                Analyze why each of these files is relevant. For EACH file, write a 2-3 sentence description.
+                Return ONLY a JSON object with descriptions for each file.
                 
-                In relation to the user's search: "{query}"
-                
-                Write a 2-3 sentence description explaining:
-                1. What this file contains
-                2. Why it's relevant to the user's search
-                Be specific and factual based only on the content shown.
+                Files to analyze:
                 """
                 
-                description = get_ollama_response(summary_prompt)
+                file_contexts = {}
+                for i, file_data in enumerate(top_files, 1):
+                    file_contexts[file_data['file_name']] = {
+                        'chunks': file_data['chunks'][:2],  # Use top 2 chunks
+                        'score': file_data['score'],
+                        'file_id': file_data['file_id']
+                    }
+                    batch_prompt += f"\n\nFile {i}: {file_data['file_name']}"
+                    batch_prompt += f"\nRelevance Score: {round(file_data['score'], 2)}"
+                    batch_prompt += f"\nContent Preview:\n"
+                    batch_prompt += "\n".join([chunk['content'][:300] for chunk in file_data['chunks'][:2]])
                 
-                enriched_files.append({
-                    'file_name': file_data['file_name'],
-                    'file_id': file_data['file_id'],
-                    'relevance_score': round(file_data['score'], 3),
-                    'description': description,
-                    'preview_chunks': file_data['chunks']
-                })
+                batch_prompt += """
+                
+                Return a JSON object like this:
+                {
+                    "file_name_1": "description of why this file is relevant",
+                    "file_name_2": "description of why this file is relevant",
+                    ...
+                }
+                
+                Return ONLY the JSON, no other text.
+                """
+                
+                # Single LLM call for all files
+                descriptions_response = get_ollama_response(batch_prompt)
+                
+                # Parse the response
+                try:
+                    descriptions = json.loads(descriptions_response)
+                except:
+                    # Fallback if JSON parsing fails
+                    descriptions = {}
+                    for file_data in top_files:
+                        descriptions[file_data['file_name']] = f"This file contains relevant information based on your search for '{query}'. Relevance score: {round(file_data['score'], 2)}"
+                
+                # Build enriched files list
+                enriched_files = []
+                for file_data in top_files:
+                    enriched_files.append({
+                        'file_name': file_data['file_name'],
+                        'file_id': file_data['file_id'],
+                        'relevance_score': round(file_data['score'], 3),
+                        'description': descriptions.get(file_data['file_name'], 
+                                                       f"Relevant to your search with score {round(file_data['score'], 2)}"),
+                        'preview_chunks': file_data['chunks']
+                    })
+            else:
+                enriched_files = []
             
             return {
                 "status": "success",
@@ -339,7 +381,7 @@ def answer_general_knowledge_base(
             citations.append({
                 'id': i + 1,
                 'file_name': file_name,
-                'file_id': result.payload['metadata'].get('file_id', ''),
+                'file_id': result.payload['metadata'].get('file_id', result.payload['metadata'].get('google_file_id', '')),
                 'chunk_content': content,
                 'score': max(0.0, float(result.score))  # Ensure no negative scores
             })
@@ -500,7 +542,7 @@ def answer_from_focused_files(
                 citations.append({
                     'id': citation_id,
                     'file_name': file_name,
-                    'file_id': chunk.payload['metadata'].get('file_id', ''),
+                    'file_id': chunk.payload['metadata'].get('file_id', chunk.payload['metadata'].get('google_file_id', '')),
                     'chunk_content': content,
                     'score': score
                 })

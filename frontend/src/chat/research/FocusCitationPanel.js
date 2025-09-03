@@ -137,7 +137,7 @@ const FocusCitationPanel = ({
                           <path d="M2 2C2 1.44772 2.44772 1 3 1H8L12 5V12C12 12.5523 11.5523 13 11 13H3C2.44772 13 2 12.5523 2 12V2Z" stroke="currentColor"/>
                           <path d="M8 1V5H12" stroke="currentColor"/>
                         </svg>
-                        {citation.file_name}
+                        <span title={citation.file_name}>{citation.file_name}</span>
                       </div>
                       {citation.score && (
                         <div className="citation-score">
@@ -184,12 +184,18 @@ const FocusCitationPanel = ({
                     </button>
                     
                     <button
-                      className="citation-action-btn"
+                      className="citation-action-btn view-file-btn"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onCitationClick(citation);
+                        // Add the file_url for MinIO access
+                        const citationWithUrl = {
+                          ...citation,
+                          file_url: `http://localhost:9000/documents/${encodeURIComponent(citation.file_name || '')}`
+                        };
+                        // Pass citation with openInWindow flag for preview
+                        onCitationClick(citationWithUrl, true);
                       }}
-                      title="View full file"
+                      title="View full file with preview"
                     >
                       <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
                         <circle cx="7" cy="7" r="3" stroke="currentColor"/>

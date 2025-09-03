@@ -87,6 +87,7 @@ export const useChatState = (mode = 'general') => {
       const active = (data.focus_sessions || []).find(fs => fs.state === 'active');
       setActiveFocusSession(active || null);
       
+      // Return full data including search_results
       return data;
     } catch (err) {
       setError(err.message);
@@ -328,7 +329,7 @@ export const useChatState = (mode = 'general') => {
     }
   }, [currentSession]);
 
-  // Close focus session
+  // Close focus session (changes state to 'closed')
   const closeFocusSession = useCallback(async (focusId) => {
     try {
       const response = await fetch(
@@ -341,6 +342,7 @@ export const useChatState = (mode = 'general') => {
       
       if (!response.ok) throw new Error('Failed to close focus session');
       
+      // Change the state to 'closed' instead of removing it
       setFocusSessions(prev => prev.map(fs =>
         fs.id === focusId ? { ...fs, state: 'closed' } : fs
       ));
@@ -353,6 +355,34 @@ export const useChatState = (mode = 'general') => {
     } catch (err) {
       setError(err.message);
       console.error('Error closing focus session:', err);
+      return false;
+    }
+  }, [activeFocusSession]);
+  
+  // Delete focus session (removes it completely)
+  const deleteFocusSession = useCallback(async (focusId) => {
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/v2/chat/focus/${focusId}`,
+        {
+          method: 'DELETE',
+          credentials: 'include'
+        }
+      );
+      
+      if (!response.ok) throw new Error('Failed to delete focus session');
+      
+      // Remove the focus session from the list completely
+      setFocusSessions(prev => prev.filter(fs => fs.id !== focusId));
+      
+      if (activeFocusSession?.id === focusId) {
+        setActiveFocusSession(null);
+      }
+      
+      return true;
+    } catch (err) {
+      setError(err.message);
+      console.error('Error deleting focus session:', err);
       return false;
     }
   }, [activeFocusSession]);
@@ -479,6 +509,7 @@ export const useChatState = (mode = 'general') => {
     searchFiles,
     createFocusSession,
     closeFocusSession,
+    deleteFocusSession,
     reenterFocusSession,
     addFilesToFocusSession,
     getFilePreview,
@@ -486,6 +517,7 @@ export const useChatState = (mode = 'general') => {
     // Setters
     setCurrentSession,
     setMessages,
-    setError
+    setError,
+    setFocusSessions
   };
 };

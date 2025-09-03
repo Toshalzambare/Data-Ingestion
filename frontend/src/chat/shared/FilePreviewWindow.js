@@ -13,11 +13,26 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
       return div.innerHTML;
     }
 
-    const openPreviewWindow = (fileData) => {
+    const openPreviewWindow = async (fileData) => {
       console.log('Opening preview for:', fileData);
       
-      // For citations, we want to show ONLY the cited chunk, not the entire document
-      const contentToShow = fileData.chunk_content || fileData.preview_text || '';
+      let contentToShow = '';
+      let fullContent = '';
+      
+      // If we have a file URL (MinIO), fetch the full content
+      if (fileData.file_url) {
+        try {
+          // For now, show the chunk content with note about full file
+          contentToShow = fileData.chunk_content || fileData.preview_text || '';
+          fullContent = `Note: Full file available at MinIO. This preview shows the relevant excerpt used in the response.`;
+        } catch (err) {
+          console.error('Error fetching file:', err);
+          contentToShow = fileData.chunk_content || fileData.preview_text || '';
+        }
+      } else {
+        // For citations, show the cited chunk
+        contentToShow = fileData.chunk_content || fileData.preview_text || '';
+      }
       
       // Create HTML content for the new window
       const htmlContent = `
@@ -112,6 +127,7 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
               padding: 20px;
               border-radius: 6px;
               border: 1px solid #3e3e42;
+              position: relative;
             }
             
             .highlight {
@@ -181,6 +197,14 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
               </svg>
               Copy Text
             </button>
+            ${fileData.file_url ? `
+            <button class="btn btn-secondary" onclick="window.open('${fileData.file_url}', '_blank')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10 2H14V6M14 2L8 8M14 9V14H2V2H7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              Open Full File
+            </button>
+            ` : ''}
             <button class="btn" onclick="window.close()">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M6 18L18 6M6 6l12 12"/>
@@ -212,15 +236,17 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
           
           <div class="content-container">
             <div class="content-label">
-              📌 Cited Text Used in Response
+              📌 ${fileData.file_url ? 'Relevant Text Excerpt' : 'Cited Text Used in Response'}
             </div>
             <div class="content" id="content">
               <span class="highlight">${escapeHtml(contentToShow)}</span>
             </div>
             
             <div class="info-box">
-              <strong>ℹ️ Note:</strong> This shows only the specific text excerpt that was used to answer your question. 
-              The highlighted text is the exact passage referenced by the AI in its response.
+              <strong>ℹ️ Note:</strong> ${fileData.file_url 
+                ? 'This shows the relevant text excerpt. Click "Open Full File" to view the complete document in MinIO.'
+                : 'This shows only the specific text excerpt that was used to answer your question.'}
+              ${fullContent ? `<br/><br/>${fullContent}` : ''}
             </div>
           </div>
           
@@ -267,7 +293,7 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
       }
     };
 
-    // Just open with the citation chunk - no need to fetch full document
+    // Open preview window with citation/file data
     openPreviewWindow(file);
     
   }, [file]);

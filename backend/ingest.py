@@ -1,5 +1,6 @@
 import os
 import uuid
+import hashlib
 import tempfile
 import re
 from urllib.parse import urlparse, unquote
@@ -247,6 +248,16 @@ def store_text_vectors(docs, source_name, source_url, last_modified, user_email:
     if not chunked_docs: return
     vectors = text_embedder_model.encode([doc.page_content for doc in chunked_docs]).tolist()
     base_metadata = extracted_metadata or {}
+    
+    # Generate a unique file_id
+    # Use google_file_id if available, otherwise generate a deterministic ID
+    if google_file_id:
+        file_id = google_file_id
+    else:
+        # Generate a deterministic file ID based on user_email and file_name
+        # This ensures the same file for the same user always gets the same ID
+        file_id = hashlib.sha256(f"{user_email}:{source_name}".encode()).hexdigest()[:16]
+    
     payloads = [{
         "page_content": doc.page_content, 
         # Update the metadata payload creation
@@ -254,6 +265,7 @@ def store_text_vectors(docs, source_name, source_url, last_modified, user_email:
             "source": source_url, 
             "file_name": source_name,
             "google_file_id": google_file_id, 
+            "file_id": file_id,  # Always include a file_id
             "user_email": user_email,
             "chunk_id": i, 
             "content_type": "text", 
@@ -263,7 +275,7 @@ def store_text_vectors(docs, source_name, source_url, last_modified, user_email:
         }
     } for i, doc in enumerate(chunked_docs)]
     qdrant_client_instance.upsert(collection_name=TEXT_COLLECTION_NAME, points=rest.Batch(ids=[str(uuid.uuid4()) for _ in payloads], vectors=vectors, payloads=payloads), wait=True)
-    print(f"Stored {len(chunked_docs)} text vectors for {source_name}")
+    print(f"Stored {len(chunked_docs)} text vectors for {source_name} with file_id: {file_id}")
 
 def store_media_vectors(file_path, file_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None):
     file_ext = os.path.splitext(file_name.lower())[1]
@@ -286,21 +298,46 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
                 print(f"!!!!!! ERROR opening image {file_name}: {e} !!!!!!")
                 return
         if pil_image:
+            # Generate file_id same way as text vectors
+            file_id = google_file_id if google_file_id else hashlib.sha256(f"{user_email}:{file_name}".encode()).hexdigest()[:16]
+            
             vector = get_image_embedding(pil_image)
-            payload = {"metadata": {"source": source_url, "file_name": file_name,"google_file_id": google_file_id, "user_email": user_email, "content_type": "image", "last_modified": last_modified, "parent_email_id": parent_email_id}}
+            payload = {"metadata": {
+                "source": source_url, 
+                "file_name": file_name,
+                "google_file_id": google_file_id, 
+                "file_id": file_id,  # Always include file_id
+                "user_email": user_email, 
+                "content_type": "image", 
+                "last_modified": last_modified, 
+                "parent_email_id": parent_email_id
+            }}
             qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=[rest.PointStruct(id=str(uuid.uuid5(uuid.NAMESPACE_URL, file_name)), vector=vector, payload=payload)], wait=True)
-            print(f"Stored image vector for {file_name}")
+            print(f"Stored image vector for {file_name} with file_id: {file_id}")
 
     elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
+        # Generate file_id same way as text vectors
+        file_id = google_file_id if google_file_id else hashlib.sha256(f"{user_email}:{file_name}".encode()).hexdigest()[:16]
+        
         frames = extract_key_frames(file_path)
         points = []
         for frame_data in frames:
             vector = get_image_embedding(frame_data["image"])
-            payload = {"metadata": {"source": source_url, "file_name": file_name,"google_file_id": google_file_id, "user_email": user_email, "content_type": "video", "frame": frame_data["frame_number"], "last_modified": last_modified, "parent_email_id": parent_email_id}}
+            payload = {"metadata": {
+                "source": source_url, 
+                "file_name": file_name,
+                "google_file_id": google_file_id, 
+                "file_id": file_id,  # Always include file_id
+                "user_email": user_email, 
+                "content_type": "video", 
+                "frame": frame_data["frame_number"], 
+                "last_modified": last_modified, 
+                "parent_email_id": parent_email_id
+            }}
             points.append(rest.PointStruct(id=str(uuid.uuid4()), vector=vector, payload=payload))
         if points:
             qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=points, wait=True)
-        print(f"Stored {len(frames)} video frame vectors for {file_name}")
+        print(f"Stored {len(frames)} video frame vectors for {file_name} with file_id: {file_id}")
 
 def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None, 
                 file_name: str = None, start_weight: int = 0, task_weight: int = 100, total_weight: int = 100, task_index: int = 0, total_tasks: int = 1):
@@ -520,6 +557,10 @@ def ingest_email(user_email: str, message_id: str):
             # Use the Gmail message ID as a unique ID for the email body's vector
             point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, message_id))
 
+            # Generate file_id for email
+            email_file_name = metadata.get("subject", "Untitled Email")
+            file_id = hashlib.sha256(f"{user_email}:email:{message_id}".encode()).hexdigest()[:16]
+            
             qdrant_client_instance.upsert(
                 collection_name=TEXT_COLLECTION_NAME,
                 points=[rest.PointStruct(
@@ -530,7 +571,8 @@ def ingest_email(user_email: str, message_id: str):
                         "metadata": {
                             "source": f"https://mail.google.com/mail/u/0/#inbox/{metadata.get('threadId')}",
                             "source_type": "email",
-                            "file_name": metadata.get("subject", "Untitled Email"),
+                            "file_name": email_file_name,
+                            "file_id": file_id,  # Always include file_id
                             "user_email": user_email,
                             "email_id": message_id,
                             "thread_id": metadata.get("threadId"),

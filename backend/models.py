@@ -68,6 +68,7 @@ class ChatSession(Base):
     mode = Column(String, default="general", nullable=False)  # 'general' or 'research'
     is_pinned = Column(Boolean, default=False, nullable=False)
     tags = Column(JSON, nullable=True)  # Store tags as JSON array
+    search_results = Column(JSON, nullable=True)  # Store search results for research mode
     
     # Deprecated fields (kept for backward compatibility during migration)
     is_focus_mode = Column(Boolean, default=False, nullable=False)

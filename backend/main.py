@@ -49,7 +49,7 @@ from typing import List, Dict, Optional
 from datetime import datetime as dt
 import threading
 import time
-from fastapi.responses import StreamingResponse, HTMLResponse
+from fastapi.responses import StreamingResponse, HTMLResponse, Response
 import io
 import json
 from share_links import ShareLinkService
@@ -3274,7 +3274,8 @@ def get_chat_session_v2(
         "created_at": session.created_at,
         "updated_at": session.updated_at,
         "messages": messages,
-        "focus_sessions": focus_sessions
+        "focus_sessions": focus_sessions,
+        "search_results": session.search_results or []  # Include saved search results
     }
 
 @app.post("/api/v2/chat/file-search", tags=["Chat V2"])
@@ -3431,6 +3432,32 @@ def close_focus_session(
     
     return {"status": "success", "message": "Focus session closed"}
 
+@app.delete("/api/v2/chat/focus/{focus_id}", tags=["Chat V2"])
+def delete_focus_session(
+    focus_id: int,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Delete a focus session permanently."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Get focus session with user verification
+    focus_session = db.query(FocusSession).join(ChatSession).filter(
+        FocusSession.id == focus_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not focus_session:
+        raise HTTPException(status_code=404, detail="Focus session not found")
+    
+    # Delete the focus session
+    db.delete(focus_session)
+    db.commit()
+    
+    return {"status": "success", "message": "Focus session deleted"}
+
 @app.post("/api/v2/chat/focus/{focus_id}/reenter", tags=["Chat V2"])
 def reenter_focus_session(
     focus_id: int,
@@ -3514,11 +3541,29 @@ def add_files_to_focus_session(
     # Add new files to the focus session
     new_files = request.get("files", [])
     if new_files:
-        existing_file_ids = {f.get("file_id") for f in focus_session.focus_files or []}
-        for file in new_files:
-            if file.get("file_id") not in existing_file_ids:
-                focus_session.focus_files.append(file)
+        # Create a new list to ensure SQLAlchemy detects the change
+        current_files = focus_session.focus_files or []
         
+        # Create a set of existing files using both file_id and file_name for deduplication
+        existing_files = set()
+        for f in current_files:
+            # Use file_name as the primary identifier since file_id might be empty
+            if f.get("file_name"):
+                existing_files.add(f.get("file_name"))
+            elif f.get("file_id"):
+                existing_files.add(f.get("file_id"))
+        
+        # Build a new list with existing plus new unique files
+        updated_files = list(current_files)
+        for file in new_files:
+            # Check if file is not already in the focus session
+            file_identifier = file.get("file_name") or file.get("file_id")
+            if file_identifier and file_identifier not in existing_files:
+                updated_files.append(file)
+                existing_files.add(file_identifier)  # Add to set to prevent duplicates in same request
+        
+        # Reassign the entire list to trigger SQLAlchemy's dirty flag for JSON columns
+        focus_session.focus_files = updated_files
         db.commit()
         db.refresh(focus_session)
     
@@ -3531,6 +3576,111 @@ def add_files_to_focus_session(
             "state": focus_session.state
         }
     }
+
+@app.get("/api/v2/files/download/{filename:path}", tags=["Files"])
+async def download_file(
+    filename: str,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Download a file from MinIO with proper content type."""
+    import mimetypes
+    
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Get MinIO client
+    minio_client = Minio(
+        os.getenv("MINIO_ENDPOINT", "localhost:9000"),
+        access_key=os.getenv("MINIO_ACCESS_KEY", "minioadmin"),
+        secret_key=os.getenv("MINIO_SECRET_KEY", "minioadmin"),
+        secure=False
+    )
+    
+    try:
+        # Try different key formats
+        bucket_name = "documents"
+        possible_keys = [
+            filename,  # Original filename
+            f"{user_email}/{filename}",  # With user email prefix
+            f"{user_email}_{filename}",  # With user email underscore
+            filename.replace(" ", "_"),  # Spaces replaced with underscores
+            f"{user_email}/{filename.replace(' ', '_')}"  # Combined
+        ]
+        
+        file_data = None
+        actual_key = None
+        
+        # Try each possible key format
+        for key in possible_keys:
+            try:
+                response = minio_client.get_object(bucket_name, key)
+                file_data = response.read()
+                response.close()
+                response.release_conn()
+                actual_key = key
+                break
+            except:
+                continue
+        
+        if not file_data:
+            # If still not found, list objects to find the actual key
+            objects = minio_client.list_objects(bucket_name, prefix=user_email)
+            for obj in objects:
+                if filename in obj.object_name or obj.object_name.endswith(filename):
+                    response = minio_client.get_object(bucket_name, obj.object_name)
+                    file_data = response.read()
+                    response.close()
+                    response.release_conn()
+                    actual_key = obj.object_name
+                    break
+        
+        if not file_data:
+            raise HTTPException(status_code=404, detail=f"File not found: {filename}")
+        
+        # Determine content type based on file extension
+        content_type, _ = mimetypes.guess_type(filename)
+        if not content_type:
+            # Default content types for common formats
+            ext = filename.lower().split('.')[-1] if '.' in filename else ''
+            content_types = {
+                'pdf': 'application/pdf',
+                'doc': 'application/msword',
+                'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'xls': 'application/vnd.ms-excel',
+                'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'ppt': 'application/vnd.ms-powerpoint',
+                'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                'txt': 'text/plain',
+                'csv': 'text/csv',
+                'json': 'application/json',
+                'xml': 'application/xml',
+                'html': 'text/html',
+                'jpg': 'image/jpeg',
+                'jpeg': 'image/jpeg',
+                'png': 'image/png',
+                'gif': 'image/gif',
+                'svg': 'image/svg+xml',
+                'mp3': 'audio/mpeg',
+                'mp4': 'video/mp4',
+                'zip': 'application/zip',
+                'rar': 'application/x-rar-compressed'
+            }
+            content_type = content_types.get(ext, 'application/octet-stream')
+        
+        # Return file with proper content type
+        return Response(
+            content=file_data,
+            media_type=content_type,
+            headers={
+                "Content-Disposition": f'inline; filename="{filename}"',
+                "Cache-Control": "public, max-age=3600"
+            }
+        )
+        
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=f"File not found: {str(e)}")
 
 @app.post("/api/v2/chat/ask", tags=["Chat V2"])
 async def ask_question_v2(
@@ -3774,6 +3924,35 @@ def share_chat_session_v2(
 
 class RenameSessionRequest(BaseModel):
     title: str
+
+class UpdateSearchResultsRequest(BaseModel):
+    search_results: List[Dict]
+
+@app.put("/api/v2/chat/sessions/{session_id}/search-results", tags=["Chat V2"])
+def update_session_search_results(
+    session_id: int,
+    request: UpdateSearchResultsRequest,
+    current_user: dict = Depends(get_google_credentials),
+    db: Session = Depends(get_db)
+):
+    """Update search results for a chat session."""
+    user_email = current_user.get("email")
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    
+    session.search_results = request.search_results
+    session.updated_at = func.now()
+    db.commit()
+    
+    return {"status": "success", "search_results_count": len(request.search_results)}
 
 @app.put("/api/v2/chat/sessions/{session_id}/rename", tags=["Chat V2"])
 def rename_chat_session_v2(
