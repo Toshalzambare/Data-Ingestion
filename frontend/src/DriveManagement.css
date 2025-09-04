@@ -1,0 +1,284 @@
+.drive-management {
+  padding: 20px;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.drive-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+  padding-bottom: 20px;
+  border-bottom: 2px solid #e5e7eb;
+}
+
+.drive-header h2 {
+  font-size: 24px;
+  color: #1f2937;
+  margin: 0;
+}
+
+.storage-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.storage-bar {
+  width: 200px;
+  height: 8px;
+  background-color: #e5e7eb;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.storage-used {
+  height: 100%;
+  background: linear-gradient(90deg, #10b981, #059669);
+  transition: width 0.3s ease;
+}
+
+.storage-text {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.drive-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+  padding: 15px;
+  background-color: #f9fafb;
+  border-radius: 8px;
+}
+
+.search-bar {
+  display: flex;
+  gap: 10px;
+  flex: 1;
+  max-width: 500px;
+}
+
+.search-bar input {
+  flex: 1;
+  padding: 8px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.search-bar button {
+  padding: 8px 16px;
+  background-color: #6366f1;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: background-color 0.2s;
+}
+
+.search-bar button:hover {
+  background-color: #4f46e5;
+}
+
+.view-modes {
+  display: flex;
+  gap: 10px;
+}
+
+.view-modes button {
+  padding: 8px 16px;
+  background-color: white;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.view-modes button.active {
+  background-color: #6366f1;
+  color: white;
+  border-color: #6366f1;
+}
+
+.error-message {
+  background-color: #fef2f2;
+  color: #dc2626;
+  padding: 15px;
+  border-radius: 8px;
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.connect-link {
+  margin-left: auto;
+  padding: 6px 12px;
+  background-color: #dc2626;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.loading {
+  text-align: center;
+  padding: 40px;
+  color: #6b7280;
+  font-size: 16px;
+}
+
+.file-tree {
+  background-color: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 20px;
+  min-height: 400px;
+}
+
+.file-item {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  margin: 2px 0;
+  border-radius: 6px;
+  transition: background-color 0.2s;
+}
+
+.file-item:hover {
+  background-color: #f9fafb;
+}
+
+.folder-toggle {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 18px;
+  padding: 0;
+  margin-right: 8px;
+}
+
+.file-item input[type="checkbox"] {
+  margin-right: 10px;
+}
+
+.folder-name,
+.file-name {
+  flex: 1;
+  font-size: 14px;
+  color: #374151;
+}
+
+.folder-name {
+  font-weight: 600;
+}
+
+.file-size {
+  font-size: 12px;
+  color: #9ca3af;
+  margin-left: auto;
+}
+
+.folder-contents {
+  margin-left: 20px;
+}
+
+.file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.file-list .file-item {
+  display: flex;
+  align-items: center;
+  padding: 12px;
+  background-color: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  transition: all 0.2s;
+}
+
+.file-list .file-item:hover {
+  border-color: #6366f1;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+}
+
+.file-icon,
+.folder-icon {
+  font-size: 20px;
+  margin-right: 12px;
+}
+
+.file-details {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-path {
+  font-size: 11px;
+  color: #9ca3af;
+  margin-top: 2px;
+}
+
+.file-modified {
+  font-size: 12px;
+  color: #6b7280;
+  margin-left: 10px;
+}
+
+.sync-toolbar {
+  position: sticky;
+  bottom: 0;
+  background-color: white;
+  border-top: 2px solid #e5e7eb;
+  padding: 15px 20px;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05);
+  margin-top: 20px;
+}
+
+.sync-toolbar span {
+  color: #374151;
+  font-size: 14px;
+}
+
+.sync-toolbar button {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.sync-toolbar button:first-of-type {
+  background-color: #f3f4f6;
+  color: #374151;
+}
+
+.sync-toolbar button:first-of-type:hover {
+  background-color: #e5e7eb;
+}
+
+.sync-button {
+  margin-left: auto;
+  background-color: #10b981;
+  color: white;
+}
+
+.sync-button:hover {
+  background-color: #059669;
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);
+}

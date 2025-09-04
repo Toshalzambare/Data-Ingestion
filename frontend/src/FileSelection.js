@@ -27,14 +27,30 @@ export default function FileSelection({ currentUser, setIsSyncing, setActiveTask
     setIsLoading(true);
     try {
       const treeResponse = await fetch(`http://localhost:8000/drive/full-tree`, { credentials: 'include' });
-      const treeData = await treeResponse.json();
-      setDriveTree(treeData.tree || []);
+      if (!treeResponse.ok) {
+        console.error('Failed to fetch drive tree:', treeResponse.status, treeResponse.statusText);
+        const errorData = await treeResponse.json().catch(() => null);
+        console.error('Error details:', errorData);
+        setDriveTree([]);
+      } else {
+        const treeData = await treeResponse.json();
+        console.log('Drive tree data:', treeData);
+        setDriveTree(treeData.tree || []);
+      }
 
       const selectionResponse = await fetch(`http://localhost:8000/drive/synced-selection`, { credentials: 'include' });
-      const selectionData = await selectionResponse.json();
-      setSelectedFileIds(new Set(selectionData.synced_file_ids || []));
+      if (!selectionResponse.ok) {
+        console.error('Failed to fetch synced selection:', selectionResponse.status, selectionResponse.statusText);
+        setSelectedFileIds(new Set());
+      } else {
+        const selectionData = await selectionResponse.json();
+        console.log('Selection data:', selectionData);
+        setSelectedFileIds(new Set(selectionData.synced_file_ids || []));
+      }
     } catch (error) {
       console.error("Failed to fetch data:", error);
+      setDriveTree([]);
+      setSelectedFileIds(new Set());
     } finally {
       setIsLoading(false);
     }
@@ -90,14 +106,13 @@ export default function FileSelection({ currentUser, setIsSyncing, setActiveTask
 
   const handleSync = async () => {
        try {
+         // Create mapping of selected file IDs to names
          const selectedNamesMap = {};
          selectedFileIds.forEach(id => {
            if (itemMap.has(id)) {
              selectedNamesMap[id] = itemMap.get(id).name;
            }
          });
-    
-         console.log('Starting sync with', Array.from(selectedFileIds).length, 'files');
          
          const response = await fetch(`http://localhost:8000/drive/update-selection`, {
            method: 'POST',
@@ -182,6 +197,7 @@ export default function FileSelection({ currentUser, setIsSyncing, setActiveTask
           Refresh List
         </button>
       </div>
+      
       
       <div className="file-list-container">
         {isLoading ? (

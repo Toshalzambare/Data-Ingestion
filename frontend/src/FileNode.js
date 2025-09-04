@@ -37,9 +37,12 @@ export default function FileNode({ file, onActionComplete, setIsSyncing, setActi
     e.stopPropagation();
     setIsSyncing(true); // Activate the global progress bar and SSE listener
     try {
-      await fetch(`http://localhost:8000/drive/files/${fileId}/ingest`, {
+      const response = await fetch(`http://localhost:8000/drive/files/${fileId}/ingest`, {
         method: 'POST', credentials: 'include' 
       });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
       // We do NOT refresh here. We wait for the SSE signal in App.js.
     } catch (error) {
       console.error("Ingest failed:", error);

@@ -1,0 +1,238 @@
+.permission-gate-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+}
+
+.loading-spinner {
+  width: 48px;
+  height: 48px;
+  border: 4px solid rgba(255, 255, 255, 0.3);
+  border-top-color: white;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin-bottom: 16px;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.permission-gate-overlay {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.permission-gate-blur {
+  width: 100%;
+  height: 100%;
+  filter: blur(8px);
+  opacity: 0.5;
+  pointer-events: none;
+  transform: scale(1.02);
+}
+
+.permission-gate-dialog {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: white;
+  border-radius: 20px;
+  padding: 48px;
+  max-width: 500px;
+  width: 90%;
+  text-align: center;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.3);
+  animation: dialogAppear 0.4s ease-out;
+}
+
+@keyframes dialogAppear {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -45%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}
+
+.gate-icon {
+  color: #6366f1;
+  margin-bottom: 24px;
+  animation: pulse 2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.05);
+  }
+}
+
+.permission-gate-dialog h2 {
+  margin: 0 0 12px 0;
+  font-size: 28px;
+  color: #1f2937;
+  font-weight: 700;
+}
+
+.permission-gate-dialog > p {
+  color: #6b7280;
+  font-size: 16px;
+  margin-bottom: 32px;
+  line-height: 1.6;
+}
+
+.gate-service-info {
+  background-color: #f9fafb;
+  border-radius: 12px;
+  padding: 24px;
+  margin-bottom: 32px;
+}
+
+.service-info {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.service-icon {
+  font-size: 48px;
+  flex-shrink: 0;
+}
+
+.service-text {
+  text-align: left;
+  flex: 1;
+}
+
+.service-text h3 {
+  margin: 0 0 8px 0;
+  font-size: 20px;
+  color: #1f2937;
+  font-weight: 600;
+}
+
+.service-text p {
+  margin: 0;
+  color: #6b7280;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.gate-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gate-connect-button {
+  width: 100%;
+  padding: 16px;
+  border: none;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s;
+  position: relative;
+  overflow: hidden;
+}
+
+.gate-connect-button.primary {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+}
+
+.gate-connect-button.secondary {
+  background: linear-gradient(135deg, #f3f4f6 0%, #e5e7eb 100%);
+  color: #374151;
+}
+
+.gate-connect-button::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+  transition: left 0.5s;
+}
+
+.gate-connect-button:hover {
+  transform: translateY(-2px);
+}
+
+.gate-connect-button.primary:hover {
+  box-shadow: 0 12px 24px rgba(102, 126, 234, 0.4);
+}
+
+.gate-connect-button.secondary:hover {
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.1);
+  background: linear-gradient(135deg, #e5e7eb 0%, #d1d5db 100%);
+}
+
+.gate-connect-button:hover::before {
+  left: 100%;
+}
+
+.gate-connect-button:active {
+  transform: translateY(0);
+}
+
+.gate-back-button {
+  width: 100%;
+  padding: 16px;
+  background-color: transparent;
+  color: #6b7280;
+  border: 2px solid #e5e7eb;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.3s;
+}
+
+.gate-back-button:hover {
+  background-color: #f9fafb;
+  color: #1f2937;
+  border-color: #d1d5db;
+}
+
+/* Responsive Design */
+@media (max-width: 640px) {
+  .permission-gate-dialog {
+    padding: 32px 24px;
+    width: 95%;
+  }
+
+  .permission-gate-dialog h2 {
+    font-size: 24px;
+  }
+
+  .service-info {
+    flex-direction: column;
+    text-align: center;
+  }
+
+  .service-text {
+    text-align: center;
+  }
+
+  .gate-connect-button,
+  .gate-back-button {
+    padding: 14px;
+    font-size: 15px;
+  }
+}

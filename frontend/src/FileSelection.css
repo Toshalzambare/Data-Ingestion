@@ -1,6 +1,9 @@
 /* File Selection Styles */
 
+/* Define fallback colors if CSS variables are not available */
 .file-selection-container {
+  --text-color: #ffffff;
+  --text-secondary: #b8c5d6;
   padding: 20px;
   height: 100%;
   width: 100%;
@@ -11,6 +14,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   box-sizing: border-box;
+  color: #ffffff; /* Use explicit color instead of variable */
 }
 
 .file-selection-container::before {
@@ -78,7 +82,7 @@
   background: rgba(255, 255, 255, 0.05);
   border: 2px solid rgba(99, 102, 241, 0.2);
   border-radius: 16px;
-  color: var(--text-color);
+  color: #ffffff; /* Use explicit white color */
   font-size: 15px;
   transition: all 0.3s ease;
 }
@@ -91,7 +95,7 @@
 }
 
 .file-search-input::placeholder {
-  color: var(--text-secondary);
+  color: #b8c5d6; /* Use explicit secondary color */
 }
 
 .file-search-icon {
@@ -99,7 +103,7 @@
   left: 16px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--text-secondary);
+  color: #b8c5d6; /* Use explicit secondary color */
   font-size: 18px;
 }
 
@@ -295,31 +299,41 @@
   flex: 1;
   width: 100%;
   overflow-y: auto;
-  background: rgba(0, 0, 0, 0.2);
+  background: #000000 !important; /* Force black background */
+  background-color: #000000 !important; /* Force black background-color too */
   border-radius: 20px;
   padding: 16px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   position: relative;
   z-index: 1;
   box-sizing: border-box;
+  color: #ffffff; /* Ensure container has white text */
 }
 
 .file-tree {
   padding: 8px;
   width: 100%;
   box-sizing: border-box;
+  color: #ffffff; /* Ensure tree has white text */
+  background: transparent !important; /* Ensure tree doesn't have white background */
+}
+
+/* Force all text elements in file tree to be visible */
+.file-tree * {
+  color: inherit;
 }
 
 /* File Selection List Items - Same style as Connections sync list */
 .file-node-container {
   margin-bottom: 4px;
+  background: transparent !important; /* Ensure containers are transparent */
 }
 
 .file-list-item {
   display: flex;
   align-items: center;
   padding: 12px 16px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.03) 100%);
+  background: rgba(30, 41, 59, 0.6) !important; /* Force darker background for items */
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
   margin-bottom: 8px;
@@ -327,6 +341,7 @@
   position: relative;
   overflow: hidden;
   cursor: pointer;
+  color: #ffffff !important; /* Force white text */
 }
 
 .file-list-item::before {
@@ -346,7 +361,7 @@
 
 .file-list-item:hover {
   transform: translateX(4px);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.05) 100%);
+  background: rgba(30, 41, 59, 0.8); /* Darker hover state */
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
   border-color: rgba(16, 185, 129, 0.3);
 }
@@ -358,12 +373,12 @@
   cursor: pointer;
   padding: 0;
   margin-right: 8px;
-  color: var(--text-secondary);
+  color: #b8c5d6; /* Use explicit secondary color */
   transition: transform 0.3s ease;
 }
 
 .arrow-toggle:hover {
-  color: var(--text-color);
+  color: #ffffff; /* Use explicit white color */
 }
 
 .arrow {
@@ -436,7 +451,7 @@
   flex: 1;
   font-size: 14px;
   font-weight: 500;
-  color: var(--text-color);
+  color: #ffffff !important; /* Force white color for labels */
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -479,14 +494,14 @@
   flex: 1;
   font-size: 14px;
   font-weight: 500;
-  color: var(--text-color);
+  color: #ffffff; /* Use explicit white color */
 }
 
 .file-meta {
   display: flex;
   gap: 16px;
   align-items: center;
-  color: var(--text-secondary);
+  color: #b8c5d6; /* Use explicit secondary color */
   font-size: 12px;
 }
 
@@ -562,7 +577,7 @@
   align-items: center;
   justify-content: center;
   padding: 48px;
-  color: var(--text-secondary);
+  color: #b8c5d6; /* Use explicit secondary color */
 }
 
 .file-loading-spinner {
@@ -588,7 +603,7 @@
   align-items: center;
   justify-content: center;
   padding: 48px;
-  color: var(--text-secondary);
+  color: #b8c5d6; /* Use explicit secondary color */
   text-align: center;
 }
 

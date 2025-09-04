@@ -169,10 +169,16 @@ useEffect(() => {
       </div>
       <div className="email-list-container">
         {isLoading ? (
-          <div className="loading-skeleton">
-            <div className="loading-skeleton"></div>
-            <div className="loading-skeleton"></div>
-            <div className="loading-skeleton"></div>
+          <div className="email-loading">
+            <div className="email-loading-spinner"></div>
+            <p>Loading emails...</p>
+            <div className="email-loading-skeleton">
+              <div className="loading-skeleton-item"></div>
+              <div className="loading-skeleton-item"></div>
+              <div className="loading-skeleton-item"></div>
+              <div className="loading-skeleton-item"></div>
+              <div className="loading-skeleton-item"></div>
+            </div>
           </div>
         ) : (
           emailThreads.map(thread => ( 

@@ -8,7 +8,8 @@ const NavigationMenu = ({
   activeView, 
   onViewChange,
   onSignOut,
-  pendingUpdateCount 
+  pendingUpdateCount,
+  onShowProfile 
 }) => {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
 
@@ -52,10 +53,11 @@ const NavigationMenu = ({
     { id: 'email', label: 'Email', icon: '📧' },
     { 
       id: 'drive_management', 
-      label: 'Drive Management', 
+      label: 'Google Drive', 
       icon: '📁',
       badge: pendingUpdateCount > 0 ? pendingUpdateCount : null
     },
+    { id: 'onedrive_management', label: 'OneDrive', icon: '☁️' },
     { id: 'explorer', label: 'Explorer', icon: '🔍' }
   ];
 
@@ -121,6 +123,17 @@ const NavigationMenu = ({
 
               {isProfileOpen && (
                 <div className="nav-profile-dropdown">
+                  <button 
+                    className="nav-profile-action"
+                    onClick={() => {
+                      onShowProfile();
+                      setIsProfileOpen(false);
+                      onToggle();
+                    }}
+                  >
+                    <span className="action-icon">👤</span>
+                    Profile & Settings
+                  </button>
                   <button 
                     className="nav-profile-action"
                     onClick={onSignOut}

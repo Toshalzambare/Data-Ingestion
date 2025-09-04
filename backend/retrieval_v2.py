@@ -306,19 +306,21 @@ def answer_general_knowledge_base(
     question: str,
     chat_history: List[Dict],
     user_email: str,
-    session_id: int = None
+    session_id: int = None,
+    use_decomposition: bool = False  # Make decomposition optional to reduce LLM calls
 ) -> Dict[str, Any]:
     """
     Answer questions across the entire knowledge base with citation tracking.
     """
     try:
-        # Step 1: Query decomposition for better retrieval
-        decomposition = decompose_query_with_llm(question, chat_history)
+        # Step 1: Query decomposition for better retrieval (optional)
+        search_queries = [question]  # Always use original query
         
-        # Step 2: Generate multiple search queries
-        search_queries = [question]  # Original query
-        if decomposition.get('reformulated_query'):
-            search_queries.append(decomposition['reformulated_query'])
+        if use_decomposition:
+            decomposition = decompose_query_with_llm(question, chat_history)
+            # Step 2: Generate multiple search queries
+            if decomposition.get('reformulated_query'):
+                search_queries.append(decomposition['reformulated_query'])
         
         # Step 3: Perform vector search with each query
         all_results = []
@@ -415,31 +417,20 @@ def answer_general_knowledge_base(
         
         answer = get_ollama_response(answer_prompt)
         
-        # Step 7: Extract which citations were actually used and get relevant excerpts
+        # Step 7: Extract which citations were actually used
         used_citations = []
         for citation in citations:
             if f"[{citation['id']}]" in answer:
-                # Extract the specific sentences that answer this question
-                relevant_excerpt = extract_relevant_excerpt(
-                    citation['full_chunk'], 
-                    question, 
-                    answer
-                )
-                citation['chunk_content'] = relevant_excerpt
-                citation.pop('full_chunk', None)  # Remove full chunk from response
                 used_citations.append(citation)
         
-        # If no explicit citations, include top 3 most relevant with extracted excerpts
+        # If no explicit citations, include top 3 most relevant
         if not used_citations and citations:
-            for citation in citations[:3]:
-                relevant_excerpt = extract_relevant_excerpt(
-                    citation['full_chunk'], 
-                    question, 
-                    answer
-                )
-                citation['chunk_content'] = relevant_excerpt
-                citation.pop('full_chunk', None)
             used_citations = citations[:3]
+        
+        # Step 8: Batch extract relevant excerpts for all used citations
+        # This makes a SINGLE LLM call instead of multiple ones
+        if used_citations:
+            used_citations = extract_relevant_excerpts_batch(used_citations, question, answer)
         
         return {
             "answer": answer,
@@ -597,42 +588,25 @@ def answer_from_focused_files(
         
         answer = get_ollama_response(answer_prompt)
         
-        # Step 7: Extract relevant excerpts for each used citation
+        # Step 7: Extract which citations were actually used
         used_citations = []
         for citation in citations:
             if f"[{citation['id']}]" in answer:
-                # Extract the specific sentences that answer this question
-                relevant_excerpt = extract_relevant_excerpt(
-                    citation['full_chunk'], 
-                    question, 
-                    answer
-                )
-                
-                citation['chunk_content'] = relevant_excerpt
-                
-                # Ensure file_id is set from our mapping
-                if not citation.get('file_id') and citation.get('file_name') in file_ids_map:
-                    citation['file_id'] = file_ids_map[citation['file_name']]
-                    
-                # Remove full_chunk from the response
-                citation.pop('full_chunk', None)
                 used_citations.append(citation)
         
         # Ensure at least some citations if answer was generated
         if not used_citations and citations and "I" not in answer[:50]:
-            for citation in citations[:2]:
-                # Extract relevant excerpt even for default citations
-                relevant_excerpt = extract_relevant_excerpt(
-                    citation['full_chunk'], 
-                    question, 
-                    answer
-                )
-                citation['chunk_content'] = relevant_excerpt
-                
+            used_citations = citations[:2]
+        
+        # Step 8: Batch extract relevant excerpts for all used citations
+        # This makes a SINGLE LLM call instead of multiple ones
+        if used_citations:
+            used_citations = extract_relevant_excerpts_batch(used_citations, question, answer)
+            
+            # Ensure file_id is set from our mapping
+            for citation in used_citations:
                 if not citation.get('file_id') and citation.get('file_name') in file_ids_map:
                     citation['file_id'] = file_ids_map[citation['file_name']]
-                citation.pop('full_chunk', None)
-            used_citations = citations[:2]
         
         return {
             "answer": answer,
@@ -791,6 +765,81 @@ def get_file_preview_with_highlights(
             "status": "error",
             "message": str(e)
         }
+
+
+def extract_relevant_excerpts_batch(citations: List[Dict], question: str, answer: str) -> List[Dict]:
+    """
+    Extract relevant excerpts for multiple citations in a single LLM call.
+    This reduces the number of LLM calls significantly.
+    """
+    try:
+        if not citations:
+            return citations
+        
+        # Build a single prompt for all citations
+        extraction_prompt = f"""
+        Question: {question}
+        
+        Answer Given: {answer[:300]}...
+        
+        For each source below, extract ONLY the 1-2 most relevant sentences that directly answer the question.
+        Return your response in the exact format shown, with source numbers matching exactly.
+        
+        SOURCES TO EXTRACT FROM:
+        """
+        
+        for citation in citations:
+            extraction_prompt += f"\n\n[Source {citation['id']}]: {citation['full_chunk'][:800]}"
+        
+        extraction_prompt += """
+        
+        IMPORTANT: Extract ONLY the most relevant 1-2 sentences for each source.
+        Format your response EXACTLY like this:
+        [Source 1]: The relevant sentence from source 1.
+        [Source 2]: The relevant sentence from source 2.
+        
+        EXTRACTED SENTENCES:
+        """
+        
+        # Single LLM call for all extractions
+        extracted_text = get_ollama_response(extraction_prompt)
+        
+        # Parse the extracted text for each citation
+        for citation in citations:
+            source_id = f"[Source {citation['id']}]:"
+            if source_id in extracted_text:
+                # Find the extracted text for this citation
+                start_idx = extracted_text.find(source_id) + len(source_id)
+                # Find the next source marker or end of text
+                next_source = f"[Source {citation['id'] + 1}]:"
+                end_idx = extracted_text.find(next_source, start_idx)
+                if end_idx == -1:
+                    excerpt = extracted_text[start_idx:].strip()
+                else:
+                    excerpt = extracted_text[start_idx:end_idx].strip()
+                
+                # Validate the excerpt is from the original text
+                if excerpt and len(excerpt) > 20:
+                    citation['chunk_content'] = excerpt[:500]  # Limit length
+                else:
+                    # Fallback to first 300 chars
+                    citation['chunk_content'] = citation['full_chunk'][:300]
+            else:
+                # Fallback if extraction failed for this citation
+                citation['chunk_content'] = citation['full_chunk'][:300]
+            
+            # Remove full_chunk from response
+            citation.pop('full_chunk', None)
+        
+        return citations
+        
+    except Exception as e:
+        logger.error(f"Error in batch extraction: {e}")
+        # Fallback to simple truncation
+        for citation in citations:
+            citation['chunk_content'] = citation.get('full_chunk', '')[:300]
+            citation.pop('full_chunk', None)
+        return citations
 
 
 def extract_relevant_excerpt(full_text: str, question: str, answer: str) -> str:

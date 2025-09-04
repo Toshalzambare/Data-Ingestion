@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback  } from 'react';
-import { Routes, Route, useLocation } from 'react-router-dom';
+import { Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import './App.css';
 import './UpdateNotification.css';
 import UpdateNotification from './UpdateNotification';
@@ -15,8 +15,13 @@ import FocusModeManager from './FocusModeManager';
 import ShareViewer from './ShareViewer';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
 import DriveManagement from './DriveManagement';
+import Login from './Login';
+import UserProfile from './UserProfile';
+import OneDriveManagement from './OneDriveManagement';
+import PermissionGate from './PermissionGate';
 function App() {
   const location = useLocation();
+  const navigate = useNavigate();
   
   // --- Global State (MUST be declared before any returns) ---
   const [messages, setMessages] = useState(() => {
@@ -27,11 +32,35 @@ function App() {
   const [messageCitations, setMessageCitations] = useState({}); // Store citations per message
   const [input, setInput] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
-  const [isSyncing, setIsSyncing] = useState(false);
+  const [isSyncing, setIsSyncingState] = useState(false);
+  
+  const setIsSyncing = setIsSyncingState;
   const [loadingChatId, setLoadingChatId] = useState(null);
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState('');
+  const [lastProgressUpdate, setLastProgressUpdate] = useState(null);
+  const [progressStalled, setProgressStalled] = useState(false);
+  const [hasReceivedProgressEvent, setHasReceivedProgressEvent] = useState(false);
+  const [forceShowProgress, setForceShowProgress] = useState(false);
   const [activeView, setActiveView] = useState('chat');
+  
+  // Add keyboard shortcut to force-hide progress bar (Ctrl+Shift+H)
+  useEffect(() => {
+    const handleKeyPress = (e) => {
+      if (e.ctrlKey && e.shiftKey && e.key === 'H') {
+        console.log('Force hiding progress bar via keyboard shortcut');
+        setIsSyncing(false);
+        setProgress(0);
+        setProgressMessage('');
+        setProgressStalled(false);
+        setLastProgressUpdate(null);
+        setForceShowProgress(false);
+      }
+    };
+    
+    window.addEventListener('keydown', handleKeyPress);
+    return () => window.removeEventListener('keydown', handleKeyPress);
+  }, []);
   const [refreshTrigger, setRefreshTrigger] = useState(false);
   // eslint-disable-next-line no-unused-vars
   const [activeTaskId, setActiveTaskId] = useState(null);
@@ -65,6 +94,7 @@ function App() {
   const [showFocusManager, setShowFocusManager] = useState(false);
   const [shareChat, setShareChat] = useState(null);
   const [exportChat, setExportChat] = useState(null);
+  const [showUserProfile, setShowUserProfile] = useState(false);
 
   const messagesEndRef = useRef(null);
 
@@ -1241,30 +1271,107 @@ function App() {
 
   const handleSignOut = async () => {
     try {
-      await fetch('http://localhost:8000/logout', { method: 'POST', credentials: 'include' });
+      const response = await fetch('http://localhost:8000/logout', { 
+        method: 'POST', 
+        credentials: 'include' 
+      });
+      
+      if (response.ok) {
+        // Clear all state
+        setCurrentUser(null);
+        setChatSessions([]);
+        setMessages([{ text: "You have been signed out.", sender: 'bot' }]);
+        setActiveView('chat');
+        setCurrentChatId(null);
+        setActiveChatId(null);
+        
+        // Clear localStorage
+        localStorage.removeItem('chatSessions');
+        localStorage.removeItem('activeSessionId');
+        
+        // Don't reload - let the app handle the state change naturally
+      }
+    } catch (error) { 
+      console.error("Error signing out:", error);
+      // Even if backend fails, clear frontend state
       setCurrentUser(null);
+      setChatSessions([]);
       setMessages([{ text: "You have been signed out.", sender: 'bot' }]);
       setActiveView('chat');
-    } catch (error) { console.error("Error signing out:", error); }
+    }
   };
 
   const checkCurrentUser = useCallback(async () => {
     try {
-      const response = await fetch('http://localhost:8000/users/me', { credentials: 'include' });
+      const response = await fetch('http://localhost:8000/auth/me', { credentials: 'include' });
       if (response.ok) {
         const userData = await response.json();
         if (!userData.error) {
           setCurrentUser(userData);
-          if (!userData.is_initial_sync_complete) {
-            setActiveView('connections');
+          
+          // Add a small delay to ensure backend is ready after login
+          setTimeout(() => {
+            // Trigger delta sync check for Google Drive
+            fetch('http://localhost:8000/drive/check-updates', { 
+              method: 'POST',
+              credentials: 'include' 
+            }).then(res => {
+              if (!res.ok) {
+                console.warn('Google Drive check-updates returned status:', res.status);
+              }
+              return res.json();
+            })
+              .then(data => {
+                console.log('Google Drive sync check response:', data);
+                if (data.status === 'checking') {
+                  console.log('✅ Google Drive delta sync triggered successfully');
+                }
+              })
+              .catch(err => console.error('Failed to check Google Drive updates:', err));
+            
+            // Trigger delta sync check for OneDrive
+            fetch('http://localhost:8000/onedrive/check-updates', { 
+              method: 'POST',
+              credentials: 'include' 
+            }).then(res => {
+              if (!res.ok) {
+                console.warn('OneDrive check-updates returned status:', res.status);
+              }
+              return res.json();
+            })
+              .then(data => {
+                console.log('OneDrive sync check response:', data);
+                if (data.status === 'checking') {
+                  console.log('✅ OneDrive delta sync triggered successfully');
+                }
+              })
+              .catch(err => console.error('Failed to check OneDrive updates:', err));
+          }, 1000); // 1 second delay
+          
+          // Check if user needs to connect services
+          const connectorsResponse = await fetch('http://localhost:8000/auth/connectors/status', { 
+            credentials: 'include' 
+          });
+          if (connectorsResponse.ok) {
+            const connectorData = await connectorsResponse.json();
+            // If no services connected, optionally redirect to profile
+            if (connectorData.connected_services.length === 0) {
+              // You can choose to show a notification or redirect
+              console.log('No services connected yet');
+            }
           }
-          // Don't automatically set syncing to true 
+        }
+      } else if (response.status === 401) {
+        // User not authenticated
+        setCurrentUser(null);
+        if (location.pathname !== '/login' && !location.pathname.startsWith('/share/')) {
+          navigate('/login');
         }
       }
     } catch (error) {
       console.error("Error checking user status:", error);
     }
-  }, []);
+  }, [navigate, location.pathname]);
 
   // Auto-cleanup function
   const performAutoCleanup = useCallback(async () => {
@@ -1288,6 +1395,34 @@ function App() {
   useEffect(() => {
     checkCurrentUser();
   }, [checkCurrentUser]);
+
+  // Monitor for stalled progress
+  useEffect(() => {
+    if (!isSyncing || !lastProgressUpdate) return;
+
+    const checkInterval = setInterval(() => {
+      const timeSinceUpdate = Date.now() - lastProgressUpdate;
+      
+      // If no update for 10 seconds, mark as stalled
+      if (timeSinceUpdate > 10000) {
+        setProgressStalled(true);
+        
+        // If stalled for more than 30 seconds, try to recover
+        if (timeSinceUpdate > 30000) {
+          console.warn('Progress appears to be stuck, attempting recovery...');
+          setIsSyncing(false);
+          setProgress(0);
+          setProgressMessage('');
+          setProgressStalled(false);
+          setLastProgressUpdate(null);
+        }
+      } else {
+        setProgressStalled(false);
+      }
+    }, 1000);
+
+    return () => clearInterval(checkInterval);
+  }, [isSyncing, lastProgressUpdate]);
 
   // Fetch chat sessions when user loads
   useEffect(() => {
@@ -1379,90 +1514,177 @@ function App() {
     if (currentUser) {  // Remove isSyncing check to always listen for progress
       const abortController = new AbortController();
       let mounted = true; // Track if component is mounted
+      let retryCount = 0;
+      const maxRetries = 5;
       
-      fetchEventSource('http://localhost:8000/progress/stream', {
-        credentials: 'include',
-        signal: abortController.signal,
-        onopen(response) {
-          if (!mounted) return;
-          if (response.ok) { return; } 
-          else if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-            throw new Error("Client-side error connecting to progress stream.");
-          }
-        },
+      const connectSSE = () => {
+        fetchEventSource('http://localhost:8000/progress/stream', {
+          credentials: 'include',
+          signal: abortController.signal,
+          onopen(response) {
+            if (!mounted) return;
+            if (response.ok) { 
+              retryCount = 0; // Reset retry count on successful connection
+              return; 
+            } 
+            else if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+              throw new Error("Client-side error connecting to progress stream.");
+            }
+          },
         onmessage(event) {
           if (!mounted) return;
-          const data = JSON.parse(event.data);
-          if (data.event === "refresh_ui") {
-            setRefreshTrigger(prev => !prev); // This triggers the UI refresh
-          }
-
-          if (data.event === "updates_pending") {
-            setRefreshTrigger(prev => !prev);
-            // Fetch the update details for the notification
-            fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' })
-              .then(response => {
-                if (!mounted) return;
-                return response.json();
-              })
-              .then(updatesData => {
-                if (!mounted || !updatesData) return;
-                setPendingUpdates(updatesData.updates || []);
-                setPendingUpdateCount(updatesData.updates?.length || 0);
-                // Show notification popup for new updates
-                if (!notificationDismissed && updatesData.updates?.length > 0) {
-                  setShowUpdateNotification(true);
-                }
-              })
-              .catch(error => console.error("Failed to fetch pending updates:", error));
-          }
-          // Handle clear_progress event to reset stale messages
-          if (data.event === 'clear_progress') {
-            setProgressMessage('');
-            setProgress(0);
-            setIsSyncing(false);
-            return;
-          }
           
-          if (data.message && data.message.toLowerCase().startsWith("error:")) {
-            alert(data.message);
-          }
-          
-          // Only update progress if we have a valid message or progress value
-          if (data.message || data.progress !== undefined) {
-            // Show progress bar if we have any progress event that's not done
-            if (!data.is_done) {
-              if (!isSyncing) setIsSyncing(true);
-              setProgress(data.progress || 0);
-              setProgressMessage(data.message || 'Processing...');
-            } else {
-              // Update progress for done state too
-              setProgress(data.progress || 100);
-              setProgressMessage(data.message || 'Complete');
+          try {
+            // Handle empty or malformed data
+            if (!event.data || event.data.trim() === '') {
+              console.warn('SSE: Received empty event data, skipping');
+              return;
             }
-          }
-          
-          if (data.is_done) {
-            // Always hide the progress bar when a task is done
-            const timeoutId = setTimeout(() => {
-              if (!mounted) return;
-              setRefreshTrigger(prev => !prev);
-              setIsSyncing(false);
-              setActiveTaskId(null);
-              setActiveTaskCount(0);
-              setCompletedTaskCount(0);
-            }, 1000); // Keep bar visible for 1s for the final message
             
-            return () => clearTimeout(timeoutId);
+            const data = JSON.parse(event.data);
+            
+            // Validate that data is an object
+            if (typeof data !== 'object' || data === null) {
+              console.warn('SSE: Received non-object data:', data);
+              return;
+            }
+            
+            // Only log significant progress events to reduce console spam
+            if (data.progress !== undefined && (data.progress === 0 || data.progress === 100 || data.is_done)) {
+              console.log('Progress event:', data);
+            }
+            
+            if (data.event === "refresh_ui") {
+              setRefreshTrigger(prev => !prev); // This triggers the UI refresh
+            }
+
+            if (data.event === "updates_pending") {
+              setRefreshTrigger(prev => !prev);
+              // Fetch the update details for the notification
+              fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' })
+                .then(response => {
+                  if (!mounted) return;
+                  return response.json();
+                })
+                .then(updatesData => {
+                  if (!mounted || !updatesData) return;
+                  setPendingUpdates(updatesData.updates || []);
+                  setPendingUpdateCount(updatesData.updates?.length || 0);
+                  // Show notification popup for new updates
+                  if (!notificationDismissed && updatesData.updates?.length > 0) {
+                    setShowUpdateNotification(true);
+                  }
+                })
+                .catch(error => console.error("Failed to fetch pending updates:", error));
+            }
+            
+            // Handle clear_progress event to reset stale messages
+            if (data.event === 'clear_progress') {
+              setProgressMessage('');
+              setProgress(0);
+              setIsSyncing(false);
+              setProgressStalled(false);
+              setLastProgressUpdate(null);
+              return;
+            }
+            
+            if (data.message && data.message.toLowerCase().startsWith("error:")) {
+              alert(data.message);
+            }
+            
+            // Simple progress handling like the working version
+            if (data.progress !== undefined || data.message) {
+              // Only show progress bar if actually processing something
+              if (!data.is_done && (data.progress > 0 || data.message)) {
+                if (!isSyncing) setIsSyncing(true);
+              }
+              
+              setProgress(data.progress || 0);
+              setProgressMessage(data.message || '');
+              setLastProgressUpdate(Date.now());
+              setProgressStalled(false);
+            }
+            
+            if (data.is_done) {
+              // Hide progress bar after completion (like working version)
+              setTimeout(() => {
+                if (!mounted) return;
+                setRefreshTrigger(prev => !prev);
+                setIsSyncing(false);
+                setActiveTaskId(null);
+                setActiveTaskCount(0);
+                setProgress(0);
+                setProgressMessage('');
+                setProgressStalled(false);
+                setLastProgressUpdate(null);
+                setHasReceivedProgressEvent(false);
+                setForceShowProgress(false);
+                setCompletedTaskCount(0);
+              }, 1000); // 1 second delay like working version
+            }
+          } catch (error) {
+            console.error('Error parsing SSE message:', error, 'Raw data:', event.data);
           }
         },
-        onerror(err) {
-          if (!mounted) return;
-          setIsSyncing(false);
-          abortController.abort();
-          throw err;
-        }
-      });
+          onerror(err) {
+            if (!mounted) return;
+            console.error('SSE Error:', err);
+            
+            // Only clear progress state if we haven't received any progress events yet
+            // This prevents clearing valid progress due to temporary connection issues
+            if (!hasReceivedProgressEvent) {
+              console.log('SSE: No progress events received yet, safe to handle connection errors');
+              
+              if (retryCount < maxRetries) {
+                retryCount++;
+                
+                // Exponential backoff for retries
+                const retryDelay = Math.min(1000 * Math.pow(2, retryCount), 10000);
+                console.log(`SSE: Retrying connection in ${retryDelay}ms (attempt ${retryCount}/${maxRetries})`);
+                
+                setTimeout(() => {
+                  if (mounted && currentUser) {
+                    connectSSE(); // Retry the connection
+                  }
+                }, retryDelay);
+              } else {
+                // Max retries exceeded, clear everything
+                console.log('SSE: Max retries exceeded, clearing progress state');
+                setIsSyncing(false);
+                setProgress(0);
+                setProgressMessage('');
+                setProgressStalled(false);
+                setLastProgressUpdate(null);
+                setHasReceivedProgressEvent(false);
+                setForceShowProgress(false);
+              }
+            } else {
+              // We've received progress events, so preserve the current state
+              // and just retry the connection without clearing progress
+              console.log('SSE: Progress events received, preserving state during reconnection');
+              
+              if (retryCount < maxRetries) {
+                retryCount++;
+                const retryDelay = Math.min(1000 * Math.pow(2, retryCount), 10000);
+                
+                setTimeout(() => {
+                  if (mounted && currentUser) {
+                    connectSSE(); // Retry the connection
+                  }
+                }, retryDelay);
+              }
+            }
+            
+            // Don't throw the error to allow for reconnection
+            if (err && err.message !== 'User abort') {
+              console.warn('SSE connection error (will retry):', err);
+            }
+          }
+        });
+      };
+      
+      // Start the initial connection
+      connectSSE();
       
       return () => {
         mounted = false;
@@ -1521,6 +1743,7 @@ function App() {
           onViewChange={handleViewChange}
           onSignOut={handleSignOut}
           pendingUpdateCount={pendingUpdateCount}
+          onShowProfile={() => setShowUserProfile(true)}
         />
       )}
       
@@ -1550,65 +1773,88 @@ function App() {
           {isSyncing && (
             <div className="progress-container-top">
               <div className="progress-header">
-                <div className="progress-message">{progressMessage}</div>
+                <div className="progress-message">{progressMessage || 'Initializing...'}</div>
                 <button onClick={handleStopSync} className="button-stop-sync">Stop</button>
               </div>
               <div className="progress-bar-outer">
-                <div className="progress-bar-inner" style={{ width: `${progress}%` }}>
-                  {progress > 5 && `${progress}%`}
+                <div 
+                  className={`progress-bar-inner ${progressStalled ? 'stalled' : ''} ${progress === 0 ? 'initializing' : ''}`} 
+                  style={{ 
+                    width: progress === 0 ? '100%' : `${progress}%`,
+                    transition: progressStalled ? 'none' : 'width 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
+                    opacity: progress === 0 ? 0.3 : 1
+                  }}
+                >
+                  {progress > 0 ? `${Math.round(progress)}%` : ''}
                 </div>
               </div>
             </div>
           )}
           
+          
           <div className="main-content-area">
-        {/* Show sign in button when not logged in */}
-        {!currentUser && (
-          <div className="login-prompt">
-            <div className="login-card">
-              <h1>Welcome to Data Hub</h1>
-              <p>Sign in to access your knowledge management system</p>
-              <a href="http://localhost:8000/login/google" className="sign-in-button">
-                <img src="https://developers.google.com/identity/images/g-logo.png" alt="Google" />
-                Sign in with Google
-              </a>
-            </div>
-          </div>
-        )}
-        
-        {activeView === 'chat' && currentUser && (
-          <ChatApp />
-        )}
-        {activeView === 'connections' && currentUser && (
-          <ConnectionsDashboard 
-            currentUser={currentUser} 
-            setIsSyncing={setIsSyncing} 
-            refreshTrigger={refreshTrigger}
-            setActiveTaskId={setActiveTaskId}
-            setActiveTaskCount={setActiveTaskCount}
-          />
-        )}
-        {activeView === 'email' && currentUser && (
-          <EmailExplorer 
-          currentUser={currentUser} 
-          setIsSyncing={setIsSyncing} 
-          refreshTrigger={refreshTrigger}
-        />
-        )}
-        {activeView === 'drive_management' && currentUser && (
-          <DriveManagement 
-          currentUser={currentUser} 
-          setIsSyncing={setIsSyncing} 
-          setActiveTaskCount={setActiveTaskCount}
-          setCompletedTaskCount={setCompletedTaskCount}
-          refreshTrigger={refreshTrigger} 
-          setRefreshTrigger={setRefreshTrigger}
-          initialTab={initialDriveTab} 
-        />
-        )}
-        {activeView === 'explorer' && currentUser && (
-          <ExplorerView onTagClick={handleTagSearch} />
-        )}
+        {/* Routes */}
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/share/:shareId" element={<ShareViewer />} />
+          <Route path="/*" element={
+            !currentUser ? (
+              <Login />
+            ) : (
+              <>
+                {activeView === 'chat' && <ChatApp />}
+                {activeView === 'connections' && (
+                  <ConnectionsDashboard 
+                    currentUser={currentUser} 
+                    setIsSyncing={setIsSyncing} 
+                    refreshTrigger={refreshTrigger}
+                    setActiveTaskId={setActiveTaskId}
+                    setActiveTaskCount={setActiveTaskCount}
+                  />
+                )}
+                {activeView === 'email' && (
+                  <PermissionGate 
+                    requiredService="gmail" 
+                    serviceName="Gmail"
+                    onConnect={() => setShowUserProfile(true)}
+                  >
+                    <EmailExplorer 
+                      currentUser={currentUser} 
+                      setIsSyncing={setIsSyncing} 
+                      refreshTrigger={refreshTrigger}
+                    />
+                  </PermissionGate>
+                )}
+                {activeView === 'drive_management' && (
+                  <PermissionGate 
+                    requiredService="google_drive" 
+                    serviceName="Drive Management"
+                    onConnect={() => setShowUserProfile(true)}
+                  >
+                    <DriveManagement 
+                      currentUser={currentUser} 
+                      setIsSyncing={setIsSyncing} 
+                      setActiveTaskCount={setActiveTaskCount}
+                      setCompletedTaskCount={setCompletedTaskCount}
+                      refreshTrigger={refreshTrigger} 
+                      setRefreshTrigger={setRefreshTrigger}
+                      initialTab={initialDriveTab} 
+                    />
+                  </PermissionGate>
+                )}
+                {activeView === 'onedrive_management' && (
+                  <OneDriveManagement 
+                    currentUser={currentUser}
+                    onShowProfile={() => setShowUserProfile(true)}
+                  />
+                )}
+                {activeView === 'explorer' && (
+                  <ExplorerView onTagClick={handleTagSearch} />
+                )}
+              </>
+            )
+          } />
+        </Routes>
             {/* Hidden Settings View - Commented out but preserved for future use
             {activeView === 'settings' && currentUser && (
               <Settings currentUser={currentUser} />
@@ -1643,6 +1889,14 @@ function App() {
           }}
           chatData={exportChat}
           chatSessions={chatSessions}
+        />
+      )}
+      
+      {/* User Profile Modal */}
+      {showUserProfile && currentUser && (
+        <UserProfile
+          currentUser={currentUser}
+          onClose={() => setShowUserProfile(false)}
         />
       )}
       

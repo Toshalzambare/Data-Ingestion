@@ -59,6 +59,23 @@ def delta_drive_sync_task(user_email: str):
     perform_delta_drive_sync(user_email)
     return {"status": "success", "user": user_email}
 
+@celery_app.task(name='delta_onedrive_sync_task')
+def delta_onedrive_sync_task(user_id: int):
+    """Background task for a delta sync of a user's OneDrive."""
+    import sys
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from onedrive_services import OneDriveService
+    from database import SessionLocal
+    
+    print(f"Celery worker: Starting delta OneDrive sync for user {user_id}")
+    db = SessionLocal()
+    try:
+        OneDriveService.perform_delta_sync(db, user_id)
+    finally:
+        db.close()
+    return {"status": "success", "user_id": user_id}
+
 @celery_app.task(name='ingest_single_drive_file_task')
 def ingest_single_drive_file_task(user_email: str, google_file_id: str, start_weight: int, task_weight: int, total_weight: int, task_index: int, total_tasks: int):
     """Background task to ingest a single file from Google Drive."""

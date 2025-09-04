@@ -29,3 +29,13 @@ def create_db_and_tables():
     """
     from models import Base # Import Base from our models file
     Base.metadata.create_all(bind=engine)
+
+def get_db():
+    """
+    Dependency to get database session
+    """
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

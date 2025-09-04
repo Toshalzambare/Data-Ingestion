@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, LargeBinary, Boolean, DateTime, Text, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, LargeBinary, Boolean, DateTime, Text, ForeignKey, JSON, Index, UniqueConstraint
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -11,18 +11,32 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True, nullable=False)
+    username = Column(String, unique=True, index=True, nullable=True)  # For email/password login
     name = Column(String)
     
-    # We store the refresh_token in an encrypted format (LargeBinary for bytes)
-    encrypted_refresh_token = Column(LargeBinary, nullable=True)
+    # Authentication fields
+    hashed_password = Column(String, nullable=True)  # For email/password authentication
+    email_verified = Column(Boolean, default=False)
+    profile_picture = Column(String, nullable=True)
+    mobile_number = Column(String, nullable=True)
+    
+    # Account metadata
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+    last_login = Column(DateTime, nullable=True)
+    
+    # Legacy fields (to be migrated to connectors)
+    encrypted_refresh_token = Column(LargeBinary, nullable=True)  # Will be moved to connectors
     google_drive_change_token = Column(String, nullable=True)
     is_initial_sync_complete = Column(Boolean, default=False)
-
     google_channel_id = Column(String, nullable=True, index=True)
     sync_status = Column(String, default='idle', nullable=False)
     
-    # Relationship to share links
+    # Relationships
     share_links = relationship("ShareLink", back_populates="user", cascade="all, delete-orphan")
+    connectors = relationship("Connector", back_populates="user", cascade="all, delete-orphan")
+    email_verification_tokens = relationship("EmailVerificationToken", back_populates="user", cascade="all, delete-orphan")
+    password_reset_tokens = relationship("PasswordResetToken", back_populates="user", cascade="all, delete-orphan")
 
 
 class IngestionRule(Base):
@@ -42,6 +56,7 @@ class SyncedFile(Base):
     user_email = Column(String, index=True, nullable=False)
     file_id = Column(String, index=True, nullable=False)
     file_name = Column(String, nullable=False)
+    source_type = Column(String, default="google_drive")  # 'google_drive' or 'onedrive'
 
 
 class PendingUpdate(Base):
@@ -53,6 +68,7 @@ class PendingUpdate(Base):
     file_id = Column(String, index=True, nullable=False)
     file_name = Column(String, nullable=False)
     change_type = Column(String, nullable=False) # Will be 'added', 'modified', or 'deleted'
+    source_type = Column(String, default='google_drive', nullable=False)  # 'google_drive' or 'onedrive'
     timestamp = Column(DateTime, server_default=func.now(), nullable=False)
 
 
@@ -233,3 +249,66 @@ class ShareComment(Base):
     
     # Relationships
     share_link = relationship("ShareLink", back_populates="comments")
+
+
+class Connector(Base):
+    """Stores OAuth tokens for connected services per user"""
+    __tablename__ = "connectors"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    service_name = Column(String, nullable=False)  # 'google_drive', 'gmail', 'onedrive', etc.
+    service_email = Column(String, nullable=True)  # Email associated with the service
+    
+    # Token storage (encrypted)
+    encrypted_access_token = Column(LargeBinary, nullable=True)
+    encrypted_refresh_token = Column(LargeBinary, nullable=False)
+    token_expiry = Column(DateTime, nullable=True)
+    
+    # Service-specific metadata
+    service_metadata = Column(JSON, nullable=True)  # Store service-specific data
+    scopes = Column(JSON, nullable=True)  # List of granted OAuth scopes
+    delta_token = Column(String, nullable=True)  # For tracking changes (OneDrive delta, Gmail history id, etc.)
+    
+    # Connection status
+    is_active = Column(Boolean, default=True)
+    connected_at = Column(DateTime, server_default=func.now(), nullable=False)
+    last_synced = Column(DateTime, nullable=True)
+    sync_status = Column(String, default='idle')  # 'idle', 'syncing', 'error'
+    error_message = Column(Text, nullable=True)
+    
+    # Relationships
+    user = relationship("User", back_populates="connectors")
+    
+    # Unique constraint: one connector per service per user
+    __table_args__ = (UniqueConstraint('user_id', 'service_name', name='_user_service_uc'),)
+
+
+class EmailVerificationToken(Base):
+    """Tokens for email verification"""
+    __tablename__ = "email_verification_tokens"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    token = Column(String, unique=True, index=True, nullable=False)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    used = Column(Boolean, default=False)
+    
+    # Relationship
+    user = relationship("User", back_populates="email_verification_tokens")
+
+
+class PasswordResetToken(Base):
+    """Tokens for password reset"""
+    __tablename__ = "password_reset_tokens"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    token = Column(String, unique=True, index=True, nullable=False)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    used = Column(Boolean, default=False)
+    
+    # Relationship
+    user = relationship("User", back_populates="password_reset_tokens")

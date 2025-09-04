@@ -107,3 +107,41 @@ opencv-python-headless
 python-dotenv
 passlib[bcrypt]
 pdfkit
+
+pydantic
+passlib[bcrypt]
+python-jose[cryptography]
+python-multipart
+pydantic[email]
+
+# Core Authentication Dependencies
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg2-binary
+bcrypt>=4.0.0
+passlib[bcrypt]>=1.7.4
+pyjwt
+pydantic
+python-multipart
+email-validator
+cryptography
+python-dotenv
+tabulate
+
+# Service Dependencies
+minio
+redis
+qdrant-client
+requests
+
+# Google OAuth Dependencies  
+google-auth
+google-auth-oauthlib
+google-auth-httplib2
+
+# Testing (Optional)
+pytest
+httpx
+
+torch --index-url https://download.pytorch.org/whl/cpu

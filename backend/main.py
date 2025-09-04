@@ -11,17 +11,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from sentence_transformers import SentenceTransformer
 from transformers import CLIPProcessor, CLIPModel
 from fastapi.responses import RedirectResponse
-from google_auth import get_google_auth_url, get_google_tokens
+# from google_auth import get_google_auth_url, get_google_tokens  # Deprecated - using auth_dependencies now
 from jose import jwt, JOSEError
 from fastapi import Request, Response, Depends, HTTPException, status, Header
 from datetime import datetime, timedelta, timezone
 from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, get_all_drive_files,delete_drive_file_by_id,get_full_drive_tree
+from auth_dependencies import (
+    get_current_user_dependency,
+    get_gmail_credentials,
+    get_google_drive_credentials,
+    get_service_credentials
+)
 from database import create_db_and_tables
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from fastapi import Depends
 from database import SessionLocal
-from models import User, IngestionRule, SyncedFile, PendingUpdate, ChatSession, ChatMessage, ChatCitation, SharedChat, FocusTemplate, ShareLink, ShareAccessLog, ShareComment, FocusSession
+from models import User, IngestionRule, SyncedFile, PendingUpdate, ChatSession, ChatMessage, ChatCitation, SharedChat, FocusTemplate, ShareLink, ShareAccessLog, ShareComment, FocusSession, Connector
 from security import encrypt_token
 from googleapiclient.discovery import build
 from celery_worker import (
@@ -78,6 +84,14 @@ app = FastAPI(title="Knowledge Hub API")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 app.add_middleware(CORSMiddleware, allow_origins=[FRONTEND_URL, "http://localhost:3000"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
+# Include authentication routes
+from auth_routes import router as auth_router
+app.include_router(auth_router)
+
+# Include OneDrive routes
+from onedrive_routes import router as onedrive_router
+app.include_router(onedrive_router)
+
 @app.middleware("http")
 async def refresh_session_middleware(request: Request, call_next):
     """
@@ -86,6 +100,10 @@ async def refresh_session_middleware(request: Request, call_next):
     expiry time, keeping the user logged in as long as they are active.
     """
     response = await call_next(request) # First, process the request
+    
+    # Skip token refresh for logout requests
+    if request.url.path == "/logout" or request.url.path == "/auth/logout":
+        return response
     
     try:
         token = request.cookies.get("session_token")
@@ -266,68 +284,38 @@ def generate_final_answer(question: str, chat_history: list, context_chunks: lis
     """
     return get_ollama_response(answer_prompt)
 
-def get_current_user_optional(request: Request, db: Session = Depends(get_db)) -> dict | None:
-    token = request.cookies.get("session_token")
-    if not token:
-        return None
+# DEPRECATED: This should be replaced with optional authentication from auth_service
+def get_current_user_optional(request: Request, db: Session = Depends(get_db)):
+    """Optional authentication - returns User object or None"""
+    from auth_service import AuthService
     try:
-        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
-        user_email = payload.get("sub")
-        if not user_email:
-            return None
-
-        # --- ADD THE SAME DATABASE CHECK HERE ---
-        user = db.query(User).filter(User.email == user_email).first()
-        if not user:
-            return None # If user not found, return None as if not logged in
-            
-        return {"email": user.email}
-    except JOSEError:
+        return AuthService.get_current_user(request, db)
+    except:
         return None
 
 
-# Change the function signature to accept a db session
-def get_google_credentials(request: Request, db: Session = Depends(get_db)):
-    """
-    A dependency that verifies the user's JWT and reconstructs their
-    Google credentials. To be used by any endpoint that needs to talk to Google APIs.
-    """
-    token = request.cookies.get("session_token")
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-        )
-    try:
-        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
-        user_email = payload.get("sub")
-        if not user_email:
-            raise HTTPException(status_code=401, detail="Invalid token payload")
-
-        # --- ADD THIS DATABASE CHECK ---
-        user = db.query(User).filter(User.email == user_email).first()
-        if not user:
-            # If user is not in the DB, the session is invalid.
-            raise HTTPException(status_code=401, detail="User not found")
-        
-        return {"email": user.email}
-
-    except JOSEError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token",
-        )
+# DEPRECATED: Using service-specific dependencies from auth_dependencies.py
+# def get_google_credentials(request: Request, db: Session = Depends(get_db)):
+#     """
+#     DEPRECATED - This function has been replaced by service-specific dependencies:
+#     - get_current_user_dependency: For general authentication
+#     - get_gmail_credentials: For Gmail-specific endpoints
+#     - get_google_drive_credentials: For Google Drive-specific endpoints
+#     
+#     The old implementation is preserved here for reference but should not be used.
+#     """
+#     pass
 
 # --- API Endpoints ---
 
 @app.post("/sync/stop", tags=["Sync Control"])
 def stop_sync(
     request: StopSyncRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: dict = Depends(get_google_drive_credentials),
     db: Session = Depends(get_db)
 ):
     """Stop sync and clean up all associated data."""
-    user_email = current_user.get("email")
+    user_email = current_user['email']
     task_id = request.task_id
 
     # Set the database flag first to signal cancellation
@@ -392,12 +380,12 @@ def stop_sync(
 
 @app.post("/drive/trigger-sync", tags=["Google Drive"])
 def trigger_sync(
-    current_user: dict = Depends(get_google_credentials)
+    current_user: dict = Depends(get_google_drive_credentials)
 ):
     """
     Manually triggers a delta sync for the logged-in user.
     """
-    user_email = current_user.get("email")
+    user_email = current_user['email']
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
@@ -408,22 +396,22 @@ def trigger_sync(
 
 @app.get("/settings/rules", tags=["Settings"])
 def get_rules(
-    current_user: dict = Depends(get_google_credentials), 
+    current_user: User = Depends(get_current_user_dependency), 
     db: Session = Depends(get_db)
 ):
     """Fetches all ingestion rules for the current user."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     rules = db.query(IngestionRule).filter(IngestionRule.user_email == user_email).all()
     return {"rules": rules}
 
 @app.post("/settings/rules", tags=["Settings"])
 def create_rule(
     rule: Rule,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Creates a new ingestion rule for the current user."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     
     # Prevent duplicate rules
     existing_rule = db.query(IngestionRule).filter_by(
@@ -449,11 +437,11 @@ def create_rule(
 @app.delete("/settings/rules/{rule_id}", tags=["Settings"])
 def delete_rule(
     rule_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Deletes an ingestion rule for the current user."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     rule_to_delete = db.query(IngestionRule).filter_by(id=rule_id, user_email=user_email).first()
     
     if not rule_to_delete:
@@ -491,29 +479,50 @@ def google_notifications(
 
 
 @app.get("/progress/stream", tags=["Progress"])
-async def progress_stream(current_user: dict = Depends(get_google_credentials)):
+async def progress_stream(current_user: User = Depends(get_current_user_dependency)):
     """
     Streams ingestion progress updates to the client using SSE.
     """
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     async def event_generator():
-        pubsub = redis_client.pubsub()
-        # Subscribe to the user-specific progress channel
-        await pubsub.subscribe(f"progress:{user_email}")
         try:
-            while True:
-                # Wait for a message from the channel
-                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=10)
-                if message:
-                    yield {"data": message['data']}
-                await asyncio.sleep(0.1)
-        except asyncio.CancelledError:
-            print(f"SSE connection closed for {user_email}")
-            await pubsub.unsubscribe(f"progress:{user_email}")
-            raise
+            pubsub = redis_client.pubsub()
+            # Subscribe to the user-specific progress channel
+            await pubsub.subscribe(f"progress:{user_email}")
+            try:
+                while True:
+                    # Wait for a message from the channel
+                    message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=10)
+                    if message and message['data']:
+                        try:
+                            # Validate that message data is valid JSON
+                            import json
+                            if isinstance(message['data'], str):
+                                json.loads(message['data'])  # Validate JSON format
+                                yield {"data": message['data']}
+                            elif isinstance(message['data'], bytes):
+                                decoded_data = message['data'].decode('utf-8')
+                                json.loads(decoded_data)  # Validate JSON format
+                                yield {"data": decoded_data}
+                            else:
+                                print(f"Invalid message format: {type(message['data'])}")
+                        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                            print(f"Skipping invalid SSE message: {e}")
+                            continue
+                    await asyncio.sleep(0.1)
+            except asyncio.CancelledError:
+                print(f"SSE connection closed for {user_email}")
+                await pubsub.unsubscribe(f"progress:{user_email}")
+                raise
+        except Exception as e:
+            # Handle Redis connection errors gracefully
+            print(f"Redis connection error for progress stream: {e}")
+            # Return a single error event and close the stream
+            yield {"event": "error", "data": "Progress updates unavailable"}
+            return
 
     return EventSourceResponse(event_generator())
 
@@ -534,7 +543,17 @@ def logout(response: Response):
     """
     Logs the user out by clearing the session token cookie.
     """
-    response.delete_cookie(key="session_token")
+    # Clear the cookie by setting it to expire immediately
+    response.set_cookie(
+        key="session_token",
+        value="",
+        max_age=0,
+        expires=0,
+        path="/",
+        httponly=True,
+        secure=False,  # Match the setting used in middleware
+        samesite="lax"
+    )
     return {"status": "success", "message": "Logged out"}
 
 
@@ -613,8 +632,84 @@ def auth_google_callback(code: str, db: Session = Depends(get_db)):
     
     return redirect_response
 
+@app.post("/drive/check-updates", tags=["Google Drive"])
+def check_drive_updates(current_user: User = Depends(get_current_user_dependency), db: Session = Depends(get_db)):
+    """
+    Manually triggers delta sync to check for Google Drive updates.
+    This endpoint is called when the user opens the Drive Management page.
+    """
+    print(f"\n=== DRIVE CHECK-UPDATES ENDPOINT CALLED ===")
+    user_email = current_user.email
+    print(f"User: {user_email}")
+    
+    # Check if user has Google Drive connected (check BOTH old and new methods)
+    user = db.query(User).filter(User.email == user_email).first()
+    print(f"User found: {bool(user)}")
+    
+    # Check new method (Connector table)
+    google_drive_connector = db.query(Connector).filter(
+        Connector.user_id == current_user.id,
+        Connector.service_name == 'google_drive'
+    ).first()
+    
+    has_google_drive = bool(user.encrypted_refresh_token) or (google_drive_connector and google_drive_connector.encrypted_refresh_token)
+    print(f"Has Google Drive (old method): {bool(user.encrypted_refresh_token) if user else False}")
+    print(f"Has Google Drive (new method): {bool(google_drive_connector and google_drive_connector.encrypted_refresh_token)}")
+    
+    if has_google_drive:
+        print(f"✅ MANUALLY TRIGGERING GOOGLE DRIVE DELTA SYNC for {user_email}")
+        task = delta_drive_sync_task.delay(user_email)
+        print(f"Task ID: {task.id}")
+        
+        # Also try to renew webhook
+        try:
+            watch_google_drive(user_email)
+            print(f"✅ Webhook renewed successfully")
+        except Exception as e:
+            print(f"⚠️ Failed to setup webhook: {e}")
+        
+        print(f"=== END DRIVE CHECK-UPDATES ===")
+        return {"status": "checking", "message": "Checking for Google Drive updates..."}
+    
+    print(f"⚠️ No Google Drive connected for {user_email}")
+    print(f"  Old method token: {bool(user.encrypted_refresh_token) if user else False}")
+    print(f"  New method connector: {bool(google_drive_connector)}")
+    print(f"=== END DRIVE CHECK-UPDATES ===")
+    return {"status": "not_connected", "message": "Google Drive not connected"}
+
+@app.post("/onedrive/check-updates", tags=["OneDrive"])
+def check_onedrive_updates(current_user: User = Depends(get_current_user_dependency), db: Session = Depends(get_db)):
+    """
+    Manually triggers delta sync to check for OneDrive updates.
+    This endpoint is called when the user opens the OneDrive Management page.
+    """
+    print(f"\n=== ONEDRIVE CHECK-UPDATES ENDPOINT CALLED ===")
+    user_id = current_user.id
+    print(f"User ID: {user_id}, Email: {current_user.email}")
+    
+    # Check if user has OneDrive connected
+    connector = db.query(Connector).filter(
+        Connector.user_id == user_id,
+        Connector.service_name == "onedrive"
+    ).first()
+    
+    print(f"OneDrive connector found: {bool(connector)}")
+    if connector:
+        print(f"Has OneDrive access token: {bool(connector.encrypted_access_token)}")
+    
+    if connector and connector.encrypted_access_token:
+        print(f"✅ MANUALLY TRIGGERING ONEDRIVE DELTA SYNC for user {user_id}")
+        task = delta_onedrive_sync_task.delay(user_id)
+        print(f"Task ID: {task.id}")
+        print(f"=== END ONEDRIVE CHECK-UPDATES ===")
+        return {"status": "checking", "message": "Checking for OneDrive updates..."}
+    
+    print(f"⚠️ No OneDrive connected for user {user_id}")
+    print(f"=== END ONEDRIVE CHECK-UPDATES ===")
+    return {"status": "not_connected", "message": "OneDrive not connected"}
+
 @app.get("/drive/files", tags=["Google Drive"])
-def get_drive_files(google_creds: dict = Depends(get_google_credentials)):
+def get_drive_files(google_creds: dict = Depends(get_google_drive_credentials)):
     """
     Lists files from the authenticated user's Google Drive.
     """
@@ -623,12 +718,12 @@ def get_drive_files(google_creds: dict = Depends(get_google_credentials)):
     return files
 
 # @app.get("/drive/synced-files", tags=["Google Drive"])
-# def get_synced_drive_files(current_user: dict = Depends(get_google_credentials)):
+# def get_synced_drive_files(current_user: dict = Depends(get_google_drive_credentials)):
 #     """
 #     Gets a list of all Google Drive files that have been synced for the
 #     currently logged-in user.
 #     """
-#     user_email = current_user.get("email")
+#     user_email = current_user.email
 #     if not user_email:
 #         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
@@ -682,8 +777,8 @@ def get_drive_files(google_creds: dict = Depends(get_google_credentials)):
 # # In backend/main.py
 
 @app.get("/drive/synced-tree/{folder_id}", tags=["Google Drive"])
-def get_synced_drive_tree(folder_id: str, current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
-    user_email = current_user.get("email")
+def get_synced_drive_tree(folder_id: str, current_user: dict = Depends(get_google_drive_credentials), db: Session = Depends(get_db)):
+    user_email = current_user['email']
     creds = _get_credentials_for_user(user_email)
     if not creds: raise HTTPException(status_code=404, detail="User credentials not found.")
 
@@ -756,8 +851,8 @@ def get_synced_drive_tree(folder_id: str, current_user: dict = Depends(get_googl
         raise HTTPException(status_code=500, detail="Error retrieving drive tree.")
 
 # @app.get("/drive/tree/{folder_id}", tags=["Google Drive"])
-# def get_drive_tree(folder_id: str, current_user: dict = Depends(get_google_credentials)):
-#     user_email = current_user.get("email")
+# def get_drive_tree(folder_id: str, current_user: dict = Depends(get_google_drive_credentials)):
+#     user_email = current_user.email
 #     if not user_email:
 #         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
@@ -846,9 +941,9 @@ def get_synced_drive_tree(folder_id: str, current_user: dict = Depends(get_googl
 #         raise HTTPException(status_code=500, detail="Error retrieving drive tree.")
 
 @app.post("/drive/files/{google_file_id}/ingest", tags=["Google Drive"])
-def ingest_drive_file(google_file_id: str, current_user: dict = Depends(get_google_credentials)):
+def ingest_drive_file(google_file_id: str, current_user: dict = Depends(get_google_drive_credentials)):
     """Triggers the ingestion of a single Google Drive file."""
-    user_email = current_user.get("email")
+    user_email = current_user['email']
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -856,9 +951,9 @@ def ingest_drive_file(google_file_id: str, current_user: dict = Depends(get_goog
     return {"status": "acknowledged", "message": "File ingestion has started.", "task_id": task.id}
 
 @app.delete("/drive/files/{google_file_id}", tags=["Google Drive"])
-def desync_drive_file(google_file_id: str, current_user: dict = Depends(get_google_credentials)):
+def desync_drive_file(google_file_id: str, current_user: dict = Depends(get_google_drive_credentials)):
     """De-syncs (deletes) a single Google Drive file from our system."""
-    user_email = current_user.get("email")
+    user_email = current_user['email']
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
         
@@ -875,6 +970,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
     """
     Checks the session cookie and returns the current user's data,
     including their initial sync status.
+    Also triggers delta sync if user has been away.
     """
     token = request.cookies.get("session_token")
     if not token:
@@ -903,11 +999,11 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/sources")
-def get_sources(current_user: dict | None = Depends(get_current_user_optional)):
-    if not current_user or not current_user.get("email"):
+def get_sources(current_user = Depends(get_current_user_optional)):
+    if not current_user:
         return {"sources": []}
 
-    user_email = current_user["email"]
+    user_email = current_user.email
     
     # --- THIS FILTER IS NOW MORE SPECIFIC ---
     # It finds points that belong to the user AND where the 'google_file_id' key is MISSING.
@@ -951,9 +1047,9 @@ def get_sources(current_user: dict | None = Depends(get_current_user_optional)):
 @app.post("/ingest_url", summary="Ingest content from a URL")
 def ingest_from_url(
     request: UrlRequest,
-    current_user: dict = Depends(get_google_credentials)
+    current_user: User = Depends(get_current_user_dependency)
 ):
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
@@ -966,9 +1062,9 @@ def ingest_from_url(
 def upload_document(
     file: UploadFile = File(...),
     # Use our dependency to get the logged-in user's identity
-    current_user: dict = Depends(get_google_credentials)
+    current_user: User = Depends(get_current_user_dependency)
 ):
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
@@ -987,9 +1083,9 @@ def upload_document(
 @app.post("/delete")
 def delete_document(
     request: FilenameRequest,
-    current_user: dict = Depends(get_google_credentials) # Use the strict dependency
+    current_user: User = Depends(get_current_user_dependency) # Use the strict dependency
 ):
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1020,12 +1116,12 @@ def delete_document(
     return {"status": "success", "deleted_filename": filename_to_delete}
 
 @app.get("/tags", tags=["Metadata"])
-def get_user_tags(current_user: dict = Depends(get_google_credentials)):
+def get_user_tags(current_user: User = Depends(get_current_user_dependency)):
     """
     Retrieves a unique, aggregated list of all 'KeyTopics' and 'ProjectNames'
     extracted from the user's ingested documents.
     """
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
 
@@ -1074,10 +1170,10 @@ def get_user_tags(current_user: dict = Depends(get_google_credentials)):
 @app.post("/ask")
 def ask_question(
     request: AskRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
 
@@ -1207,21 +1303,21 @@ def ask_question(
 
 
 @app.get("/emails/list/{category}", tags=["Gmail"])
-def get_email_list(category: str, page_token: str = None, current_user: dict = Depends(get_google_credentials)):
+def get_email_list(category: str, page_token: str = None, current_user: dict = Depends(get_gmail_credentials)):
     """
     Fetches a list of email headers for a given category (e.g., INBOX, SPAM).
     """
-    user_email = current_user.get("email")
+    user_email = current_user['email']
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     return list_emails(user_email=user_email, category=category.upper(), page_token=page_token)
 
 @app.post("/emails/{message_id}/ingest", tags=["Gmail"])
-def schedule_email_ingest(message_id: str, current_user: dict = Depends(get_google_credentials)):
+def schedule_email_ingest(message_id: str, current_user: dict = Depends(get_gmail_credentials)):
     """
     Schedules a background task to ingest a single email and its attachments.
     """
-    user_email = current_user.get("email")
+    user_email = current_user['email']
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
@@ -1231,11 +1327,11 @@ def schedule_email_ingest(message_id: str, current_user: dict = Depends(get_goog
 
 
 @app.post("/emails/status", tags=["Gmail"])
-def get_email_statuses(request: EmailStatusRequest, current_user: dict = Depends(get_google_credentials)):
+def get_email_statuses(request: EmailStatusRequest, current_user: dict = Depends(get_gmail_credentials)):
     """
     Checks which of the given email IDs are already synced for the user.
     """
-    user_email = current_user.get("email")
+    user_email = current_user['email']
     synced_ids = set()
     
     # Query Qdrant for points that match the user's email and any of the provided IDs
@@ -1255,33 +1351,33 @@ def get_email_statuses(request: EmailStatusRequest, current_user: dict = Depends
     return {"synced_ids": list(synced_ids)}
 
 @app.delete("/emails/{message_id}", tags=["Gmail"])
-def desync_email(message_id: str, current_user: dict = Depends(get_google_credentials)):
+def desync_email(message_id: str, current_user: dict = Depends(get_gmail_credentials)):
     """
     De-syncs an email and its attachments from the system.
     """
-    user_email = current_user.get("email")
+    user_email = current_user['email']
     return delete_email_by_id(user_email, message_id)
 
 @app.post("/emails/sync-all", tags=["Gmail"])
-def schedule_sync_all(request: SyncAllRequest, current_user: dict = Depends(get_google_credentials)):
-    user_email = current_user.get("email")
+def schedule_sync_all(request: SyncAllRequest, current_user: dict = Depends(get_gmail_credentials)):
+    user_email = current_user['email']
     task = bulk_ingest_emails_task.delay(user_email, request.category)
     return {"status": "success", "message": "Bulk email sync has been scheduled.", "task_id": task.id}
 
 @app.post("/emails/desync-all", tags=["Gmail"])
-def schedule_desync_all(current_user: dict = Depends(get_google_credentials)):
-    user_email = current_user.get("email")
+def schedule_desync_all(current_user: dict = Depends(get_gmail_credentials)):
+    user_email = current_user['email']
     task = bulk_desync_emails_task.delay(user_email)
     return {"status": "success", "message": "Bulk email de-sync has been scheduled.", "task_id": task.id}
 
 @app.get("/drive/full-tree", tags=["Drive Management"])
-def list_full_drive_tree(current_user: dict = Depends(get_google_credentials)):
-     user_email = current_user.get("email")
+def list_full_drive_tree(current_user: dict = Depends(get_google_drive_credentials)):
+     user_email = current_user['email']
      return get_full_drive_tree(user_email=user_email)
 
 @app.get("/drive/synced-selection", tags=["Drive Management"])
-def get_synced_selection(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
-    user_email = current_user.get("email")
+def get_synced_selection(current_user: dict = Depends(get_google_drive_credentials), db: Session = Depends(get_db)):
+    user_email = current_user['email']
     synced_files = db.query(SyncedFile.file_id).filter(SyncedFile.user_email == user_email).all()
     synced_file_ids = [item[0] for item in synced_files]
     return {"synced_file_ids": synced_file_ids}
@@ -1289,10 +1385,10 @@ def get_synced_selection(current_user: dict = Depends(get_google_credentials), d
 @app.post("/drive/update-selection", tags=["Drive Management"])
 def update_synced_selection(
     request: UpdateSelectionRequest, 
-    current_user: dict = Depends(get_google_credentials),
+    current_user: dict = Depends(get_google_drive_credentials),
     db: Session = Depends(get_db) # Add DB session dependency
 ):
-    user_email = current_user.get("email")
+    user_email = current_user['email']
     
     # Perform the calculation synchronously to get an immediate task count.
     # This is fast because it's just a database query.
@@ -1325,20 +1421,20 @@ def update_synced_selection(
         }
 
 @app.get("/drive/pending-updates-count", tags=["Drive Management"])
-def get_pending_updates_count(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
-    user_email = current_user.get("email")
+def get_pending_updates_count(current_user: User = Depends(get_current_user_dependency), db: Session = Depends(get_db)):
+    user_email = current_user.email
     count = db.query(PendingUpdate).filter(PendingUpdate.user_email == user_email).count()
     return {"count": count}
 
 @app.get("/drive/pending-updates", tags=["Drive Management"])
-def get_pending_updates(current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
-    user_email = current_user.get("email")
+def get_pending_updates(current_user: User = Depends(get_current_user_dependency), db: Session = Depends(get_db)):
+    user_email = current_user.email
     updates = db.query(PendingUpdate).filter(PendingUpdate.user_email == user_email).all()
     return {"updates": updates}
 
 @app.post("/drive/apply-updates", tags=["Drive Management"])
-def apply_pending_updates(request: UpdateRequest, current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
-    user_email = current_user.get("email")
+def apply_pending_updates(request: UpdateRequest, current_user: User = Depends(get_current_user_dependency), db: Session = Depends(get_db)):
+    user_email = current_user.email
     updates_to_process = db.query(PendingUpdate).filter(
        PendingUpdate.user_email == user_email,
        PendingUpdate.id.in_(request.update_ids)
@@ -1349,8 +1445,8 @@ def apply_pending_updates(request: UpdateRequest, current_user: dict = Depends(g
     return {"status": "success", "total_tasks": updates_to_process}
 
 @app.post("/drive/ignore-updates", tags=["Drive Management"])
-def ignore_pending_updates(request: UpdateRequest, current_user: dict = Depends(get_google_credentials), db: Session = Depends(get_db)):
-    user_email = current_user.get("email")
+def ignore_pending_updates(request: UpdateRequest, current_user: User = Depends(get_current_user_dependency), db: Session = Depends(get_db)):
+    user_email = current_user.email
     
     # Delete the specified pending updates from the database
     db.query(PendingUpdate).filter(
@@ -1367,11 +1463,11 @@ def ignore_pending_updates(request: UpdateRequest, current_user: dict = Depends(
 def list_chat_sessions(
     page: int = 1,
     limit: int = 20,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """List user's chat sessions with pagination."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1426,11 +1522,11 @@ def list_chat_sessions(
 @app.post("/chats", tags=["Chat History"], response_model=ChatSessionResponse)
 def create_chat_session(
     request: CreateChatSessionRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Create a new chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1450,11 +1546,11 @@ def create_chat_session(
 @app.get("/chats/{session_id}", tags=["Chat History"], response_model=ChatSessionWithMessagesResponse)
 def get_chat_session(
     session_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Get a specific chat session with all messages and citations."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1473,11 +1569,11 @@ def get_chat_session(
 def update_chat_session(
     session_id: int,
     request: UpdateChatSessionRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Update chat session (title, focus_files)."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1505,11 +1601,11 @@ def update_chat_session(
 @app.delete("/chats/{session_id}", tags=["Chat History"])
 def delete_chat_session(
     session_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Delete a chat session and all its messages."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1532,11 +1628,11 @@ def delete_chat_session(
 def add_message_to_chat(
     session_id: int,
     request: CreateChatMessageRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Add a message to a chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1587,11 +1683,11 @@ def save_message_citations(
     chat_id: int,
     message_id: int,
     citations_data: dict,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Save citations for a specific message."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1636,11 +1732,11 @@ def save_message_citations(
 def get_message_citations(
     chat_id: int,
     message_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Get citations for a specific message."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1679,11 +1775,11 @@ def get_message_citations(
 @app.delete("/chats/cleanup", tags=["Chat History"])
 def cleanup_old_chats(
     days_old: int = 15,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Remove chat sessions older than specified days (default: 15 days)."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1712,11 +1808,11 @@ def cleanup_old_chats(
 @app.post("/chats/{session_id}/pin", tags=["Chat Management"])
 def pin_chat(
     session_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Pin or unpin a chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1737,11 +1833,11 @@ def pin_chat(
 @app.delete("/chats/{session_id}/pin", tags=["Chat Management"])
 def unpin_chat(
     session_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Unpin a chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1764,11 +1860,11 @@ def unpin_chat(
 def add_tag(
     session_id: int,
     tag_data: dict,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Add a tag to a chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1800,11 +1896,11 @@ def add_tag(
 def remove_tag(
     session_id: int,
     tag: str,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Remove a tag from a chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1827,11 +1923,11 @@ def remove_tag(
 @app.post("/chats/share", tags=["Chat Sharing"])
 def create_shared_chat(
     share_data: dict,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Create a shareable link for a chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1895,11 +1991,11 @@ def create_shared_chat(
 # Focus Mode Template Endpoints
 @app.get("/focus-templates", tags=["Focus Mode"])
 def get_focus_templates(
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Get all focus mode templates for the current user."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1923,11 +2019,11 @@ def get_focus_templates(
 @app.post("/focus-templates", tags=["Focus Mode"])
 def create_focus_template(
     template_data: dict,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Create a new focus mode template."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1960,11 +2056,11 @@ def create_focus_template(
 @app.delete("/focus-templates/{template_id}", tags=["Focus Mode"])
 def delete_focus_template(
     template_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Delete a focus mode template."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -1984,11 +2080,11 @@ def delete_focus_template(
 # Focus Mode History and Statistics
 @app.get("/focus-history", tags=["Focus Mode"])
 def get_focus_history(
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Get focus mode history for the current user."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -2011,11 +2107,11 @@ def get_focus_history(
 
 @app.get("/focus-statistics", tags=["Focus Mode"])
 def get_focus_statistics(
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Get focus mode usage statistics."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -2056,11 +2152,11 @@ def get_focus_statistics(
 @app.post("/chats/export/markdown", tags=["Chat Export"])
 def export_chats_markdown(
     export_data: dict,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Export chat sessions as Markdown."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -2094,11 +2190,11 @@ def export_chats_markdown(
 @app.post("/chats/export/pdf", tags=["Chat Export"])
 def export_chats_pdf(
     export_data: dict,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Export chat sessions as PDF."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
@@ -2212,7 +2308,7 @@ class AddCommentRequest(BaseModel):
 def create_share_link(
     session_id: int,
     request: CreateShareLinkRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Create a shareable link for a chat session"""
@@ -2220,14 +2316,14 @@ def create_share_link(
     # Verify chat session exists and belongs to user
     session = db.query(ChatSession).filter(
         ChatSession.id == session_id,
-        ChatSession.user_email == current_user.get("email")
+        ChatSession.user_email == current_user.email
     ).first()
     
     if not session:
         raise HTTPException(status_code=404, detail="Chat session not found")
     
     # Get user ID
-    user = db.query(User).filter(User.email == current_user.get("email")).first()
+    user = db.query(User).filter(User.email == current_user.email).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -2734,7 +2830,7 @@ def add_comment_to_shared_chat(
 def list_chat_share_links(
     session_id: int,
     include_expired: bool = False,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """List all share links for a chat session"""
@@ -2742,7 +2838,7 @@ def list_chat_share_links(
     # Verify chat session belongs to user
     session = db.query(ChatSession).filter(
         ChatSession.id == session_id,
-        ChatSession.user_email == current_user.get("email")
+        ChatSession.user_email == current_user.email
     ).first()
     
     if not session:
@@ -2783,13 +2879,13 @@ def list_chat_share_links(
 @app.delete("/shares/{share_id}", tags=["Chat Sharing"])
 def revoke_share_link(
     share_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Revoke a share link"""
     
     # Get user
-    user = db.query(User).filter(User.email == current_user.get("email")).first()
+    user = db.query(User).filter(User.email == current_user.email).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -2809,13 +2905,13 @@ def revoke_share_link(
 @app.get("/shares/{share_id}/analytics", tags=["Chat Sharing"])
 def get_share_analytics(
     share_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Get analytics for a share link"""
     
     # Get user
-    user = db.query(User).filter(User.email == current_user.get("email")).first()
+    user = db.query(User).filter(User.email == current_user.email).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -2852,7 +2948,7 @@ class BulkExportRequest(BaseModel):
 def export_single_chat(
     session_id: int,
     request: ExportChatRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Export a single chat session in the specified format"""
@@ -2860,7 +2956,7 @@ def export_single_chat(
     # Verify chat session belongs to user
     session = db.query(ChatSession).filter(
         ChatSession.id == session_id,
-        ChatSession.user_email == current_user.get("email")
+        ChatSession.user_email == current_user.email
     ).first()
     
     if not session:
@@ -2985,7 +3081,7 @@ def export_single_chat(
 @app.post("/chats/export-bulk", tags=["Chat Export"])
 def export_multiple_chats(
     request: BulkExportRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Export multiple chat sessions as a ZIP file"""
@@ -2993,7 +3089,7 @@ def export_multiple_chats(
     # Verify all sessions belong to user
     sessions = db.query(ChatSession).filter(
         ChatSession.id.in_(request.session_ids),
-        ChatSession.user_email == current_user.get("email")
+        ChatSession.user_email == current_user.email
     ).all()
     
     if len(sessions) != len(request.session_ids):
@@ -3143,11 +3239,11 @@ class FilePreviewRequest(BaseModel):
 @app.post("/api/v2/chat/sessions", tags=["Chat V2"])
 def create_chat_session_v2(
     request: ChatSessionV2Request,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Create a new chat session with mode support."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3172,11 +3268,11 @@ def create_chat_session_v2(
 def list_chat_sessions_v2(
     mode: Optional[str] = None,
     days: int = 15,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """List chat sessions with optional filtering."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3211,11 +3307,11 @@ def list_chat_sessions_v2(
 @app.get("/api/v2/chat/sessions/{session_id}", tags=["Chat V2"])
 def get_chat_session_v2(
     session_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Get detailed chat session with messages and focus sessions."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3282,11 +3378,11 @@ def get_chat_session_v2(
 @app.post("/api/v2/chat/file-search", tags=["Chat V2"])
 async def search_files_v2(
     request: FileSearchRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """LLM-powered file search for research mode."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3360,11 +3456,11 @@ async def search_files_v2(
 def create_focus_session(
     session_id: int,
     request: FocusSessionRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Create a new focus session within a research chat."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3410,11 +3506,11 @@ def create_focus_session(
 @app.post("/api/v2/chat/focus/{focus_id}/close", tags=["Chat V2"])
 def close_focus_session(
     focus_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Close a focus session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3436,11 +3532,11 @@ def close_focus_session(
 @app.delete("/api/v2/chat/focus/{focus_id}", tags=["Chat V2"])
 def delete_focus_session(
     focus_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Delete a focus session permanently."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3462,11 +3558,11 @@ def delete_focus_session(
 @app.post("/api/v2/chat/focus/{focus_id}/reenter", tags=["Chat V2"])
 def reenter_focus_session(
     focus_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Re-enter a previously closed focus session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3514,11 +3610,11 @@ def reenter_focus_session(
 def add_files_to_focus_session(
     focus_id: int,
     request: dict,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Add more files to an existing focus session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3581,13 +3677,13 @@ def add_files_to_focus_session(
 @app.get("/api/v2/files/download/{filename:path}", tags=["Files"])
 async def download_file(
     filename: str,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Download a file from MinIO with proper content type."""
     import mimetypes
     
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3686,11 +3782,11 @@ async def download_file(
 @app.post("/api/v2/chat/ask", tags=["Chat V2"])
 async def ask_question_v2(
     request: AskRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Universal Q&A endpoint for both general and focused modes."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3787,10 +3883,10 @@ async def ask_question_v2(
 @app.post("/api/v2/chat/file-preview", tags=["Chat V2"])
 def get_file_preview_v2(
     request: FilePreviewRequest,
-    current_user: dict = Depends(get_google_credentials)
+    current_user: User = Depends(get_current_user_dependency)
 ):
     """Get file preview with text highlighting."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3810,11 +3906,11 @@ def get_file_preview_v2(
 @app.delete("/api/v2/chat/sessions/{session_id}", tags=["Chat V2"])
 def delete_chat_session_v2(
     session_id: int,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Delete a chat session and all related data."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3835,11 +3931,11 @@ def delete_chat_session_v2(
 def export_chat_session_v2(
     session_id: int,
     request: dict,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Export a chat session in the specified format (markdown, pdf, json)."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3859,11 +3955,11 @@ def export_chat_session_v2(
 def share_chat_session_v2(
     session_id: int,
     request: dict,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Create a shareable link for a chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3934,11 +4030,11 @@ class UpdateSearchResultsRequest(BaseModel):
 def update_session_search_results(
     session_id: int,
     request: UpdateSearchResultsRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Update search results for a chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
@@ -3960,11 +4056,11 @@ def update_session_search_results(
 def rename_chat_session_v2(
     session_id: int,
     request: RenameSessionRequest,
-    current_user: dict = Depends(get_google_credentials),
+    current_user: User = Depends(get_current_user_dependency),
     db: Session = Depends(get_db)
 ):
     """Rename a chat session."""
-    user_email = current_user.get("email")
+    user_email = current_user.email
     if not user_email:
         raise HTTPException(status_code=401, detail="Not authenticated")
     

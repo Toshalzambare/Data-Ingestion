@@ -1,18 +1,23 @@
 # In backend/gmail_services.py
 
+import os
 import base64
 import email
 from email.header import decode_header
 from bs4 import BeautifulSoup
+from datetime import datetime
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+from google.oauth2.credentials import Credentials
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as rest
 from minio import Minio
 from minio.deleteobjects import DeleteObject
 
-from google_services import _get_credentials_for_user
+from database import SessionLocal
+from models import User, Connector
+from security import decrypt_token
 
 # --- CLIENTS & CONSTANTS ---
 minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
@@ -20,11 +25,53 @@ TEXT_COLLECTION_NAME = "sources_text"
 MEDIA_COLLECTION_NAME = "sources_media"
 
 
+def _get_gmail_credentials(user_email: str) -> Credentials | None:
+    """Get Gmail-specific credentials from the Gmail connector"""
+    db = SessionLocal()
+    try:
+        # Get the user
+        db_user = db.query(User).filter(User.email == user_email).first()
+        if not db_user:
+            print(f"User {user_email} not found in database")
+            return None
+        
+        # Get the Gmail connector
+        connector = db.query(Connector).filter(
+            Connector.user_id == db_user.id,
+            Connector.service_name == 'gmail',
+            Connector.is_active == True
+        ).first()
+        
+        if not connector:
+            print(f"No active Gmail connector found for user {user_email}")
+            return None
+        
+        if not connector.encrypted_refresh_token:
+            print(f"No refresh token found for Gmail connector for user {user_email}")
+            return None
+        
+        # Decrypt the refresh token
+        refresh_token = decrypt_token(connector.encrypted_refresh_token)
+        
+        # Create credentials object with Gmail scopes
+        creds = Credentials(
+            token=None,  # Will be refreshed automatically
+            refresh_token=refresh_token,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=os.getenv("GOOGLE_CLIENT_ID"),
+            client_secret=os.getenv("GOOGLE_CLIENT_SECRET"),
+            scopes=['https://www.googleapis.com/auth/gmail.readonly']
+        )
+        
+        return creds
+    finally:
+        db.close()
+
+
 def _get_gmail_service(user_email: str):
-    # ... (this function is correct and unchanged)
-    creds = _get_credentials_for_user(user_email)
+    creds = _get_gmail_credentials(user_email)
     if not creds:
-        print(f"Cannot get credentials for user {user_email}")
+        print(f"Cannot get Gmail credentials for user {user_email}")
         return None
     return build('gmail', 'v1', credentials=creds)
 

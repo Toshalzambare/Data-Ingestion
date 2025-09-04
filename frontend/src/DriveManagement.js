@@ -18,6 +18,19 @@ export default function DriveManagement({ currentUser, setIsSyncing, setActiveTa
     setActiveTab(initialTab);
   }, [initialTab]);
 
+  // Trigger delta sync check when component loads
+  useEffect(() => {
+    if (currentUser) {
+      // Check for Google Drive updates
+      fetch('http://localhost:8000/drive/check-updates', { 
+        method: 'POST',
+        credentials: 'include' 
+      }).then(res => res.json())
+        .then(data => console.log('Drive sync check on mount:', data))
+        .catch(err => console.error('Failed to check drive updates:', err));
+    }
+  }, [currentUser]);
+
 
   return (
     <div className="drive-management-view">

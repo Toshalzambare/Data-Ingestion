@@ -95,11 +95,36 @@ def publish_progress(user_email: str, progress: int, message: str, is_done: bool
     
     if task_index is not None and total_tasks is not None and total_tasks > 1:
         message = f"[{task_index + 1}/{total_tasks}] {message}"
-
-    data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event": event})
+    
+    # Ensure event is set to 'progress' if not specified
+    if event is None:
+        event = "progress"
+    
+    # Ensure progress is always a valid number between 0 and 100
+    progress = max(0, min(100, int(progress or 0)))
+    
+    # Ensure message is always a string
+    message = str(message) if message is not None else ""
+    
+    # Create complete progress data with all required fields
+    data = {
+        "progress": progress, 
+        "message": message, 
+        "is_done": bool(is_done), 
+        "event": event,
+        "task_id": f"{user_email}_{event}_{progress}"  # Add consistent task_id
+    }
+    
+    # Add optional fields if provided
+    if task_index is not None:
+        data["task_index"] = int(task_index)
+    if total_tasks is not None:
+        data["total_tasks"] = int(total_tasks)
+    
+    json_data = json.dumps(data)
     
     try:
-        result = sync_redis_client.publish(channel, data)
+        result = sync_redis_client.publish(channel, json_data)
         print(f"Progress published to {channel}: {message} (listeners: {result})")
     except Exception as e:
         print(f"Error publishing progress: {e}")
@@ -473,11 +498,25 @@ def ingest_single_drive_file(user_email: str, google_file_id: str, start_weight:
 def _get_credentials_for_user(user_email: str) -> Credentials | None:
     db = SessionLocal()
     try:
+        # First get the user
         db_user = db.query(User).filter(User.email == user_email).first()
-        if not db_user or not db_user.encrypted_refresh_token:
-            print(f"--- No refresh token found in DB for user {user_email} ---")
+        if not db_user:
+            print(f"--- User not found: {user_email} ---")
             return None
-        refresh_token = decrypt_token(db_user.encrypted_refresh_token)
+        
+        # Then get the Google Drive connector for this user
+        from models import Connector
+        connector = db.query(Connector).filter(
+            Connector.user_id == db_user.id,
+            Connector.service_name == 'google_drive',
+            Connector.is_active == True
+        ).first()
+        
+        if not connector or not connector.encrypted_refresh_token:
+            print(f"--- No Google Drive connector found for user {user_email} ---")
+            return None
+            
+        refresh_token = decrypt_token(connector.encrypted_refresh_token)
         creds = Credentials.from_authorized_user_info(
             info={
                 "refresh_token": refresh_token,

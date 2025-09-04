@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import FileNode from './FileNode';
+import OneDriveFileNode from './OneDriveFileNode';
 // import Settings from './Settings'; // Currently not used
 import './ConnectionsDashboard.css';
 
@@ -8,7 +9,9 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
   // State for manual uploads and Drive files now lives here
   const [sourceFiles, setSourceFiles] = useState([]);
   const [driveFiles, setDriveFiles] = useState([]);
+  const [oneDriveFiles, setOneDriveFiles] = useState([]);
   const [isDriveListOpen, setIsDriveListOpen] = useState(true);
+  const [isOneDriveListOpen, setIsOneDriveListOpen] = useState(true);
   
   // State for UI elements
   const [urlInput, setUrlInput] = useState('');
@@ -50,11 +53,34 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
     }
   }, [currentUser]);
 
+  const fetchOneDriveTree = useCallback(async () => {
+    if (!currentUser) return;
+    setOneDriveFiles([]);
+
+    try {
+      const response = await fetch('http://localhost:8000/api/onedrive/synced-tree', { credentials: 'include' });
+      if (response.ok) {
+        const data = await response.json();
+        const sortedFiles = (data.tree || []).sort((a, b) => {
+          const aIsFolder = a.mimeType && a.mimeType.includes('folder');
+          const bIsFolder = b.mimeType && b.mimeType.includes('folder');
+          if (aIsFolder && !bIsFolder) return -1;
+          if (!aIsFolder && bIsFolder) return 1;
+          return a.name.localeCompare(b.name);
+        });
+        setOneDriveFiles(sortedFiles);
+      }
+    } catch (error) {
+      console.error("Error fetching OneDrive tree:", error);
+    }
+  }, [currentUser]);
+
   // --- Effects to load data when the component mounts ---
   useEffect(() => {
     fetchSources();
     fetchDriveTree();
-  }, [fetchSources, fetchDriveTree, refreshTrigger])
+    fetchOneDriveTree();
+  }, [fetchSources, fetchDriveTree, fetchOneDriveTree, refreshTrigger])
 
   // --- Ingestion Handlers ---
   const uploadFiles = async (files) => {
@@ -90,6 +116,10 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
 
 const handleRefresh = async () => {
   fetchDriveTree();
+};
+
+const handleOneDriveRefresh = async () => {
+  fetchOneDriveTree();
 };
 
 
@@ -234,6 +264,40 @@ const handleDrop = (event) => {
                     ) : (
                       <div className="synced-list-item-empty">
                         Drive files will be here
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* OneDrive Section */}
+                <div className="drive-header" style={{marginTop: '20px'}}>
+                  <span className="drive-header-title">Synced from OneDrive</span>
+                  <div className="drive-header-actions">
+                    <button className="button-resync" onClick={handleOneDriveRefresh} title="Refresh">
+                      🔄
+                    </button>
+                    <button className="button-toggle-drive" onClick={() => setIsOneDriveListOpen(!isOneDriveListOpen)} title="Toggle list view">
+                      <span className={`arrow ${isOneDriveListOpen ? 'down' : 'right'}`}></span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* OneDrive list */}
+                {isOneDriveListOpen && (
+                  <div className="synced-sources-list full-height">
+                    {oneDriveFiles.length > 0 ? (
+                      oneDriveFiles.map((file) => (
+                        <OneDriveFileNode
+                          key={file.id}
+                          file={file}
+                          onActionComplete={() => fetchOneDriveTree()}
+                          setIsSyncing={setIsSyncing}
+                          setActiveTaskId={setActiveTaskId}
+                        />
+                      ))
+                    ) : (
+                      <div className="synced-list-item-empty">
+                        OneDrive files will be here
                       </div>
                     )}
                   </div>
