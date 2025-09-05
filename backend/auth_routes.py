@@ -13,7 +13,8 @@ import os
 from database import get_db
 from auth_service import (
     AuthService, UserCreate, UserLogin, PasswordReset, 
-    PasswordResetConfirm, PasswordChange, UserUpdate
+    PasswordResetConfirm, PasswordChange, UserUpdate,
+    ForgotPasswordRequest, VerifyOTPRequest, ResetPasswordRequest
 )
 from connector_service import ConnectorService, ConnectorStatus, ConnectRequest, DisconnectRequest
 from models import User, Connector
@@ -307,12 +308,81 @@ async def verify_email(
     return RedirectResponse(url=f"{frontend_url}/login?verified=true")
 
 
+@router.post("/forgot-password")
+async def forgot_password(
+    request_data: ForgotPasswordRequest,
+    db: Session = Depends(get_db)
+):
+    """Send OTP to user's email for password recovery"""
+    AuthService.send_password_reset_otp(db, request_data.email)
+    return {
+        "message": "If an account exists with this email, a verification code has been sent."
+    }
+
+
+@router.post("/verify-otp")
+async def verify_otp(
+    verify_data: VerifyOTPRequest,
+    db: Session = Depends(get_db)
+):
+    """Verify OTP and return reset token"""
+    reset_token = AuthService.verify_otp(db, verify_data.email, verify_data.otp)
+    return {
+        "message": "OTP verified successfully",
+        "reset_token": reset_token
+    }
+
+
+@router.post("/resend-otp")
+async def resend_otp(
+    request_data: ForgotPasswordRequest,
+    db: Session = Depends(get_db)
+):
+    """Resend OTP to user's email"""
+    AuthService.send_password_reset_otp(db, request_data.email)
+    return {
+        "message": "New verification code has been sent if the email exists."
+    }
+
+
+@router.post("/reset-password")
+async def reset_password(
+    reset_data: ResetPasswordRequest,
+    db: Session = Depends(get_db)
+):
+    """Reset password with token"""
+    user = AuthService.reset_password_with_token(db, reset_data.token, reset_data.new_password)
+    return {
+        "message": "Password reset successful. You can now login with your new password."
+    }
+
+
+@router.get("/user-info")
+async def get_user_info(
+    email: str = Query(...),
+    db: Session = Depends(get_db)
+):
+    """Get basic user info for password reset screen"""
+    user = db.query(User).filter(User.email == email).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found"
+        )
+    
+    return {
+        "username": user.username,
+        "name": user.name,
+        "email": user.email
+    }
+
+
 @router.post("/password-reset")
 async def request_password_reset(
     reset_data: PasswordReset,
     db: Session = Depends(get_db)
 ):
-    """Request a password reset email"""
+    """Request a password reset email (deprecated - use /forgot-password)"""
     AuthService.request_password_reset(db, reset_data.email)
     return {
         "message": "If an account exists with this email, a password reset link has been sent."
@@ -320,11 +390,11 @@ async def request_password_reset(
 
 
 @router.post("/password-reset/confirm")
-async def reset_password(
+async def reset_password_old(
     reset_data: PasswordResetConfirm,
     db: Session = Depends(get_db)
 ):
-    """Reset password with token"""
+    """Reset password with token (deprecated - use /reset-password)"""
     user = AuthService.reset_password(db, reset_data.token, reset_data.new_password)
     return {
         "message": "Password reset successful. You can now login with your new password."

@@ -116,6 +116,38 @@ class PasswordChange(BaseModel):
         return v
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class VerifyOTPRequest(BaseModel):
+    email: EmailStr
+    otp: str
+    
+    @validator('otp')
+    def otp_validation(cls, v):
+        if len(v) != 6 or not v.isdigit():
+            raise ValueError('OTP must be 6 digits')
+        return v
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+    
+    @validator('new_password')
+    def password_validation(cls, v):
+        if len(v) < 8:
+            raise ValueError('Password must be at least 8 characters')
+        if not any(c.isupper() for c in v):
+            raise ValueError('Password must contain at least one uppercase letter')
+        if not any(c.islower() for c in v):
+            raise ValueError('Password must contain at least one lowercase letter')
+        if not any(c.isdigit() for c in v):
+            raise ValueError('Password must contain at least one digit')
+        return v
+
+
 class AuthService:
     """Service class for authentication operations"""
     
@@ -483,3 +515,135 @@ class AuthService:
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid authentication token"
             )
+    
+    @staticmethod
+    def generate_otp() -> str:
+        """Generate a 6-digit OTP"""
+        import random
+        return ''.join([str(random.randint(0, 9)) for _ in range(6)])
+    
+    @staticmethod
+    def send_password_reset_otp(db: Session, email: str):
+        """Send OTP for password reset via email"""
+        user = db.query(User).filter(User.email == email).first()
+        
+        # Don't reveal if user exists or not for security
+        if not user:
+            return
+        
+        # Generate OTP
+        otp_code = AuthService.generate_otp()
+        
+        # Delete any existing OTP tokens for this user
+        db.query(PasswordResetToken).filter(
+            PasswordResetToken.user_id == user.id
+        ).delete()
+        
+        # Create new OTP token record
+        token_record = PasswordResetToken(
+            user_id=user.id,
+            token=otp_code,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+            used=False
+        )
+        db.add(token_record)
+        db.commit()
+        
+        # Send OTP email
+        email_body = f"""
+        <html>
+            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+                <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                    <h2 style="color: #667eea;">Password Recovery</h2>
+                    <p>Hello {user.name or user.username},</p>
+                    <p>You requested to recover your account. Your username is: <strong>@{user.username}</strong></p>
+                    <p>Your verification code is:</p>
+                    <div style="background-color: #f3f4f6; padding: 20px; text-align: center; border-radius: 10px; margin: 20px 0;">
+                        <span style="font-size: 32px; font-weight: bold; letter-spacing: 5px; color: #667eea;">{otp_code}</span>
+                    </div>
+                    <p>This code will expire in 15 minutes.</p>
+                    <p>If you didn't request this, please ignore this email and your password will remain unchanged.</p>
+                    <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 30px 0;">
+                    <p style="font-size: 12px; color: #6b7280;">This is an automated message. Please do not reply to this email.</p>
+                </div>
+            </body>
+        </html>
+        """
+        AuthService.send_email(user.email, "Password Recovery - Verification Code", email_body)
+    
+    @staticmethod
+    def verify_otp(db: Session, email: str, otp: str) -> str:
+        """Verify OTP and return a reset token"""
+        user = db.query(User).filter(User.email == email).first()
+        
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid email or OTP"
+            )
+        
+        # Check OTP
+        token_record = db.query(PasswordResetToken).filter(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.token == otp,
+            PasswordResetToken.used == False,
+            PasswordResetToken.expires_at > datetime.now(timezone.utc)
+        ).first()
+        
+        if not token_record:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired OTP"
+            )
+        
+        # Mark OTP as used
+        token_record.used = True
+        
+        # Generate a secure reset token
+        reset_token = AuthService.generate_token(48)
+        
+        # Create new token record for password reset
+        new_token = PasswordResetToken(
+            user_id=user.id,
+            token=reset_token,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            used=False
+        )
+        db.add(new_token)
+        db.commit()
+        
+        return reset_token
+    
+    @staticmethod
+    def reset_password_with_token(db: Session, token: str, new_password: str) -> User:
+        """Reset password using a verified reset token"""
+        token_record = db.query(PasswordResetToken).filter(
+            PasswordResetToken.token == token,
+            PasswordResetToken.used == False,
+            PasswordResetToken.expires_at > datetime.now(timezone.utc)
+        ).first()
+        
+        if not token_record:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired reset token"
+            )
+        
+        # Mark token as used
+        token_record.used = True
+        
+        # Update user's password
+        user = db.query(User).filter(User.id == token_record.user_id).first()
+        user.hashed_password = get_password_hash(new_password)
+        user.updated_at = datetime.now(timezone.utc)
+        
+        # Clean up old tokens
+        db.query(PasswordResetToken).filter(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used == True
+        ).delete()
+        
+        db.commit()
+        db.refresh(user)
+        
+        return user

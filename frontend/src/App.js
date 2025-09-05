@@ -19,6 +19,8 @@ import Login from './Login';
 import UserProfile from './UserProfile';
 import OneDriveManagement from './OneDriveManagement';
 import PermissionGate from './PermissionGate';
+import ForgotPassword from './ForgotPassword';
+import ResetPassword from './ResetPassword';
 function App() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -1364,7 +1366,10 @@ function App() {
       } else if (response.status === 401) {
         // User not authenticated
         setCurrentUser(null);
-        if (location.pathname !== '/login' && !location.pathname.startsWith('/share/')) {
+        const publicPaths = ['/login', '/forgot-password', '/reset-password'];
+        const isPublicPath = publicPaths.includes(location.pathname) || 
+                           location.pathname.startsWith('/share/');
+        if (!isPublicPath) {
           navigate('/login');
         }
       }
@@ -1796,6 +1801,8 @@ function App() {
         {/* Routes */}
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/share/:shareId" element={<ShareViewer />} />
           <Route path="/*" element={
             !currentUser ? (
