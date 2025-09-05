@@ -1,12 +1,12 @@
 .chat-app {
-  height: 100vh;
+  height: calc(100vh - 48px); /* Subtract navigation bar height */
   width: 100vw;
   display: flex;
   flex-direction: column;
   background: #0d1117;
   overflow: hidden;
   position: fixed;
-  top: 0;
+  top: 48px; /* Start below navigation bar */
   left: 0;
   right: 0;
   bottom: 0;
@@ -23,11 +23,14 @@
   display: flex;
   gap: 0;
   border-bottom: 2px solid #30363d;
+  padding-left: 120px; /* Space for hamburger menu button to avoid overlap */
+  padding-right: 120px; /* Balance the padding for visual symmetry */
+  justify-content: center; /* Center the tabs in available space */
 }
 
 .chat-tab {
-  flex: 1;
-  max-width: 200px;
+  flex: 0 1 200px; /* Don't grow to fill space, maintain fixed width */
+  min-width: 150px;
   padding: 16px 24px;
   background: transparent;
   border: none;
@@ -110,4 +113,36 @@
 
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+/* Responsive styles for chat tabs */
+@media (max-width: 768px) {
+  .chat-tabs {
+    padding-left: 80px; /* Less padding on mobile */
+    justify-content: flex-start; /* Align to start on small screens */
+    overflow-x: auto; /* Allow horizontal scroll if needed */
+  }
+  
+  .chat-tab {
+    min-width: 120px; /* Smaller minimum width on mobile */
+    padding: 12px 16px; /* Smaller padding */
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 480px) {
+  .chat-tabs {
+    padding-left: 70px; /* Even less padding on very small screens */
+  }
+  
+  .chat-tab {
+    min-width: 100px;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  
+  .tab-icon {
+    width: 16px;
+    height: 16px;
+  }
 }

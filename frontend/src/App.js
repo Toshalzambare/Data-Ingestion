@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback  } from 'react';
-import { Routes, Route, useLocation, useNavigate } from 'react-router-dom';
+import { Routes, Route, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import './App.css';
 import './UpdateNotification.css';
 import UpdateNotification from './UpdateNotification';
@@ -8,6 +8,8 @@ import ExplorerView from './ExplorerView';
 import EmailExplorer from './EmailExplorer';
 import ConnectionsDashboard from './ConnectionsDashboard';
 import NavigationMenu from './NavigationMenu';
+import NavigationControls from './NavigationControls';
+import Dashboard from './Dashboard';
 import ChatApp from './chat/ChatApp';
 import ChatShare from './ChatShare';
 import ChatExport from './ChatExport';
@@ -34,6 +36,7 @@ function App() {
   const [messageCitations, setMessageCitations] = useState({}); // Store citations per message
   const [input, setInput] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
+  const [isAuthLoading, setIsAuthLoading] = useState(true); // Add loading state for auth
   const [isSyncing, setIsSyncingState] = useState(false);
   
   const setIsSyncing = setIsSyncingState;
@@ -44,7 +47,8 @@ function App() {
   const [progressStalled, setProgressStalled] = useState(false);
   const [hasReceivedProgressEvent, setHasReceivedProgressEvent] = useState(false);
   const [forceShowProgress, setForceShowProgress] = useState(false);
-  const [activeView, setActiveView] = useState('chat');
+  // Remove activeView state - we'll use routing instead
+  // const [activeView, setActiveView] = useState('chat');
   
   // Add keyboard shortcut to force-hide progress bar (Ctrl+Shift+H)
   useEffect(() => {
@@ -976,7 +980,7 @@ function App() {
 
   const handleTagSearch = (tagName) => {
     // Switch the view back to the chat interface
-    setActiveView('chat');
+    navigate('/chat');
     // Immediately trigger a search for the tag that was clicked
     handleSend(tagName);
   };
@@ -984,7 +988,7 @@ function App() {
 
   const handleRedirectToUpdates = () => {
     setInitialDriveTab('updates'); // Tell the component to open the 'updates' tab
-    setActiveView('drive_management');
+    navigate('/drive/google');
     setPendingUpdateCount(0);
     setShowUpdateNotification(false);
     setNotificationDismissed(false);
@@ -1048,11 +1052,26 @@ function App() {
     setIsNavMenuOpen(prev => !prev);
   };
   
+  // Update handleViewChange to use navigation
   const handleViewChange = (view) => {
+    // Map old view names to new routes
+    const viewToRoute = {
+      'dashboard': '/',
+      'chat': '/chat',
+      'connections': '/connections',
+      'email': '/email',
+      'drive_management': '/drive/google',
+      'onedrive_management': '/drive/onedrive',
+      'explorer': '/explorer',
+      'settings': '/settings'
+    };
+    
     if (view === 'drive_management') {
       setInitialDriveTab('selection');
     }
-    setActiveView(view);
+    
+    const route = viewToRoute[view] || '/';
+    navigate(route);
   };
 
   const handleNewChat = async () => {
@@ -1283,7 +1302,7 @@ function App() {
         setCurrentUser(null);
         setChatSessions([]);
         setMessages([{ text: "You have been signed out.", sender: 'bot' }]);
-        setActiveView('chat');
+        navigate('/chat');
         setCurrentChatId(null);
         setActiveChatId(null);
         
@@ -1299,11 +1318,12 @@ function App() {
       setCurrentUser(null);
       setChatSessions([]);
       setMessages([{ text: "You have been signed out.", sender: 'bot' }]);
-      setActiveView('chat');
+      navigate('/chat');
     }
   };
 
   const checkCurrentUser = useCallback(async () => {
+    setIsAuthLoading(true); // Start loading
     try {
       const response = await fetch('http://localhost:8000/auth/me', { credentials: 'include' });
       if (response.ok) {
@@ -1375,6 +1395,8 @@ function App() {
       }
     } catch (error) {
       console.error("Error checking user status:", error);
+    } finally {
+      setIsAuthLoading(false); // Stop loading regardless of outcome
     }
   }, [navigate, location.pathname]);
 
@@ -1470,11 +1492,19 @@ function App() {
 
 
   useEffect(() => {
-    // This effect redirects new users to the Drive Management screen for their initial setup.
-    if (currentUser && !currentUser.is_initial_sync_complete) {
-      setActiveView('drive_management');
+    // Handle post-login navigation
+    if (!isAuthLoading && currentUser) {
+      // If user just logged in and is on login page, redirect to dashboard
+      if (location.pathname === '/login') {
+        navigate('/');
+      }
+      // Commented out: Auto-redirect to drive management for initial sync
+      // Users should manually navigate there if needed
+      // else if (!currentUser.is_initial_sync_complete && location.pathname === '/') {
+      //   navigate('/drive/google');
+      // }
     }
-  }, [currentUser]);
+  }, [isAuthLoading, currentUser, location.pathname, navigate]);
   
   useEffect(() => {
     if (!currentUser) return;
@@ -1744,7 +1774,7 @@ function App() {
           isOpen={isNavMenuOpen}
           onToggle={handleToggleNavMenu}
           currentUser={currentUser}
-          activeView={activeView}
+          activeView={location.pathname}
           onViewChange={handleViewChange}
           onSignOut={handleSignOut}
           pendingUpdateCount={pendingUpdateCount}
@@ -1769,8 +1799,13 @@ function App() {
         </div>
       )}
       
+      {/* Navigation Controls - Arrow navigation bar */}
+      {currentUser && !location.pathname.startsWith('/shared/') && (
+        <NavigationControls currentUser={currentUser} />
+      )}
+      
       {/* Main Content Container */}
-      <div className={`main-app-container ${activeView === 'chat' ? 'chat-view' : ''} ${!currentUser ? 'no-user' : ''}`}>
+      <div className={`main-app-container ${location.pathname === '/chat' ? 'chat-view' : ''} ${!currentUser ? 'no-user' : ''}`}>
         
         {/* Content Area */}
         <div className="content-area">
@@ -1800,78 +1835,106 @@ function App() {
           <div className="main-content-area">
         {/* Routes */}
         <Routes>
+          {/* Auth Routes */}
           <Route path="/login" element={<Login />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/share/:shareId" element={<ShareViewer />} />
-          <Route path="/*" element={
-            !currentUser ? (
-              <Login />
-            ) : (
-              <>
-                {activeView === 'chat' && <ChatApp />}
-                {activeView === 'connections' && (
-                  <ConnectionsDashboard 
+          
+          {/* Protected Routes - Handle loading state and authentication */}
+          {isAuthLoading ? (
+            // Show loading spinner while checking authentication
+            <Route path="*" element={
+              <div style={{ 
+                display: 'flex', 
+                justifyContent: 'center', 
+                alignItems: 'center', 
+                height: '100vh',
+                color: 'white',
+                fontSize: '18px'
+              }}>
+                Loading...
+              </div>
+            } />
+          ) : !currentUser ? (
+            // Only redirect to login if not loading AND no user
+            <Route path="*" element={<Navigate to="/login" replace />} />
+          ) : (
+            <>
+              {/* Dashboard as the default route */}
+              <Route path="/" element={<Dashboard currentUser={currentUser} />} />
+              
+              {/* Main Application Routes */}
+              <Route path="/chat" element={<ChatApp />} />
+              
+              <Route path="/connections" element={
+                <ConnectionsDashboard 
+                  currentUser={currentUser} 
+                  setIsSyncing={setIsSyncing} 
+                  refreshTrigger={refreshTrigger}
+                  setActiveTaskId={setActiveTaskId}
+                  setActiveTaskCount={setActiveTaskCount}
+                />
+              } />
+              
+              <Route path="/email" element={
+                <PermissionGate 
+                  requiredService="gmail" 
+                  serviceName="Gmail"
+                  onConnect={() => setShowUserProfile(true)}
+                >
+                  <EmailExplorer 
                     currentUser={currentUser} 
                     setIsSyncing={setIsSyncing} 
                     refreshTrigger={refreshTrigger}
-                    setActiveTaskId={setActiveTaskId}
-                    setActiveTaskCount={setActiveTaskCount}
                   />
-                )}
-                {activeView === 'email' && (
-                  <PermissionGate 
-                    requiredService="gmail" 
-                    serviceName="Gmail"
-                    onConnect={() => setShowUserProfile(true)}
-                  >
-                    <EmailExplorer 
-                      currentUser={currentUser} 
-                      setIsSyncing={setIsSyncing} 
-                      refreshTrigger={refreshTrigger}
-                    />
-                  </PermissionGate>
-                )}
-                {activeView === 'drive_management' && (
-                  <PermissionGate 
-                    requiredService="google_drive" 
-                    serviceName="Drive Management"
-                    onConnect={() => setShowUserProfile(true)}
-                  >
-                    <DriveManagement 
-                      currentUser={currentUser} 
-                      setIsSyncing={setIsSyncing} 
-                      setActiveTaskCount={setActiveTaskCount}
-                      setCompletedTaskCount={setCompletedTaskCount}
-                      refreshTrigger={refreshTrigger} 
-                      setRefreshTrigger={setRefreshTrigger}
-                      initialTab={initialDriveTab} 
-                    />
-                  </PermissionGate>
-                )}
-                {activeView === 'onedrive_management' && (
-                  <PermissionGate 
-                    requiredService="onedrive" 
-                    serviceName="OneDrive Management"
-                    onConnect={() => setShowUserProfile(true)}
-                  >
-                    <OneDriveManagement 
-                      currentUser={currentUser} 
-                      setIsSyncing={setIsSyncing} 
-                      setActiveTaskCount={setActiveTaskCount}
-                      setCompletedTaskCount={setCompletedTaskCount}
-                      refreshTrigger={refreshTrigger} 
-                      setRefreshTrigger={setRefreshTrigger}
-                      initialTab={initialDriveTab} 
-                    />
-                  </PermissionGate>
-                )}
-                {activeView === 'explorer' && (
-                  <ExplorerView onTagClick={handleTagSearch} />
-                )}
-              </>
-            )
-          } />
+                </PermissionGate>
+              } />
+              
+              <Route path="/drive/google" element={
+                <PermissionGate 
+                  requiredService="google_drive" 
+                  serviceName="Drive Management"
+                  onConnect={() => setShowUserProfile(true)}
+                >
+                  <DriveManagement 
+                    currentUser={currentUser} 
+                    setIsSyncing={setIsSyncing} 
+                    setActiveTaskCount={setActiveTaskCount}
+                    setCompletedTaskCount={setCompletedTaskCount}
+                    refreshTrigger={refreshTrigger} 
+                    setRefreshTrigger={setRefreshTrigger}
+                    initialTab={initialDriveTab} 
+                  />
+                </PermissionGate>
+              } />
+              
+              <Route path="/drive/onedrive" element={
+                <PermissionGate 
+                  requiredService="onedrive" 
+                  serviceName="OneDrive Management"
+                  onConnect={() => setShowUserProfile(true)}
+                >
+                  <OneDriveManagement 
+                    currentUser={currentUser} 
+                    setIsSyncing={setIsSyncing} 
+                    setActiveTaskCount={setActiveTaskCount}
+                    setCompletedTaskCount={setCompletedTaskCount}
+                    refreshTrigger={refreshTrigger} 
+                    setRefreshTrigger={setRefreshTrigger}
+                    initialTab={initialDriveTab} 
+                  />
+                </PermissionGate>
+              } />
+              
+              <Route path="/explorer" element={
+                <ExplorerView onTagClick={handleTagSearch} />
+              } />
+              
+              {/* Catch all - redirect to chat */}
+              <Route path="*" element={<Navigate to="/chat" replace />} />
+            </>
+          )}
         </Routes>
             {/* Hidden Settings View - Commented out but preserved for future use
             {activeView === 'settings' && currentUser && (

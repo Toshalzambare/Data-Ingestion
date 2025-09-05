@@ -12,6 +12,20 @@ const NavigationMenu = ({
   onShowProfile 
 }) => {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  
+  // Map pathnames to view IDs
+  const getViewFromPath = (pathname) => {
+    if (pathname === '/' || pathname === '/dashboard') return 'dashboard';
+    if (pathname === '/chat') return 'chat';
+    if (pathname === '/connections') return 'connections';
+    if (pathname === '/email') return 'email';
+    if (pathname === '/drive/google') return 'drive_management';
+    if (pathname === '/drive/onedrive') return 'onedrive_management';
+    if (pathname === '/explorer') return 'explorer';
+    return 'dashboard'; // default
+  };
+  
+  const currentView = getViewFromPath(activeView);
 
   // Close menu when clicking outside
   useEffect(() => {
@@ -43,13 +57,19 @@ const NavigationMenu = ({
   }, [isOpen, onToggle]);
 
   const handleViewChange = (view) => {
-    onViewChange(view);
+    // Handle dashboard navigation
+    if (view === 'dashboard') {
+      onViewChange('dashboard');
+    } else {
+      onViewChange(view);
+    }
     onToggle(); // Close menu after selection
   };
 
   const navigationItems = [
+    { id: 'dashboard', label: 'Dashboard', icon: '🏠' },
     { id: 'chat', label: 'Chat', icon: '💬' },
-    { id: 'connections', label: 'Connections', icon: '🔗' },
+    { id: 'connections', label: 'Data Source', icon: '🔗' },
     { id: 'email', label: 'Email', icon: '📧' },
     { 
       id: 'drive_management', 
@@ -153,7 +173,7 @@ const NavigationMenu = ({
             {navigationItems.map(item => (
               <button
                 key={item.id}
-                className={`nav-menu-item ${activeView === item.id ? 'active' : ''}`}
+                className={`nav-menu-item ${currentView === item.id ? 'active' : ''}`}
                 onClick={() => handleViewChange(item.id)}
               >
                 <span className="nav-item-icon">{item.icon}</span>

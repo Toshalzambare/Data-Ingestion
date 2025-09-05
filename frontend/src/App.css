@@ -15,7 +15,7 @@
   height: 100%;
   position: relative;
   overflow: hidden;
-  padding-top: 60px; /* Space for menu button and potential progress bar */
+  padding-top: 48px; /* Space for navigation controls bar */
 }
 
 .main-app-container.no-user {
@@ -47,7 +47,7 @@
 /* Progress Bar at Top */
 .progress-container-top {
   position: fixed;
-  top: 60px; /* Below menu button */
+  top: 48px; /* Below navigation controls */
   left: 0;
   right: 0;
   background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
@@ -238,66 +238,79 @@ body {
 /* Error Notification Styles */
 .error-notification {
   position: fixed;
-  top: 20px;
+  top: 70px; /* Below navigation controls */
   right: 20px;
   z-index: 10000;
-  background: #ffffff;
-  border: 2px solid #ff6b6b;
+  background: linear-gradient(135deg, #ff6b6b, #ff5252); /* Keep red gradient */
+  border: 2px solid #ff4444;
   border-radius: 12px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1), 0 6px 12px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 10px 30px rgba(255, 82, 82, 0.3), 0 6px 15px rgba(0, 0, 0, 0.2);
   animation: slideInError 0.3s ease-out;
-  max-width: 400px;
-  min-width: 300px;
+  max-width: 450px;
+  min-width: 320px;
+}
+
+body.light .error-notification {
+  background: linear-gradient(135deg, #ff6b6b, #ff5252); /* Red gradient */
+  border-color: #ff4444;
+  box-shadow: 0 10px 30px rgba(255, 82, 82, 0.25), 0 6px 15px rgba(0, 0, 0, 0.15);
 }
 
 body.dark .error-notification {
-  background: #2a2a2a;
-  border-color: #ff6b6b;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3), 0 6px 12px rgba(0, 0, 0, 0.2);
+  background: linear-gradient(135deg, #d32f2f, #c62828); /* Darker red for dark mode */
+  border-color: #ff5252;
+  box-shadow: 0 10px 30px rgba(211, 47, 47, 0.4), 0 6px 15px rgba(0, 0, 0, 0.3);
 }
 
 .error-notification-content {
   display: flex;
   align-items: center;
-  padding: 16px 20px;
-  gap: 12px;
+  padding: 18px 20px;
+  gap: 14px;
+  position: relative;
 }
 
 .error-icon {
-  font-size: 20px;
+  font-size: 24px;
   flex-shrink: 0;
+  color: #000000; /* Black icon for contrast on red background */
 }
 
 .error-message {
   flex: 1;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-  color: #333333;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #000000; /* Black text on red background */
+  letter-spacing: 0.3px;
 }
 
 body.dark .error-message {
-  color: #ffffff;
+  color: #000000; /* Keep black text even in dark mode for red background */
 }
 
 .error-close {
-  background: none;
-  border: none;
-  color: #666666;
-  font-size: 24px;
+  background: rgba(0, 0, 0, 0.2); /* Semi-transparent black background */
+  border: 1px solid rgba(0, 0, 0, 0.3);
+  color: #000000; /* Black X */
+  font-size: 20px;
   cursor: pointer;
-  padding: 0;
+  padding: 2px 6px;
   margin-left: 8px;
   line-height: 1;
-  transition: color 0.2s ease;
+  transition: all 0.2s ease;
+  border-radius: 4px;
+  font-weight: bold;
 }
 
 body.dark .error-close {
-  color: #999999;
+  color: #000000; /* Keep black X in dark mode */
+  background: rgba(0, 0, 0, 0.2);
 }
 
 .error-close:hover {
-  color: #ff6b6b;
+  background: rgba(0, 0, 0, 0.3);
+  transform: scale(1.1);
 }
 
 @keyframes slideInError {

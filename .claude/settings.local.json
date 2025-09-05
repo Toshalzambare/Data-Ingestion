@@ -42,7 +42,8 @@
       "Bash(ollama list:*)",
       "Bash(alembic revision:*)",
       "Bash(alembic:*)",
-      "Bash(curl:*)"
+      "Bash(curl:*)",
+      "Bash(npm start)"
     ],
     "deny": [],
     "ask": []

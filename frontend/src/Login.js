@@ -123,9 +123,9 @@ function Login() {
 
       if (response.ok) {
         if (isLoginMode) {
-          // Login successful
-          navigate('/');
-          window.location.reload(); // Reload to update authentication state
+          // Login successful - the App component will handle navigation
+          // Just close the form or show success
+          window.location.href = '/'; // Force navigation to trigger auth check
         } else {
           // Registration successful
           setMessage('Registration successful! Please check your email to verify your account.');
