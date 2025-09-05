@@ -47,13 +47,32 @@ class OneDriveService:
                 detail="OneDrive not connected. Please connect OneDrive from your profile."
             )
         
-        # Check if token is expired
-        if connector.token_expiry and datetime.now(timezone.utc).timestamp() > connector.token_expiry:
-            # Refresh the token
-            return ConnectorService.refresh_microsoft_token(db, connector)
+        # Check if token is expired (handle both offset-naive and aware datetimes)
+        if connector.token_expiry:
+            # Make token_expiry timezone-aware if it isn't already
+            token_expiry = connector.token_expiry
+            if token_expiry.tzinfo is None:
+                token_expiry = token_expiry.replace(tzinfo=timezone.utc)
+            
+            if datetime.now(timezone.utc) > token_expiry:
+                # Refresh the token
+                print(f"OneDrive token expired for user {user_id}, refreshing...")
+                try:
+                    new_token = ConnectorService.refresh_microsoft_token(db, connector)
+                    print(f"Successfully refreshed OneDrive token for user {user_id}")
+                    return new_token
+                except Exception as e:
+                    print(f"Failed to refresh OneDrive token for user {user_id}: {e}")
+                    raise
         
         # Return existing token
-        return decrypt_token(connector.encrypted_access_token)
+        token = decrypt_token(connector.encrypted_access_token)
+        if not token or token == "":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing OneDrive access token. Please reconnect OneDrive."
+            )
+        return token
     
     @staticmethod
     def list_drive_files(db: Session, user_id: int, folder_id: Optional[str] = None) -> List[Dict]:
@@ -479,23 +498,22 @@ class OneDriveService:
                     ).first()
                     
                     if synced_file:
-                        # File was modified - check if modification time changed
-                        last_modified = item.get('lastModifiedDateTime')
-                        if last_modified != synced_file.last_modified:
-                            new_update = PendingUpdate(
-                                user_email=user.email,
-                                file_id=file_id,
-                                file_name=file_name,
-                                change_type='modified',
-                                source_type='onedrive'
-                            )
-                            db.add(new_update)
-                            pending_updates.append({
-                                'file_id': file_id,
-                                'file_name': file_name,
-                                'change_type': 'modified',
-                                'source_type': 'onedrive'
-                            })
+                        # File exists in synced list - treat as potentially modified
+                        # Since we don't store modification times, we'll create an update for the user to review
+                        new_update = PendingUpdate(
+                            user_email=user.email,
+                            file_id=file_id,
+                            file_name=file_name,
+                            change_type='modified',
+                            source_type='onedrive'
+                        )
+                        db.add(new_update)
+                        pending_updates.append({
+                            'file_id': file_id,
+                            'file_name': file_name,
+                            'change_type': 'modified',
+                            'source_type': 'onedrive'
+                        })
                     else:
                         # New file
                         new_update = PendingUpdate(
@@ -532,6 +550,117 @@ class OneDriveService:
             print(f"OneDrive delta sync error: {str(e)}")
             publish_progress(user.email, 100, "OneDrive sync check failed", is_done=True)
             return []
+    
+    @staticmethod
+    def ingest_single_file(db: Session, user_id: int, file_id: str) -> Dict:
+        """
+        Ingest a single file from OneDrive by downloading it and processing it.
+        Similar to Google Drive's ingest_single_drive_file.
+        """
+        from models import User, SyncedFile
+        from google_services import publish_progress
+        from ingest import ingest_file
+        import tempfile
+        
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+        
+        access_token = OneDriveService.get_access_token(db, user_id)
+        
+        headers = {
+            'Authorization': f'Bearer {access_token}',
+        }
+        
+        temp_path = None
+        try:
+            # Get file metadata
+            metadata_url = f"{GRAPH_BASE_URL}/me/drive/items/{file_id}"
+            metadata_response = requests.get(metadata_url, headers=headers)
+            
+            if metadata_response.status_code != 200:
+                raise HTTPException(
+                    status_code=metadata_response.status_code,
+                    detail=f"Failed to get file metadata: {metadata_response.text}"
+                )
+            
+            file_metadata = metadata_response.json()
+            file_name = file_metadata.get('name', 'Unknown')
+            file_size = file_metadata.get('size', 0)
+            mime_type = OneDriveService._get_mime_type(file_metadata)
+            
+            # Skip folders
+            if 'folder' in file_metadata:
+                print(f"Skipping folder: {file_name}")
+                return {"status": "skipped", "reason": "Is a folder"}
+            
+            # Report starting
+            publish_progress(user.email, 10, f"Starting to ingest {file_name} from OneDrive...")
+            
+            # Download file content
+            download_url = f"{GRAPH_BASE_URL}/me/drive/items/{file_id}/content"
+            download_response = requests.get(download_url, headers=headers, stream=True)
+            
+            if download_response.status_code != 200:
+                raise HTTPException(
+                    status_code=download_response.status_code,
+                    detail=f"Failed to download file: {download_response.text}"
+                )
+            
+            # Save to temporary file
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f"_{file_name}") as tmp_file:
+                temp_path = tmp_file.name
+                for chunk in download_response.iter_content(chunk_size=8192):
+                    if chunk:
+                        tmp_file.write(chunk)
+            
+            publish_progress(user.email, 50, f"Downloaded {file_name}, processing...")
+            
+            # Ingest the file - pass file_id using google_file_id param to track it's not a manual upload
+            ingest_file(temp_path, user.email, google_file_id=file_id, file_name=file_name)
+            
+            # Update or create SyncedFile record
+            synced_file = db.query(SyncedFile).filter(
+                SyncedFile.file_id == file_id,
+                SyncedFile.user_email == user.email
+            ).first()
+            
+            if not synced_file:
+                synced_file = SyncedFile(
+                    user_email=user.email,
+                    file_id=file_id,
+                    file_name=file_name,
+                    source_type='onedrive'
+                )
+                db.add(synced_file)
+            else:
+                synced_file.file_name = file_name
+            
+            db.commit()
+            
+            publish_progress(user.email, 100, f"Successfully ingested {file_name}", is_done=True, event="refresh_ui")
+            
+            return {
+                "status": "success",
+                "file_id": file_id,
+                "file_name": file_name,
+                "size": file_size
+            }
+            
+        except Exception as e:
+            print(f"Error ingesting OneDrive file {file_id}: {str(e)}")
+            publish_progress(user.email, 100, f"Failed to ingest file: {str(e)}", is_done=True)
+            raise
+        finally:
+            # Cleanup temp file
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except:
+                    pass
     
     @staticmethod
     def get_storage_quota(db: Session, user_id: int) -> Dict:

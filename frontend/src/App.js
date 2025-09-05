@@ -1843,10 +1843,21 @@ function App() {
                   </PermissionGate>
                 )}
                 {activeView === 'onedrive_management' && (
-                  <OneDriveManagement 
-                    currentUser={currentUser}
-                    onShowProfile={() => setShowUserProfile(true)}
-                  />
+                  <PermissionGate 
+                    requiredService="onedrive" 
+                    serviceName="OneDrive Management"
+                    onConnect={() => setShowUserProfile(true)}
+                  >
+                    <OneDriveManagement 
+                      currentUser={currentUser} 
+                      setIsSyncing={setIsSyncing} 
+                      setActiveTaskCount={setActiveTaskCount}
+                      setCompletedTaskCount={setCompletedTaskCount}
+                      refreshTrigger={refreshTrigger} 
+                      setRefreshTrigger={setRefreshTrigger}
+                      initialTab={initialDriveTab} 
+                    />
+                  </PermissionGate>
                 )}
                 {activeView === 'explorer' && (
                   <ExplorerView onTagClick={handleTagSearch} />

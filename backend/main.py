@@ -32,7 +32,9 @@ from security import encrypt_token
 from googleapiclient.discovery import build
 from celery_worker import (
     ingest_file_task, ingest_url_task,
-    delta_drive_sync_task, ingest_single_drive_file_task,
+    delta_drive_sync_task, delta_onedrive_sync_task, ingest_single_drive_file_task,
+    ingest_single_onedrive_file_task, onedrive_sync_selection_task,
+    apply_onedrive_updates_task,
     ingest_email_task,bulk_ingest_emails_task, bulk_desync_emails_task,
     sync_selection_task, apply_updates_task
 )
@@ -708,6 +710,237 @@ def check_onedrive_updates(current_user: User = Depends(get_current_user_depende
     print(f"=== END ONEDRIVE CHECK-UPDATES ===")
     return {"status": "not_connected", "message": "OneDrive not connected"}
 
+@app.post("/onedrive/trigger-sync", tags=["OneDrive"])
+def trigger_onedrive_sync(
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """
+    Manually triggers a delta sync for OneDrive.
+    """
+    user_id = current_user.id
+    
+    # Check if user has OneDrive connected
+    connector = db.query(Connector).filter(
+        Connector.user_id == user_id,
+        Connector.service_name == "onedrive"
+    ).first()
+    
+    if not connector or not connector.encrypted_access_token:
+        raise HTTPException(status_code=400, detail="OneDrive not connected")
+    
+    print(f"--- Manually triggering OneDrive delta sync for user: {user_id} ---")
+    task = delta_onedrive_sync_task.delay(user_id)
+    return {"status": "success", "message": "OneDrive delta sync has been triggered.", "task_id": task.id}
+
+@app.post("/onedrive/sync", tags=["OneDrive"])
+def sync_onedrive_files(
+    request: dict,
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """
+    Sync specific files from OneDrive.
+    """
+    file_ids = request.get('file_ids', [])
+    
+    if not file_ids:
+        raise HTTPException(status_code=400, detail="No file IDs provided")
+    
+    user_id = current_user.id
+    
+    # Check if user has OneDrive connected
+    connector = db.query(Connector).filter(
+        Connector.user_id == user_id,
+        Connector.service_name == "onedrive"
+    ).first()
+    
+    if not connector or not connector.encrypted_access_token:
+        raise HTTPException(status_code=400, detail="OneDrive not connected")
+    
+    # Import here to avoid circular dependency
+    from celery_worker import ingest_single_onedrive_file_task
+    
+    # Queue tasks for each file
+    tasks = []
+    for file_id in file_ids:
+        task = ingest_single_onedrive_file_task.delay(user_id, file_id)
+        tasks.append(task.id)
+    
+    return {
+        "status": "success", 
+        "message": f"Started syncing {len(file_ids)} file(s) from OneDrive",
+        "task_ids": tasks
+    }
+
+@app.post("/onedrive/files/{file_id}/ingest", tags=["OneDrive"])
+def ingest_onedrive_file(
+    file_id: str,
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Triggers the ingestion of a single OneDrive file."""
+    user_id = current_user.id
+    
+    # Check if user has OneDrive connected
+    connector = db.query(Connector).filter(
+        Connector.user_id == user_id,
+        Connector.service_name == "onedrive"
+    ).first()
+    
+    if not connector or not connector.encrypted_access_token:
+        raise HTTPException(status_code=400, detail="OneDrive not connected")
+    
+    from celery_worker import ingest_single_onedrive_file_task
+    task = ingest_single_onedrive_file_task.delay(user_id, file_id)
+    return {"status": "acknowledged", "message": "File ingestion has started.", "task_id": task.id}
+
+@app.get("/onedrive/full-tree", tags=["OneDrive"])
+def list_full_onedrive_tree(
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Get the full OneDrive file tree."""
+    from onedrive_services import OneDriveService
+    
+    try:
+        # Get OneDrive files
+        files = OneDriveService.list_drive_files(db, current_user.id)
+        
+        # Build tree structure
+        def build_tree(items):
+            tree = []
+            for item in items:
+                node = {
+                    'id': item.get('id'),
+                    'name': item.get('name'),
+                    'mimeType': OneDriveService._get_mime_type(item),
+                    'children': []
+                }
+                if 'folder' in item:
+                    # For folders, we'd need to recursively fetch children
+                    # For now, we'll leave children empty
+                    pass
+                tree.append(node)
+            return tree
+        
+        return {"tree": build_tree(files)}
+    except Exception as e:
+        print(f"Error getting OneDrive tree: {e}")
+        return {"tree": []}
+
+@app.get("/onedrive/synced-selection", tags=["OneDrive"])
+def get_onedrive_synced_selection(
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Get the list of synced OneDrive file IDs."""
+    synced_files = db.query(SyncedFile.file_id).filter(
+        SyncedFile.user_email == current_user.email,
+        SyncedFile.source_type == 'onedrive'
+    ).all()
+    synced_file_ids = [item[0] for item in synced_files]
+    return {"synced_file_ids": synced_file_ids}
+
+@app.post("/onedrive/update-selection", tags=["OneDrive"])
+def update_onedrive_selection(
+    request: UpdateSelectionRequest,
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Update the selection of synced OneDrive files."""
+    user_email = current_user.email
+    user_id = current_user.id
+    
+    # Check if user has OneDrive connected
+    connector = db.query(Connector).filter(
+        Connector.user_id == user_id,
+        Connector.service_name == "onedrive"
+    ).first()
+    
+    if not connector or not connector.encrypted_access_token:
+        raise HTTPException(status_code=400, detail="OneDrive not connected")
+    
+    # Perform the calculation synchronously to get an immediate task count
+    current_synced_files = db.query(SyncedFile).filter(
+        SyncedFile.user_email == user_email,
+        SyncedFile.source_type == 'onedrive'
+    ).all()
+    current_synced_ids = {file.file_id for file in current_synced_files}
+    new_selection_ids = set(request.selected_ids)
+
+    ids_to_add = new_selection_ids - current_synced_ids
+    ids_to_remove = current_synced_ids - new_selection_ids
+    total_tasks = len(ids_to_add) + len(ids_to_remove)
+
+    # Dispatch the background task
+    if total_tasks > 0:
+        print(f"Dispatching OneDrive sync_selection for {user_email} with {total_tasks} tasks")
+        # Import the task here to avoid circular imports
+        from celery_worker import onedrive_sync_selection_task
+        task = onedrive_sync_selection_task.delay(
+            user_id,
+            request.selected_ids,
+            request.selected_names
+        )
+        return {"status": "success", "total_tasks": total_tasks, "task_id": task.id}
+    
+    return {"status": "success", "total_tasks": 0}
+
+@app.get("/onedrive/pending-updates", tags=["OneDrive"])
+def get_onedrive_pending_updates(
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Get pending OneDrive file updates."""
+    updates = db.query(PendingUpdate).filter(
+        PendingUpdate.user_email == current_user.email,
+        PendingUpdate.source_type == 'onedrive'
+    ).all()
+    return {"updates": updates}
+
+@app.post("/onedrive/apply-updates", tags=["OneDrive"])
+def apply_onedrive_updates(
+    request: UpdateRequest,
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Apply selected OneDrive updates."""
+    user_email = current_user.email
+    user_id = current_user.id
+    
+    updates_to_process = db.query(PendingUpdate).filter(
+        PendingUpdate.user_email == user_email,
+        PendingUpdate.source_type == 'onedrive',
+        PendingUpdate.id.in_(request.update_ids)
+    ).count()
+
+    if updates_to_process > 0:
+        from celery_worker import apply_onedrive_updates_task
+        task = apply_onedrive_updates_task.delay(user_id, request.update_ids)
+        return {"status": "success", "total_tasks": updates_to_process, "task_id": task.id}
+    
+    return {"status": "success", "total_tasks": 0}
+
+@app.post("/onedrive/ignore-updates", tags=["OneDrive"])
+def ignore_onedrive_updates(
+    request: UpdateRequest,
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Ignore selected OneDrive updates."""
+    user_email = current_user.email
+    
+    # Delete the specified pending updates from the database
+    db.query(PendingUpdate).filter(
+        PendingUpdate.user_email == user_email,
+        PendingUpdate.source_type == 'onedrive',
+        PendingUpdate.id.in_(request.update_ids)
+    ).delete(synchronize_session=False)
+    
+    db.commit()
+    return {"status": "success", "message": "Selected updates have been ignored."}
+
 @app.get("/drive/files", tags=["Google Drive"])
 def get_drive_files(google_creds: dict = Depends(get_google_drive_credentials)):
     """
@@ -951,14 +1184,30 @@ def ingest_drive_file(google_file_id: str, current_user: dict = Depends(get_goog
     return {"status": "acknowledged", "message": "File ingestion has started.", "task_id": task.id}
 
 @app.delete("/drive/files/{google_file_id}", tags=["Google Drive"])
-def desync_drive_file(google_file_id: str, current_user: dict = Depends(get_google_drive_credentials)):
+def desync_drive_file(google_file_id: str, current_user: dict = Depends(get_google_drive_credentials), db: Session = Depends(get_db)):
     """De-syncs (deletes) a single Google Drive file from our system."""
     user_email = current_user['email']
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
         
     try:
-        delete_drive_file_by_id(google_file_id, user_email)
+        # Get the file name from SyncedFile table first
+        synced_file = db.query(SyncedFile).filter(
+            SyncedFile.user_email == user_email,
+            SyncedFile.file_id == google_file_id,
+            SyncedFile.source_type == "google_drive"
+        ).first()
+        
+        if synced_file:
+            file_name = synced_file.file_name
+            # Use the simpler delete_file_from_all_systems function
+            from ingest import delete_file_from_all_systems
+            delete_file_from_all_systems(user_email, file_name, google_file_id)
+            publish_progress(user_email, 100, f"'{file_name}' removed from synced files.", is_done=True, event="refresh_ui")
+        else:
+            # If not in SyncedFile, still try to delete from vector DB in case it exists there
+            delete_drive_file_by_id(google_file_id, user_email, 0, 1, 1, 0, 1)
+        
         return {"status": "success"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to delete file: {e}")
@@ -1005,14 +1254,10 @@ def get_sources(current_user = Depends(get_current_user_optional)):
 
     user_email = current_user.email
     
-    # --- THIS FILTER IS NOW MORE SPECIFIC ---
-    # It finds points that belong to the user AND where the 'google_file_id' key is MISSING.
-    # This correctly isolates manually uploaded files.
-    user_manual_uploads_filter = rest.Filter(
+    # Get all files for the user, then filter in Python
+    user_files_filter = rest.Filter(
         must=[
-            rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),
-            rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.google_file_id")),
-            rest.IsEmptyCondition(is_empty=rest.PayloadField(key="metadata.parent_email_id"))
+            rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
         ],
         must_not=[
             rest.FieldCondition(key="metadata.source_type", match=rest.MatchValue(value="email"))
@@ -1020,22 +1265,46 @@ def get_sources(current_user = Depends(get_current_user_optional)):
     )
 
     try:
-        # Use the new, more specific filter
+        # Get all user files
         text_points, _ = qdrant_client_instance.scroll(
             collection_name=TEXT_COLLECTION_NAME, 
-            scroll_filter=user_manual_uploads_filter,
+            scroll_filter=user_files_filter,
             limit=10000, 
             with_payload=True
         )
         media_points, _ = qdrant_client_instance.scroll(
             collection_name=MEDIA_COLLECTION_NAME, 
-            scroll_filter=user_manual_uploads_filter,
+            scroll_filter=user_files_filter,
             limit=10000, 
             with_payload=True
         )
 
-        text_files = { p.payload['metadata']['file_name'] for p in text_points }
-        media_files = { p.payload['metadata']['file_name'] for p in media_points }
+        # Filter to only manual uploads (no google_file_id and no parent_email_id)
+        text_files = set()
+        for p in text_points:
+            metadata = p.payload['metadata']
+            file_name = metadata['file_name']
+            google_file_id = metadata.get('google_file_id')
+            parent_email_id = metadata.get('parent_email_id')
+            
+            # Only include if BOTH google_file_id and parent_email_id are None or empty
+            if not google_file_id and not parent_email_id:
+                text_files.add(file_name)
+            elif google_file_id:
+                print(f"Excluding {file_name} from manual uploads - has google_file_id: {google_file_id}")
+        
+        media_files = set()
+        for p in media_points:
+            metadata = p.payload['metadata']
+            file_name = metadata['file_name']
+            google_file_id = metadata.get('google_file_id')
+            parent_email_id = metadata.get('parent_email_id')
+            
+            # Only include if BOTH google_file_id and parent_email_id are None or empty
+            if not google_file_id and not parent_email_id:
+                media_files.add(file_name)
+            elif google_file_id:
+                print(f"Excluding {file_name} from manual uploads - has google_file_id: {google_file_id}")
         
         unique_filenames = text_files.union(media_files)
         return {"sources": sorted(list(unique_filenames))}
@@ -1083,7 +1352,8 @@ def upload_document(
 @app.post("/delete")
 def delete_document(
     request: FilenameRequest,
-    current_user: User = Depends(get_current_user_dependency) # Use the strict dependency
+    current_user: User = Depends(get_current_user_dependency), # Use the strict dependency
+    db: Session = Depends(get_db)
 ):
     user_email = current_user.email
     if not user_email:
@@ -1092,11 +1362,40 @@ def delete_document(
     filename_to_delete = request.filename
     
     try:
-        # 1. User-specific deletion from Qdrant
+        # First, check if this file has a google_file_id (Drive or OneDrive file)
+        # by querying the vector database to get the metadata
+        google_file_id = None
+        
+        # Try to find the file in text collection first
         user_file_filter = rest.Filter(must=[
             rest.FieldCondition(key="metadata.file_name", match=rest.MatchValue(value=filename_to_delete)),
             rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
         ])
+        
+        # Get one point to check metadata
+        points, _ = qdrant_client_instance.scroll(
+            collection_name=TEXT_COLLECTION_NAME,
+            scroll_filter=user_file_filter,
+            limit=1,
+            with_payload=True
+        )
+        
+        if not points:
+            # Try media collection
+            points, _ = qdrant_client_instance.scroll(
+                collection_name=MEDIA_COLLECTION_NAME,
+                scroll_filter=user_file_filter,
+                limit=1,
+                with_payload=True
+            )
+        
+        if points and len(points) > 0:
+            metadata = points[0].payload.get('metadata', {})
+            google_file_id = metadata.get('google_file_id')
+            if google_file_id:
+                print(f"File {filename_to_delete} has google_file_id: {google_file_id}, will remove from SyncedFile")
+        
+        # 1. User-specific deletion from Qdrant
         for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
             qdrant_client_instance.delete(
                 collection_name=coll_name,
@@ -1105,7 +1404,19 @@ def delete_document(
 
         # 2. User-specific deletion from MinIO
         minio_object_name = f"{user_email}/{filename_to_delete}"
-        minio_client.remove_object("documents", minio_object_name)
+        try:
+            minio_client.remove_object("documents", minio_object_name)
+        except Exception as minio_error:
+            print(f"MinIO deletion error (may not exist): {minio_error}")
+        
+        # 3. If this was a Drive/OneDrive file, remove from SyncedFile table
+        if google_file_id:
+            deleted_count = db.query(SyncedFile).filter(
+                SyncedFile.user_email == user_email,
+                SyncedFile.file_id == google_file_id
+            ).delete(synchronize_session=False)
+            db.commit()
+            print(f"Removed {deleted_count} entries from SyncedFile table for file_id: {google_file_id}")
         
         print(f"--- Successfully deleted '{filename_to_delete}' for user {user_email} ---")
 

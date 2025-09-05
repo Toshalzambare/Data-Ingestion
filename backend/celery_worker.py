@@ -76,6 +76,181 @@ def delta_onedrive_sync_task(user_id: int):
         db.close()
     return {"status": "success", "user_id": user_id}
 
+@celery_app.task(name='ingest_single_onedrive_file_task')
+def ingest_single_onedrive_file_task(user_id: int, file_id: str):
+    """Background task to ingest a single file from OneDrive."""
+    import sys
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from onedrive_services import OneDriveService
+    from database import SessionLocal
+    
+    print(f"Celery worker: Starting single file ingest for OneDrive file {file_id} by user {user_id}")
+    db = SessionLocal()
+    try:
+        result = OneDriveService.ingest_single_file(db, user_id, file_id)
+        return {"status": "success", "user_id": user_id, "file_id": file_id, "result": result}
+    except Exception as e:
+        print(f"Error ingesting OneDrive file: {str(e)}")
+        return {"status": "error", "user_id": user_id, "file_id": file_id, "error": str(e)}
+    finally:
+        db.close()
+
+@celery_app.task(name='onedrive_sync_selection_task')
+def onedrive_sync_selection_task(user_id: int, selected_file_ids: list, selected_file_names: dict):
+    """Background task to sync selected OneDrive files."""
+    import sys
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from database import SessionLocal
+    from models import User, SyncedFile
+    from onedrive_services import OneDriveService
+    from google_services import publish_progress
+    
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            print(f"User {user_id} not found")
+            return
+        
+        # Reset sync status if it was stuck
+        if user.sync_status == 'syncing':
+            print(f"Warning: User {user_id} sync status was already 'syncing', resetting...")
+        
+        user.sync_status = 'syncing'
+        db.commit()
+
+        current_synced_files = db.query(SyncedFile).filter(
+            SyncedFile.user_email == user.email,
+            SyncedFile.source_type == 'onedrive'
+        ).all()
+        current_synced_ids = {file.file_id for file in current_synced_files}
+        new_selection_ids = set(selected_file_ids)
+        ids_to_add = list(new_selection_ids - current_synced_ids)
+        ids_to_remove = list(current_synced_ids - new_selection_ids)
+
+        if not ids_to_add and not ids_to_remove:
+            publish_progress(user.email, 100, "Your OneDrive selection is already up to date.", is_done=True, event="refresh_ui")
+            user.sync_status = 'idle'
+            db.commit()
+            return
+
+        total_tasks = len(ids_to_add) + len(ids_to_remove)
+        completed = 0
+        
+        # Process removals
+        from ingest import delete_file_from_all_systems
+        
+        for file_id in ids_to_remove:
+            print(f"Removing OneDrive file {file_id} from sync")
+            
+            # Get the file name before deleting
+            synced_file = db.query(SyncedFile).filter(
+                SyncedFile.file_id == file_id,
+                SyncedFile.user_email == user.email,
+                SyncedFile.source_type == 'onedrive'
+            ).first()
+            
+            if synced_file:
+                file_name = synced_file.file_name
+                # Delete from all systems (Qdrant, MinIO, and SyncedFile table)
+                delete_file_from_all_systems(user.email, file_name, file_id)
+                print(f"Deleted OneDrive file {file_name} (ID: {file_id}) from all systems")
+            
+            completed += 1
+            progress = int((completed / total_tasks) * 100)
+            publish_progress(user.email, progress, f"Removing files... ({completed}/{total_tasks})")
+        
+        # Process additions
+        for file_id in ids_to_add:
+            print(f"Adding OneDrive file {file_id} to sync")
+            file_name = selected_file_names.get(file_id, "Unknown")
+            
+            try:
+                # Ingest the file
+                result = OneDriveService.ingest_single_file(db, user_id, file_id)
+                print(f"Successfully ingested OneDrive file {file_id}")
+            except Exception as e:
+                print(f"Failed to ingest OneDrive file {file_id}: {str(e)}")
+            
+            completed += 1
+            progress = int((completed / total_tasks) * 100)
+            publish_progress(user.email, progress, f"Syncing {file_name}... ({completed}/{total_tasks})")
+        
+        user.sync_status = 'idle'
+        db.commit()
+        publish_progress(user.email, 100, "OneDrive sync complete!", is_done=True, event="refresh_ui")
+        
+    except Exception as e:
+        print(f"Error in OneDrive sync selection: {str(e)}")
+        if user:
+            user.sync_status = 'idle'
+            db.commit()
+        publish_progress(user.email if user else "", 100, f"Sync failed: {str(e)}", is_done=True)
+    finally:
+        db.close()
+
+@celery_app.task(name='apply_onedrive_updates_task')
+def apply_onedrive_updates_task(user_id: int, update_ids: list):
+    """Apply pending OneDrive updates."""
+    import sys
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from database import SessionLocal
+    from models import User, PendingUpdate, SyncedFile
+    from onedrive_services import OneDriveService
+    from google_services import publish_progress
+    
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            print(f"User {user_id} not found")
+            return
+        
+        updates = db.query(PendingUpdate).filter(
+            PendingUpdate.id.in_(update_ids),
+            PendingUpdate.user_email == user.email,
+            PendingUpdate.source_type == 'onedrive'
+        ).all()
+        
+        total_updates = len(updates)
+        completed = 0
+        
+        for update in updates:
+            try:
+                if update.change_type in ['added', 'modified']:
+                    # Ingest or re-ingest the file
+                    OneDriveService.ingest_single_file(db, user_id, update.file_id)
+                elif update.change_type == 'deleted':
+                    # Remove the file from our system
+                    db.query(SyncedFile).filter(
+                        SyncedFile.file_id == update.file_id,
+                        SyncedFile.user_email == user.email,
+                        SyncedFile.source_type == 'onedrive'
+                    ).delete()
+                    db.commit()
+                
+                # Remove the pending update
+                db.delete(update)
+                db.commit()
+                
+                completed += 1
+                progress = int((completed / total_updates) * 100)
+                publish_progress(user.email, progress, f"Applying updates... ({completed}/{total_updates})")
+                
+            except Exception as e:
+                print(f"Failed to apply update {update.id}: {str(e)}")
+        
+        publish_progress(user.email, 100, "OneDrive updates applied!", is_done=True, event="refresh_ui")
+        
+    except Exception as e:
+        print(f"Error applying OneDrive updates: {str(e)}")
+        publish_progress(user.email if user else "", 100, f"Update failed: {str(e)}", is_done=True)
+    finally:
+        db.close()
+
 @celery_app.task(name='ingest_single_drive_file_task')
 def ingest_single_drive_file_task(user_email: str, google_file_id: str, start_weight: int, task_weight: int, total_weight: int, task_index: int, total_tasks: int):
     """Background task to ingest a single file from Google Drive."""

@@ -35,7 +35,10 @@
       "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend\\src\\chat/**)",
       "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend/**)",
       "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion_updating\\backend/**)",
-      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion_updating\\backend/**)"
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion_updating\\backend/**)",
+      "Bash(python:*)",
+      "Bash(pip install:*)",
+      "Bash(grep:*)"
     ],
     "deny": [],
     "ask": []

@@ -121,33 +121,61 @@ async def get_synced_onedrive_tree(
     request: Request = None,
     db: Session = Depends(get_db)
 ):
-    """Get OneDrive tree with synced status for each file"""
+    """Get OneDrive tree showing ONLY synced files and their parent folders"""
     user = AuthService.get_current_user(request, db)
     
-    # Get the set of all synced OneDrive file IDs from database
-    synced_files_from_db = db.query(SyncedFile.file_id).filter(
+    # Get all synced OneDrive files from database
+    synced_files_from_db = db.query(SyncedFile).filter(
         SyncedFile.user_email == user.email,
         SyncedFile.source_type == "onedrive"
     ).all()
-    synced_file_ids = {item[0] for item in synced_files_from_db}
+    
+    if not synced_files_from_db:
+        return {"tree": []}
+    
+    synced_file_ids = {f.file_id for f in synced_files_from_db}
+    synced_file_map = {f.file_id: f.file_name for f in synced_files_from_db}
     
     # Get the full OneDrive tree
-    tree = OneDriveService.get_full_drive_tree(db, user.id)
+    full_tree = OneDriveService.get_full_drive_tree(db, user.id)
     
-    # Add synced status to each file in the tree
-    def add_synced_status(node):
-        if 'id' in node:
-            node['synced'] = node['id'] in synced_file_ids
-        if 'children' in node and node['children']:
-            for child in node['children']:
-                add_synced_status(child)
-        return node
+    if 'tree' not in full_tree or not full_tree['tree']:
+        # If we can't get the full tree, return a simple list
+        return {
+            "tree": [
+                {
+                    "id": file_id,
+                    "name": file_name,
+                    "mimeType": "application/file",
+                    "synced": True
+                }
+                for file_id, file_name in synced_file_map.items()
+            ]
+        }
     
-    if 'tree' in tree:
-        for item in tree['tree']:
-            add_synced_status(item)
+    # Filter tree to include only synced files and their parent folders
+    def filter_synced_tree(nodes):
+        result = []
+        for node in nodes:
+            node_copy = node.copy()
+            
+            # If this is a synced file, include it
+            if node.get('id') in synced_file_ids:
+                node_copy['synced'] = True
+                node_copy['children'] = []  # Files don't have children
+                result.append(node_copy)
+            # If this is a folder, check if it contains synced files
+            elif 'children' in node and node['children']:
+                filtered_children = filter_synced_tree(node['children'])
+                if filtered_children:  # Only include folder if it has synced descendants
+                    node_copy['synced'] = False  # Folders themselves aren't synced
+                    node_copy['children'] = filtered_children
+                    result.append(node_copy)
+        return result
     
-    return tree
+    filtered_tree = filter_synced_tree(full_tree['tree'])
+    
+    return {"tree": filtered_tree}
 
 
 @router.get("/synced-files")
@@ -214,4 +242,39 @@ async def trigger_onedrive_delta_sync(
     return {
         "message": "OneDrive delta sync initiated",
         "status": "processing"
+    }
+
+
+@router.delete("/desync/{file_id}")
+async def desync_onedrive_file(
+    file_id: str,
+    request: Request = None,
+    db: Session = Depends(get_db)
+):
+    """Remove a file from synced OneDrive files and delete all its data"""
+    user = AuthService.get_current_user(request, db)
+    
+    # Get the synced file info
+    synced_file = db.query(SyncedFile).filter(
+        SyncedFile.user_email == user.email,
+        SyncedFile.file_id == file_id,
+        SyncedFile.source_type == "onedrive"
+    ).first()
+    
+    if not synced_file:
+        raise HTTPException(
+            status_code=404,
+            detail="File not found in synced files"
+        )
+    
+    file_name = synced_file.file_name
+    
+    # Delete from all systems (Qdrant, MinIO, and SyncedFile table)
+    from ingest import delete_file_from_all_systems
+    delete_file_from_all_systems(user.email, file_name, file_id)
+    
+    return {
+        "message": f"File {file_name} has been removed from synced files",
+        "file_id": file_id,
+        "status": "success"
     }

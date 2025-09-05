@@ -6,7 +6,7 @@ Each connector stores tokens separately from user authentication
 
 import os
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
@@ -295,7 +295,9 @@ class ConnectorService:
     
     @staticmethod
     def initiate_microsoft_connector(service_name: str, user_id: int, return_url: Optional[str] = None) -> str:
-        """Initiate Microsoft OAuth flow for OneDrive"""
+        """Initiate Microsoft OAuth flow for OneDrive (without PKCE for desktop app)"""
+        from urllib.parse import urlencode
+        
         if service_name != 'onedrive':
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -308,6 +310,13 @@ class ConnectorService:
                 detail="Microsoft OAuth not configured"
             )
         
+        # Simple state without PKCE
+        state_data = {
+            'user_id': user_id,
+            'service_name': service_name,
+            'return_url': return_url or f"{FRONTEND_URL}/profile/connectors"
+        }
+        
         # Build authorization URL
         auth_base_url = f"https://login.microsoftonline.com/{MICROSOFT_TENANT_ID}/oauth2/v2.0/authorize"
         
@@ -317,42 +326,49 @@ class ConnectorService:
             'redirect_uri': MICROSOFT_REDIRECT_URI,
             'response_mode': 'query',
             'scope': ' '.join(MICROSOFT_ONEDRIVE_SCOPES),
-            'state': json.dumps({
-                'user_id': user_id,
-                'service_name': service_name,
-                'return_url': return_url or f"{FRONTEND_URL}/profile/connectors"
-            })
+            'state': json.dumps(state_data)
+            # No PKCE parameters
         }
         
-        # Build URL with query parameters
-        auth_url = auth_base_url + '?' + '&'.join([f"{k}={v}" for k, v in params.items()])
+        # Build URL with proper encoding
+        auth_url = auth_base_url + '?' + urlencode(params)
         
         return auth_url
     
     @staticmethod
     def handle_microsoft_callback(db: Session, code: str, state: Dict) -> Connector:
-        """Handle Microsoft OAuth callback and store tokens"""
+        """Handle Microsoft OAuth callback and store tokens (standard flow without PKCE)"""
+        print(f"\n=== MICROSOFT CALLBACK START ===")
+        print(f"State data: {state}")
+        
         user_id = state.get('user_id')
         service_name = 'onedrive'
+        
+        print(f"User ID: {user_id}")
         
         # Exchange code for tokens
         token_url = f"https://login.microsoftonline.com/{MICROSOFT_TENANT_ID}/oauth2/v2.0/token"
         
+        # Public client flow - NO client_secret for Mobile/Desktop apps
         token_data = {
             'client_id': MICROSOFT_CLIENT_ID,
-            'client_secret': MICROSOFT_CLIENT_SECRET,
+            # NO client_secret - Azure treats this as a public client
             'code': code,
             'redirect_uri': MICROSOFT_REDIRECT_URI,
-            'grant_type': 'authorization_code',
-            'scope': ' '.join(MICROSOFT_ONEDRIVE_SCOPES)
+            'grant_type': 'authorization_code'
         }
         
+        print(f"Exchanging code for tokens...")
+        # Try without Origin header and let requests handle the content type
+        # Azure Mobile/Desktop apps shouldn't need cross-origin headers
         token_response = requests.post(token_url, data=token_data)
         
         if token_response.status_code != 200:
+            print(f"Token exchange failed: {token_response.status_code}")
+            print(f"Response: {token_response.text}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Failed to exchange code for tokens"
+                detail=f"Failed to exchange code for tokens: {token_response.text}"
             )
         
         tokens = token_response.json()
@@ -380,7 +396,7 @@ class ConnectorService:
             # Update existing connector
             connector.encrypted_access_token = encrypt_token(tokens['access_token'])
             connector.encrypted_refresh_token = encrypt_token(tokens['refresh_token'])
-            connector.token_expiry = datetime.now(timezone.utc).timestamp() + tokens['expires_in']
+            connector.token_expiry = datetime.now(timezone.utc) + timedelta(seconds=tokens['expires_in'])  # Use datetime instead of timestamp
             connector.service_email = service_email
             connector.scopes = MICROSOFT_ONEDRIVE_SCOPES
             connector.is_active = True
@@ -395,7 +411,7 @@ class ConnectorService:
                 service_email=service_email,
                 encrypted_access_token=encrypt_token(tokens['access_token']),
                 encrypted_refresh_token=encrypt_token(tokens['refresh_token']),
-                token_expiry=datetime.now(timezone.utc).timestamp() + tokens['expires_in'],
+                token_expiry=datetime.now(timezone.utc) + timedelta(seconds=tokens['expires_in']),  # Use datetime instead of timestamp
                 scopes=MICROSOFT_ONEDRIVE_SCOPES,
                 is_active=True,
                 sync_status='idle'
@@ -410,6 +426,11 @@ class ConnectorService:
         
         db.commit()
         db.refresh(connector)
+        
+        print(f"✅ OneDrive connector saved successfully!")
+        print(f"Connector ID: {connector.id}")
+        print(f"Service email: {connector.service_email}")
+        print(f"=== MICROSOFT CALLBACK END ===\n")
         
         return connector
     
@@ -493,35 +514,56 @@ class ConnectorService:
         """Refresh Microsoft access token using refresh token"""
         refresh_token = decrypt_token(connector.encrypted_refresh_token)
         
+        if not refresh_token or refresh_token == "":
+            print(f"ERROR: No refresh token available for connector {connector.id}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="No refresh token available. Please reconnect OneDrive."
+            )
+        
         token_url = f"https://login.microsoftonline.com/{MICROSOFT_TENANT_ID}/oauth2/v2.0/token"
         
+        # Public client flow - NO client_secret
         token_data = {
             'client_id': MICROSOFT_CLIENT_ID,
-            'client_secret': MICROSOFT_CLIENT_SECRET,
+            # NO client_secret for public clients
             'refresh_token': refresh_token,
             'grant_type': 'refresh_token',
             'scope': ' '.join(MICROSOFT_ONEDRIVE_SCOPES)
         }
         
+        print(f"Refreshing Microsoft token for connector {connector.id}")
         response = requests.post(token_url, data=token_data)
         
         if response.status_code != 200:
+            print(f"ERROR: Failed to refresh token. Status: {response.status_code}, Response: {response.text}")
             connector.sync_status = 'error'
-            connector.error_message = 'Failed to refresh token'
+            connector.error_message = f'Failed to refresh token: {response.text[:200]}'
             db.commit()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Failed to refresh Microsoft token"
+                detail=f"Failed to refresh Microsoft token: {response.text[:200]}"
             )
         
         tokens = response.json()
-        new_access_token = tokens['access_token']
+        new_access_token = tokens.get('access_token')
+        
+        if not new_access_token:
+            print(f"ERROR: No access token in response: {tokens}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="No access token received from Microsoft"
+            )
+        
+        print(f"Successfully refreshed token for connector {connector.id}")
         
         # Update connector with new tokens
         connector.encrypted_access_token = encrypt_token(new_access_token)
         if 'refresh_token' in tokens:  # Microsoft may return a new refresh token
             connector.encrypted_refresh_token = encrypt_token(tokens['refresh_token'])
-        connector.token_expiry = datetime.now(timezone.utc).timestamp() + tokens.get('expires_in', 3600)
+        connector.token_expiry = datetime.now(timezone.utc) + timedelta(seconds=tokens.get('expires_in', 3600))
+        connector.sync_status = 'connected'
+        connector.error_message = None
         db.commit()
         
         return new_access_token

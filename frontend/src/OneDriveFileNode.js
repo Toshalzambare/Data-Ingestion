@@ -54,17 +54,23 @@ export default function OneDriveFileNode({ file, onActionComplete, setIsSyncing,
 
   const handleDesync = async (e, fileId) => {
     e.stopPropagation();
-    if (!window.confirm("Are you sure you want to desync this file?")) return;
+    if (!window.confirm("Are you sure you want to remove this file from your synced files?")) return;
     try {
-      // For OneDrive desyncing, we'll need to implement a desync endpoint
-      console.log("Desync functionality for OneDrive not yet implemented");
-      alert("OneDrive desync functionality coming soon!");
-      // await fetch(`http://localhost:8000/api/onedrive/desync/${fileId}`, {
-      //   method: 'DELETE', credentials: 'include'
-      // });
-      // onActionComplete();
+      // Call the desync endpoint to remove file from all systems
+      const response = await fetch(`http://localhost:8000/api/onedrive/desync/${fileId}`, {
+        method: 'DELETE', 
+        credentials: 'include'
+      });
+      
+      if (!response.ok) {
+        throw new Error(`Failed to desync file: ${response.statusText}`);
+      }
+      
+      // Refresh the file list to reflect the change
+      onActionComplete();
     } catch (error) {
       console.error("Desync failed:", error);
+      alert("Failed to remove file. Please try again.");
     }
   };
 

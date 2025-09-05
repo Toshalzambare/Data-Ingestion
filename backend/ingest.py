@@ -7,8 +7,19 @@ from urllib.parse import urlparse, unquote
 import requests
 import patoolib
 from bs4 import BeautifulSoup
-import whisper
-import torch
+try:
+    import whisper
+    WHISPER_AVAILABLE = True
+except ImportError:
+    print("Warning: Whisper not available. Audio transcription will be skipped.")
+    WHISPER_AVAILABLE = False
+
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except ImportError:
+    print("Warning: Torch not available. Some features may be limited.")
+    TORCH_AVAILABLE = False
 import cv2
 from PIL import Image
 import io
@@ -234,6 +245,9 @@ def process_text_based_file(file_path):
 
 def process_audio(file_path):
     try:
+        if not WHISPER_AVAILABLE:
+            print(f"Warning: Cannot transcribe audio file {file_path} - Whisper not available")
+            return []
         model = whisper.load_model("base")
         result = model.transcribe(file_path, fp16=False)
         text = result.get("text", "").strip()
