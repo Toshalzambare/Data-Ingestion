@@ -18,7 +18,9 @@ const ChatExportMenu = ({ sessionId, sessionTitle, messages, citations, onShare 
 
       if (!response.ok) throw new Error('Export failed');
       
-      const blob = await response.blob();
+      // Get text content and create blob from it
+      const text = await response.text();
+      const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -48,18 +50,20 @@ const ChatExportMenu = ({ sessionId, sessionTitle, messages, citations, onShare 
 
       if (!response.ok) throw new Error('Export failed');
       
-      const blob = await response.blob();
+      // PDF export returns HTML, so handle as text
+      const text = await response.text();
+      const blob = new Blob([text], { type: 'text/html;charset=utf-8' });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${sessionTitle.replace(/[^a-z0-9]/gi, '_')}.pdf`;
+      a.download = `${sessionTitle.replace(/[^a-z0-9]/gi, '_')}.html`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       window.URL.revokeObjectURL(url);
     } catch (error) {
       console.error('Export failed:', error);
-      alert('Failed to export chat as PDF. Please ensure PDF export service is running.');
+      alert('Failed to export chat as PDF. Please save the HTML and print to PDF.');
     } finally {
       setExporting(false);
       setShowMenu(false);
@@ -82,7 +86,9 @@ const ChatExportMenu = ({ sessionId, sessionTitle, messages, citations, onShare 
 
       if (!response.ok) throw new Error('Export failed');
       
-      const blob = await response.blob();
+      // Get text content and create blob from it
+      const text = await response.text();
+      const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -186,7 +192,7 @@ const ChatExportMenu = ({ sessionId, sessionTitle, messages, citations, onShare 
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
                 d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
             </svg>
-            Export as PDF
+            Export as HTML
           </button>
           
           <button 

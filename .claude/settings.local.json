@@ -41,7 +41,8 @@
       "Bash(grep:*)",
       "Bash(ollama list:*)",
       "Bash(alembic revision:*)",
-      "Bash(alembic:*)"
+      "Bash(alembic:*)",
+      "Bash(curl:*)"
     ],
     "deny": [],
     "ask": []

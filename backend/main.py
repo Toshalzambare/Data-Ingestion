@@ -2491,9 +2491,9 @@ def export_chats_markdown(
     markdown_content = generate_markdown_export(sessions, export_data)
     
     # Create downloadable response
-    response = StreamingResponse(
-        io.StringIO(markdown_content),
-        media_type="text/markdown",
+    response = Response(
+        content=markdown_content,
+        media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f"attachment; filename={export_data.get('filename', 'chat-export')}.md"}
     )
     return response
@@ -3314,7 +3314,7 @@ def export_single_chat(
             include_metadata=request.include_metadata,
             pretty_print=True
         )
-        media_type = "application/json"
+        media_type = "application/json; charset=utf-8"
         filename = f"chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.json"
         
     elif request.format == "markdown":
@@ -3322,7 +3322,7 @@ def export_single_chat(
             [session_data],
             include_toc=False
         )
-        media_type = "text/markdown"
+        media_type = "text/markdown; charset=utf-8"
         filename = f"chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.md"
         
     elif request.format == "html":
@@ -3331,12 +3331,12 @@ def export_single_chat(
             include_styling=True,
             dark_mode=request.dark_mode
         )
-        media_type = "text/html"
+        media_type = "text/html; charset=utf-8"
         filename = f"chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.html"
         
     elif request.format == "csv":
         content = ExportService.export_to_csv([session_data])
-        media_type = "text/csv"
+        media_type = "text/csv; charset=utf-8"
         filename = f"chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.csv"
         
     elif request.format == "docx":
@@ -3368,9 +3368,9 @@ def export_single_chat(
         )
         
         # Return HTML with PDF-like styling that can be printed to PDF
-        return StreamingResponse(
-            io.BytesIO(html_content.encode()),
-            media_type="text/html",
+        return Response(
+            content=html_content,
+            media_type="text/html; charset=utf-8",
             headers={
                 "Content-Disposition": f"attachment; filename=chat_{session_id}_{dt.now().strftime('%Y%m%d_%H%M%S')}.html"
             }
@@ -3380,8 +3380,8 @@ def export_single_chat(
         raise HTTPException(status_code=400, detail=f"Unsupported export format: {request.format}")
     
     # Return text-based formats
-    return StreamingResponse(
-        io.BytesIO(content.encode()),
+    return Response(
+        content=content,
         media_type=media_type,
         headers={
             "Content-Disposition": f"attachment; filename={filename}"
