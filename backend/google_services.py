@@ -189,9 +189,16 @@ def delete_drive_file_by_id(google_file_id: str, user_email: str, start_weight: 
             for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
                 qdrant_client_instance.delete(collection_name=coll_name, points_selector=rest.FilterSelector(filter=search_filter))
 
-            # Step 3: Delete from MinIO
-            minio_object_name = f"{user_email}/{file_name}"
-            minio_client.remove_object("documents", minio_object_name)
+            # Step 3: Delete from MinIO - try both new and legacy paths
+            possible_paths = [
+                f"{user_email}/google_drive/{file_name}",  # New structure
+                f"{user_email}/{file_name}"  # Legacy path
+            ]
+            for minio_path in possible_paths:
+                try:
+                    minio_client.remove_object("documents", minio_path)
+                except:
+                    pass  # Continue trying other paths
 
             # Step 4: Delete from the synced_files table in PostgreSQL
             db.query(SyncedFile).filter(

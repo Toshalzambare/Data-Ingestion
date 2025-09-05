@@ -109,18 +109,26 @@ def extract_metadata_with_llm(document_text: str) -> dict:
         return {"Authors": [], "ProjectNames": [], "KeyTopics": []}
 
 
-def delete_file_from_all_systems(user_email: str, file_name: str, google_file_id: str = None):
+def delete_file_from_all_systems(user_email: str, file_name: str, google_file_id: str = None, onedrive_file_id: str = None, parent_email_id: str = None):
     """
     Deletes all traces of a file (Qdrant vectors, MinIO object, database entries) for a specific user.
+    Handles new categorized folder structure.
     """
     try:
         print(f"--- Deleting '{file_name}' from all systems for user {user_email} ---")
+        print(f"    google_file_id: {google_file_id}, onedrive_file_id: {onedrive_file_id}, parent_email_id: {parent_email_id}")
         
         # 1. Delete from Qdrant
         if google_file_id:
             # If we have a Google file ID, use that for more precise deletion
             user_file_filter = rest.Filter(must=[
                 rest.FieldCondition(key="metadata.google_file_id", match=rest.MatchValue(value=google_file_id)),
+                rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
+            ])
+        elif onedrive_file_id:
+            # If we have a OneDrive file ID, use that for more precise deletion
+            user_file_filter = rest.Filter(must=[
+                rest.FieldCondition(key="metadata.onedrive_file_id", match=rest.MatchValue(value=onedrive_file_id)),
                 rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
             ])
         else:
@@ -136,23 +144,76 @@ def delete_file_from_all_systems(user_email: str, file_name: str, google_file_id
                 points_selector=rest.FilterSelector(filter=user_file_filter)
             )
 
-        # 2. Delete from MinIO
-        try:
-            minio_object_name = f"{user_email}/{file_name}"
-            minio_client.remove_object("documents", minio_object_name)
-        except Exception as minio_error:
-            print(f"MinIO deletion error (may not exist): {minio_error}")
+        # 2. Delete from MinIO - try multiple possible paths
+        # For Google Drive, also check if the file name needs escaping
+        file_name_variations = [file_name]
+        if '/' in file_name:
+            # Try replacing forward slashes with underscores (common escaping)
+            file_name_variations.append(file_name.replace('/', '_'))
+        if '\\' in file_name:
+            # Try replacing backslashes with underscores
+            file_name_variations.append(file_name.replace('\\', '_'))
         
-        # 3. Delete from database if it's a Google Drive file
-        if google_file_id:
+        # For Google Drive files, also try with common export extensions
+        # Google Docs/Sheets/Slides get exported with extensions
+        if google_file_id and not any(file_name.endswith(ext) for ext in ['.pdf', '.docx', '.xlsx', '.pptx', '.txt', '.csv', '.svg', '.ipynb']):
+            # File doesn't have an extension, try common Google export formats
+            file_name_variations.extend([
+                f"{file_name}.docx",  # Google Docs
+                f"{file_name}.xlsx",  # Google Sheets  
+                f"{file_name}.pptx",  # Google Slides
+                f"{file_name}.pdf",   # Could be exported as PDF
+                f"{file_name}.txt",   # Plain text export
+                f"{file_name}.csv",   # CSV export for sheets
+                f"{file_name}.svg",   # Google Drawings
+                f"{file_name}.ipynb"  # Google Colab
+            ])
+        
+        print(f"    Trying file name variations: {file_name_variations}")
+        
+        deleted_from_minio = False
+        for fname in file_name_variations:
+            possible_paths = [
+                get_storage_path(user_email, fname, google_file_id=google_file_id, 
+                               onedrive_file_id=onedrive_file_id, parent_email_id=parent_email_id),
+                f"{user_email}/{fname}",  # Legacy path for backward compatibility
+                f"{user_email}/google_drive/{fname}",
+                f"{user_email}/onedrive/{fname}",
+                f"{user_email}/gmail/{fname}",
+                f"{user_email}/manual_uploads/{fname}"
+            ]
+            
+            for minio_path in possible_paths:
+                try:
+                    # First check if the object exists
+                    minio_client.stat_object("documents", minio_path)
+                    # If it exists, delete it
+                    minio_client.remove_object("documents", minio_path)
+                    print(f"Successfully deleted from MinIO: {minio_path}")
+                    deleted_from_minio = True
+                    break  # Stop after successful deletion
+                except Exception as minio_error:
+                    print(f"    Tried path {minio_path}: Not found or error")
+                    continue  # Try next path
+            
+            if deleted_from_minio:
+                break
+        
+        if not deleted_from_minio:
+            print(f"Warning: Could not delete {file_name} from MinIO (tried all paths)")
+        
+        # 3. Delete from database if it's a Google Drive or OneDrive file
+        if google_file_id or onedrive_file_id:
             from models import SyncedFile
             db = SessionLocal()
             try:
+                file_id = google_file_id if google_file_id else onedrive_file_id
                 db.query(SyncedFile).filter(
                     SyncedFile.user_email == user_email,
-                    SyncedFile.file_id == google_file_id
+                    SyncedFile.file_id == file_id
                 ).delete(synchronize_session=False)
                 db.commit()
+                print(f"Deleted from database: file_id={file_id}")
             finally:
                 db.close()
 
@@ -256,21 +317,27 @@ def process_audio(file_path):
         print(f"!!!!!! AN ERROR OCCURRED IN process_audio: {e} !!!!!!")
         return []
 
-def store_text_vectors(docs, source_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, extracted_metadata: dict | None = None, parent_email_id: str | None = None):
+def store_text_vectors(docs, source_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, extracted_metadata: dict | None = None, parent_email_id: str | None = None, onedrive_file_id: str | None = None):
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
     chunked_docs = text_splitter.split_documents(docs)
     if not chunked_docs: return
     vectors = text_embedder_model.encode([doc.page_content for doc in chunked_docs]).tolist()
     base_metadata = extracted_metadata or {}
     
-    # Generate a unique file_id
-    # Use google_file_id if available, otherwise generate a deterministic ID
+    # Generate a unique file_id and determine source_type
     if google_file_id:
         file_id = google_file_id
+        source_type = "google_drive"
+    elif onedrive_file_id:
+        file_id = onedrive_file_id
+        source_type = "onedrive"
+    elif parent_email_id:
+        file_id = hashlib.sha256(f"{user_email}:{source_name}:{parent_email_id}".encode()).hexdigest()[:16]
+        source_type = "gmail"
     else:
-        # Generate a deterministic file ID based on user_email and file_name
-        # This ensures the same file for the same user always gets the same ID
+        # Generate a deterministic file ID for manual uploads
         file_id = hashlib.sha256(f"{user_email}:{source_name}".encode()).hexdigest()[:16]
+        source_type = "manual_uploads"
     
     payloads = [{
         "page_content": doc.page_content, 
@@ -278,20 +345,22 @@ def store_text_vectors(docs, source_name, source_url, last_modified, user_email:
         "metadata": {
             "source": source_url, 
             "file_name": source_name,
-            "google_file_id": google_file_id, 
+            "google_file_id": google_file_id,
+            "onedrive_file_id": onedrive_file_id,
             "file_id": file_id,  # Always include a file_id
+            "source_type": source_type,  # Add source type for categorization
             "user_email": user_email,
             "chunk_id": i, 
             "content_type": "text", 
             "last_modified": last_modified,
             "parent_email_id": parent_email_id,
-            **base_metadata  # <-- ADD THIS LINE to unpack the new metadata
+            **base_metadata  # Unpack the new metadata
         }
     } for i, doc in enumerate(chunked_docs)]
     qdrant_client_instance.upsert(collection_name=TEXT_COLLECTION_NAME, points=rest.Batch(ids=[str(uuid.uuid4()) for _ in payloads], vectors=vectors, payloads=payloads), wait=True)
     print(f"Stored {len(chunked_docs)} text vectors for {source_name} with file_id: {file_id}")
 
-def store_media_vectors(file_path, file_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None):
+def store_media_vectors(file_path, file_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None, onedrive_file_id: str | None = None):
     file_ext = os.path.splitext(file_name.lower())[1]
     if file_ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".tiff"}:
         pil_image = None
@@ -312,15 +381,28 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
                 print(f"!!!!!! ERROR opening image {file_name}: {e} !!!!!!")
                 return
         if pil_image:
-            # Generate file_id same way as text vectors
-            file_id = google_file_id if google_file_id else hashlib.sha256(f"{user_email}:{file_name}".encode()).hexdigest()[:16]
+            # Generate file_id and determine source_type
+            if google_file_id:
+                file_id = google_file_id
+                source_type = "google_drive"
+            elif onedrive_file_id:
+                file_id = onedrive_file_id
+                source_type = "onedrive"
+            elif parent_email_id:
+                file_id = hashlib.sha256(f"{user_email}:{file_name}:{parent_email_id}".encode()).hexdigest()[:16]
+                source_type = "gmail"
+            else:
+                file_id = hashlib.sha256(f"{user_email}:{file_name}".encode()).hexdigest()[:16]
+                source_type = "manual_uploads"
             
             vector = get_image_embedding(pil_image)
             payload = {"metadata": {
                 "source": source_url, 
                 "file_name": file_name,
-                "google_file_id": google_file_id, 
+                "google_file_id": google_file_id,
+                "onedrive_file_id": onedrive_file_id,
                 "file_id": file_id,  # Always include file_id
+                "source_type": source_type,  # Add source type
                 "user_email": user_email, 
                 "content_type": "image", 
                 "last_modified": last_modified, 
@@ -330,8 +412,19 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
             print(f"Stored image vector for {file_name} with file_id: {file_id}")
 
     elif file_ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv"}:
-        # Generate file_id same way as text vectors
-        file_id = google_file_id if google_file_id else hashlib.sha256(f"{user_email}:{file_name}".encode()).hexdigest()[:16]
+        # Generate file_id and determine source_type
+        if google_file_id:
+            file_id = google_file_id
+            source_type = "google_drive"
+        elif onedrive_file_id:
+            file_id = onedrive_file_id
+            source_type = "onedrive"
+        elif parent_email_id:
+            file_id = hashlib.sha256(f"{user_email}:{file_name}:{parent_email_id}".encode()).hexdigest()[:16]
+            source_type = "gmail"
+        else:
+            file_id = hashlib.sha256(f"{user_email}:{file_name}".encode()).hexdigest()[:16]
+            source_type = "manual_uploads"
         
         frames = extract_key_frames(file_path)
         points = []
@@ -340,8 +433,10 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
             payload = {"metadata": {
                 "source": source_url, 
                 "file_name": file_name,
-                "google_file_id": google_file_id, 
+                "google_file_id": google_file_id,
+                "onedrive_file_id": onedrive_file_id,
                 "file_id": file_id,  # Always include file_id
+                "source_type": source_type,  # Add source type
                 "user_email": user_email, 
                 "content_type": "video", 
                 "frame": frame_data["frame_number"], 
@@ -353,8 +448,28 @@ def store_media_vectors(file_path, file_name, source_url, last_modified, user_em
             qdrant_client_instance.upsert(collection_name=MEDIA_COLLECTION_NAME, points=points, wait=True)
         print(f"Stored {len(frames)} video frame vectors for {file_name} with file_id: {file_id}")
 
+def get_storage_path(user_email: str, file_name: str, source_type: str = None, google_file_id: str = None, parent_email_id: str = None, onedrive_file_id: str = None) -> str:
+    """
+    Determine the storage path based on the source type.
+    Structure: {user_email}/{source_folder}/{file_name}
+    """
+    # Determine source folder based on parameters
+    if google_file_id:
+        source_folder = "google_drive"
+    elif onedrive_file_id:
+        source_folder = "onedrive"
+    elif parent_email_id:
+        source_folder = "gmail"
+    elif source_type:
+        source_folder = source_type
+    else:
+        # Default for manual uploads or URL ingestion
+        source_folder = "manual_uploads"
+    
+    return f"{user_email}/{source_folder}/{file_name}"
+
 def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None, 
-                file_name: str = None, start_weight: int = 0, task_weight: int = 100, total_weight: int = 100, task_index: int = 0, total_tasks: int = 1):
+                file_name: str = None, start_weight: int = 0, task_weight: int = 100, total_weight: int = 100, task_index: int = 0, total_tasks: int = 1, onedrive_file_id: str = None):
     db = SessionLocal()
     try:
         if not file_name:
@@ -383,7 +498,11 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             process_archive(file_path, user_email)
             return
 
-        minio_object_name = f"{user_email}/{file_name}"
+        # Use new categorized storage path
+        minio_object_name = get_storage_path(user_email, file_name, 
+                                            google_file_id=google_file_id, 
+                                            parent_email_id=parent_email_id,
+                                            onedrive_file_id=onedrive_file_id)
         bucket_name = "documents"
         minio_client.fput_object(bucket_name, minio_object_name, file_path)
         source_url = f"http://localhost:9000/{bucket_name}/{minio_object_name}"
@@ -420,7 +539,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             if check_for_cancellation(user_email, db):
                 delete_file_from_all_systems(user_email, file_name)
                 return
-            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
+            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id, onedrive_file_id=onedrive_file_id)
             # Report 90% progress for images
             if google_file_id and task_weight:
                 result = progress_tracker.update_task_progress(
@@ -436,7 +555,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 return
             if is_batch_mode:
                 publish_progress(user_email, _calculate_weighted_progress(50, start_weight, task_weight, total_weight), f"Analyzing video frames: {file_name}")
-            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id)
+            store_media_vectors(file_path, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, parent_email_id=parent_email_id, onedrive_file_id=onedrive_file_id)
             if is_batch_mode:
                 publish_progress(user_email, _calculate_weighted_progress(65, start_weight, task_weight, total_weight), f"Transcribing audio from: {file_name}")
             documents = process_audio(file_path)
@@ -446,7 +565,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 extracted_metadata = extract_metadata_with_llm(full_transcript)
                 if is_batch_mode:
                     publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving transcript: {file_name}")
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata, onedrive_file_id=onedrive_file_id)
         elif file_ext in {".mp3", ".wav", ".m4a"}:
             if check_for_cancellation(user_email, db):
                 delete_file_from_all_systems(user_email, file_name)
@@ -460,7 +579,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 extracted_metadata = extract_metadata_with_llm(full_transcript)
                 if is_batch_mode:
                     publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving transcript: {file_name}")
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata, onedrive_file_id=onedrive_file_id)
         elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
             if check_for_cancellation(user_email, db):
                 delete_file_from_all_systems(user_email, file_name)
@@ -471,7 +590,13 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             if not documents:
                 print(f"--- File is empty or unreadable, aborting ingestion: {file_name} ---")
                 # Clean up the empty file from Minio storage
-                minio_object_name = f"{user_email}/{file_name}"
+                # Determine correct storage path for empty file cleanup
+                minio_object_name = get_storage_path(
+                    user_email, file_name, 
+                    google_file_id=google_file_id,
+                    onedrive_file_id=onedrive_file_id,
+                    parent_email_id=parent_email_id
+                )
                 minio_client.remove_object("documents", minio_object_name)
                 
                 final_progress = 100 if not is_batch_mode else _calculate_weighted_progress(100, start_weight, task_weight, total_weight)
@@ -493,7 +618,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             if documents:
                 if is_batch_mode:
                     publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving insights for {file_name}")
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id,extracted_metadata=extracted_metadata,parent_email_id=parent_email_id)
+                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata, parent_email_id=parent_email_id, onedrive_file_id=onedrive_file_id)
                 # Send completion for batch mode text files
                 if is_batch_mode:
                     final_progress = _calculate_weighted_progress(100, start_weight, task_weight, total_weight)

@@ -399,8 +399,10 @@
   position: absolute;
   top: 8px;
   right: 8px;
-  opacity: 0;
+  opacity: 0.6;
   transition: opacity 0.2s ease;
+  z-index: 1000;
+  pointer-events: all;
 }
 
 .excerpt-item {
@@ -408,7 +410,7 @@
 }
 
 .excerpt-item:hover .remove-excerpt-btn {
-  opacity: 0.6;
+  opacity: 1;
 }
 
 .excerpt-item .remove-excerpt-btn:hover {
@@ -417,5 +419,7 @@
 }
 
 .excerpt-content {
-  padding-right: 32px; /* Make room for X button */
+  padding-right: 40px; /* Make room for X button */
+  position: relative;
+  z-index: 1;
 }

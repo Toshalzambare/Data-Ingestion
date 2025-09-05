@@ -173,11 +173,19 @@ def cleanup_cancelled_sync(user_email: str, file_ids: list = None):
             
             # 2. Delete from MinIO
             if file_name != "Unknown":
-                try:
-                    minio_object_name = f"{user_email}/{file_name}"
-                    minio_client.remove_object(MINIO_BUCKET_NAME, minio_object_name)
-                except:
-                    pass
+                # Try to delete from all possible paths (new structure and legacy)
+                possible_paths = [
+                    f"{user_email}/google_drive/{file_name}",
+                    f"{user_email}/onedrive/{file_name}",
+                    f"{user_email}/gmail/{file_name}",
+                    f"{user_email}/manual_uploads/{file_name}",
+                    f"{user_email}/{file_name}"  # Legacy path
+                ]
+                for minio_path in possible_paths:
+                    try:
+                        minio_client.remove_object(MINIO_BUCKET_NAME, minio_path)
+                    except:
+                        pass  # Continue trying other paths
             
             # 3. Delete from database
             db.query(SyncedFile).filter(

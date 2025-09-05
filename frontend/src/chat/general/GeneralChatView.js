@@ -282,11 +282,11 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
       if (response.ok) {
         // Update frontend state only after successful backend deletion
         setSelectedCitations(prev => {
-          const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+          const updated = prev.filter(c => !((c.db_id || c.id) === citationId && c.file_name === fileName));
           return updated;
         });
         setAllCitations(prev => {
-          const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+          const updated = prev.filter(c => !((c.db_id || c.id) === citationId && c.file_name === fileName));
           return updated;
         });
       } else {
@@ -296,11 +296,11 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
       console.error('Error deleting citation:', error);
       // Still update frontend state for better UX
       setSelectedCitations(prev => {
-        const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+        const updated = prev.filter(c => !((c.db_id || c.id) === citationId && c.file_name === fileName));
         return updated;
       });
       setAllCitations(prev => {
-        const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+        const updated = prev.filter(c => !((c.db_id || c.id) === citationId && c.file_name === fileName));
         return updated;
       });
     }

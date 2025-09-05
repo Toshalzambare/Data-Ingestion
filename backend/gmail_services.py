@@ -210,7 +210,13 @@ def delete_email_by_id(user_email: str, message_id: str):
         attachment_files_to_delete.extend([p.payload['metadata']['file_name'] for p in points])
     
     if attachment_files_to_delete:
-        objects_to_delete = [DeleteObject(f"{user_email}/{fname}") for fname in set(attachment_files_to_delete)]
+        # Try both new and old paths for backward compatibility
+        objects_to_delete = []
+        for fname in set(attachment_files_to_delete):
+            objects_to_delete.extend([
+                DeleteObject(f"{user_email}/gmail/{fname}"),  # New path
+                DeleteObject(f"{user_email}/{fname}")  # Legacy path
+            ])
         errors = minio_client.remove_objects("documents", objects_to_delete)
         for error in errors: print("Error deleting object from MinIO:", error)
 
@@ -239,7 +245,13 @@ def delete_all_emails(user_email: str):
             points, next_page = qdrant_client_instance.scroll(collection_name=coll_name, scroll_filter=attachment_filter, limit=1000, with_payload=["metadata.file_name"], offset=next_page)
     
     if all_attachment_files:
-        objects_to_delete = [DeleteObject(f"{user_email}/{fname}") for fname in set(all_attachment_files)]
+        # Try both new and old paths for backward compatibility
+        objects_to_delete = []
+        for fname in set(all_attachment_files):
+            objects_to_delete.extend([
+                DeleteObject(f"{user_email}/gmail/{fname}"),  # New path
+                DeleteObject(f"{user_email}/{fname}")  # Legacy path
+            ])
         errors = minio_client.remove_objects("documents", objects_to_delete)
         for error in errors: print("Error deleting object from MinIO:", error)
 

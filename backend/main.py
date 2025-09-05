@@ -1279,32 +1279,46 @@ def get_sources(current_user = Depends(get_current_user_optional)):
             with_payload=True
         )
 
-        # Filter to only manual uploads (no google_file_id and no parent_email_id)
+        # Filter to only manual uploads using source_type or checking all IDs
         text_files = set()
         for p in text_points:
             metadata = p.payload['metadata']
             file_name = metadata['file_name']
-            google_file_id = metadata.get('google_file_id')
-            parent_email_id = metadata.get('parent_email_id')
+            source_type = metadata.get('source_type')
             
-            # Only include if BOTH google_file_id and parent_email_id are None or empty
-            if not google_file_id and not parent_email_id:
-                text_files.add(file_name)
-            elif google_file_id:
-                print(f"Excluding {file_name} from manual uploads - has google_file_id: {google_file_id}")
+            # Use source_type if available
+            if source_type:
+                if source_type == 'manual_uploads':
+                    text_files.add(file_name)
+            else:
+                # Fallback: check all possible source IDs
+                google_file_id = metadata.get('google_file_id')
+                onedrive_file_id = metadata.get('onedrive_file_id')
+                parent_email_id = metadata.get('parent_email_id')
+                
+                # Only include if ALL source IDs are None or empty
+                if not google_file_id and not onedrive_file_id and not parent_email_id:
+                    text_files.add(file_name)
         
         media_files = set()
         for p in media_points:
             metadata = p.payload['metadata']
             file_name = metadata['file_name']
-            google_file_id = metadata.get('google_file_id')
-            parent_email_id = metadata.get('parent_email_id')
+            source_type = metadata.get('source_type')
             
-            # Only include if BOTH google_file_id and parent_email_id are None or empty
-            if not google_file_id and not parent_email_id:
-                media_files.add(file_name)
-            elif google_file_id:
-                print(f"Excluding {file_name} from manual uploads - has google_file_id: {google_file_id}")
+            # Use source_type if available
+            if source_type:
+                if source_type == 'manual_uploads':
+                    media_files.add(file_name)
+            else:
+                # Fallback: check all possible source IDs
+                google_file_id = metadata.get('google_file_id')
+                onedrive_file_id = metadata.get('onedrive_file_id')
+                parent_email_id = metadata.get('parent_email_id')
+                
+                # Only include if ALL source IDs are None or empty
+                if not google_file_id and not onedrive_file_id and not parent_email_id:
+                    media_files.add(file_name)
         
         unique_filenames = text_files.union(media_files)
         return {"sources": sorted(list(unique_filenames))}
@@ -1402,12 +1416,41 @@ def delete_document(
                 points_selector=rest.FilterSelector(filter=user_file_filter)
             )
 
-        # 2. User-specific deletion from MinIO
-        minio_object_name = f"{user_email}/{filename_to_delete}"
-        try:
-            minio_client.remove_object("documents", minio_object_name)
-        except Exception as minio_error:
-            print(f"MinIO deletion error (may not exist): {minio_error}")
+        # 2. User-specific deletion from MinIO - try all possible paths
+        # Determine likely source type based on metadata
+        source_type = None
+        if google_file_id:
+            # Check if it's Google Drive or OneDrive
+            synced_file = db.query(SyncedFile).filter(
+                SyncedFile.file_id == google_file_id
+            ).first()
+            if synced_file:
+                source_type = synced_file.source_type
+        
+        # Build list of paths to try
+        possible_paths = []
+        if source_type == "google_drive":
+            possible_paths.append(f"{user_email}/google_drive/{filename_to_delete}")
+        elif source_type == "onedrive":
+            possible_paths.append(f"{user_email}/onedrive/{filename_to_delete}")
+        else:
+            # Try all possible paths
+            possible_paths = [
+                f"{user_email}/google_drive/{filename_to_delete}",
+                f"{user_email}/onedrive/{filename_to_delete}",
+                f"{user_email}/gmail/{filename_to_delete}",
+                f"{user_email}/manual_uploads/{filename_to_delete}",
+            ]
+        # Always try legacy path as fallback
+        possible_paths.append(f"{user_email}/{filename_to_delete}")
+        
+        for minio_path in possible_paths:
+            try:
+                minio_client.remove_object("documents", minio_path)
+                print(f"Deleted from MinIO: {minio_path}")
+                break  # Stop after successful deletion
+            except Exception as minio_error:
+                continue  # Try next path
         
         # 3. If this was a Drive/OneDrive file, remove from SyncedFile table
         if google_file_id:
@@ -4007,14 +4050,22 @@ async def download_file(
     )
     
     try:
-        # Try different key formats
+        # Try different key formats including new categorized structure
         bucket_name = "documents"
         possible_keys = [
             filename,  # Original filename
-            f"{user_email}/{filename}",  # With user email prefix
+            f"{user_email}/{filename}",  # Legacy path
+            f"{user_email}/google_drive/{filename}",  # New Google Drive path
+            f"{user_email}/onedrive/{filename}",  # New OneDrive path
+            f"{user_email}/gmail/{filename}",  # New Gmail path
+            f"{user_email}/manual_uploads/{filename}",  # New manual uploads path
             f"{user_email}_{filename}",  # With user email underscore
             filename.replace(" ", "_"),  # Spaces replaced with underscores
-            f"{user_email}/{filename.replace(' ', '_')}"  # Combined
+            f"{user_email}/{filename.replace(' ', '_')}",  # Combined legacy
+            f"{user_email}/google_drive/{filename.replace(' ', '_')}",  # New paths with underscores
+            f"{user_email}/onedrive/{filename.replace(' ', '_')}",
+            f"{user_email}/gmail/{filename.replace(' ', '_')}",
+            f"{user_email}/manual_uploads/{filename.replace(' ', '_')}"
         ]
         
         file_data = None
@@ -4163,9 +4214,10 @@ async def ask_question_v2(
     db.commit()
     db.refresh(assistant_message)
     
-    # Add citations
+    # Add citations and build response with db_ids
+    citations_with_ids = []
     if result.get("citations"):
-        for citation_data in result["citations"]:
+        for idx, citation_data in enumerate(result["citations"], 1):
             citation = ChatCitation(
                 message_id=assistant_message.id,
                 file_name=citation_data.get("file_name", ""),
@@ -4175,6 +4227,18 @@ async def ask_question_v2(
                 highlight_end=citation_data.get("highlight_end")
             )
             db.add(citation)
+            db.flush()  # Flush to get the ID without committing
+            
+            # Add citation with both display ID and database ID
+            citations_with_ids.append({
+                "id": idx,  # Display ID (1, 2, 3...)
+                "db_id": citation.id,  # Actual database ID
+                "file_name": citation_data.get("file_name", ""),
+                "file_id": citation_data.get("file_id"),
+                "chunk_content": citation_data.get("chunk_content"),
+                "highlight_start": citation_data.get("highlight_start"),
+                "highlight_end": citation_data.get("highlight_end")
+            })
         
         db.commit()
         db.refresh(assistant_message)
@@ -4185,7 +4249,7 @@ async def ask_question_v2(
     
     return {
         "answer": result["answer"],
-        "citations": result.get("citations", []),
+        "citations": citations_with_ids,  # Return citations with db_ids
         "message_id": assistant_message.id,
         "focus_session_id": focus_session.id if focus_session else None,
         "mode": "focused" if focus_session else "general"

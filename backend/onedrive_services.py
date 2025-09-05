@@ -47,6 +47,18 @@ class OneDriveService:
                 detail="OneDrive not connected. Please connect OneDrive from your profile."
             )
         
+        # Check if connector has valid tokens
+        if not connector.encrypted_access_token or not connector.encrypted_refresh_token:
+            # Mark connector as needing reconnection
+            connector.is_active = False
+            connector.sync_status = 'error'
+            connector.error_message = 'Invalid tokens - reconnection required'
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="OneDrive tokens are invalid. Please reconnect OneDrive from your profile."
+            )
+        
         # Check if token is expired (handle both offset-naive and aware datetimes)
         if connector.token_expiry:
             # Make token_expiry timezone-aware if it isn't already
@@ -66,13 +78,35 @@ class OneDriveService:
                     raise
         
         # Return existing token
-        token = decrypt_token(connector.encrypted_access_token)
-        if not token or token == "":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or missing OneDrive access token. Please reconnect OneDrive."
-            )
-        return token
+        try:
+            token = decrypt_token(connector.encrypted_access_token)
+            # Check if token is valid (Microsoft Graph tokens may not always be JWT format)
+            # Some tokens are opaque strings without dots
+            if not token or token == "":
+                print(f"Empty token for user {user_id}")
+                # Try to refresh the token
+                print(f"Attempting to refresh OneDrive token for user {user_id}")
+                new_token = ConnectorService.refresh_microsoft_token(db, connector)
+                print(f"Successfully refreshed OneDrive token for user {user_id}")
+                return new_token
+            
+            # Microsoft tokens might be opaque strings, not always JWT
+            # Just return the token and let the API call fail if it's invalid
+            return token
+        except Exception as e:
+            print(f"Error decrypting token for user {user_id}: {e}")
+            # Try to refresh the token
+            try:
+                print(f"Attempting to refresh OneDrive token for user {user_id} after decrypt error")
+                new_token = ConnectorService.refresh_microsoft_token(db, connector)
+                print(f"Successfully refreshed OneDrive token for user {user_id}")
+                return new_token
+            except Exception as refresh_error:
+                print(f"Failed to refresh token after decrypt error: {refresh_error}")
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid OneDrive access token. Please reconnect OneDrive from your profile."
+                )
     
     @staticmethod
     def list_drive_files(db: Session, user_id: int, folder_id: Optional[str] = None) -> List[Dict]:
@@ -619,8 +653,8 @@ class OneDriveService:
             
             publish_progress(user.email, 50, f"Downloaded {file_name}, processing...")
             
-            # Ingest the file - pass file_id using google_file_id param to track it's not a manual upload
-            ingest_file(temp_path, user.email, google_file_id=file_id, file_name=file_name)
+            # Ingest the file - pass file_id as onedrive_file_id for proper categorization
+            ingest_file(temp_path, user.email, onedrive_file_id=file_id, file_name=file_name)
             
             # Update or create SyncedFile record
             synced_file = db.query(SyncedFile).filter(

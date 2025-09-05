@@ -155,7 +155,7 @@ def onedrive_sync_selection_task(user_id: int, selected_file_ids: list, selected
             if synced_file:
                 file_name = synced_file.file_name
                 # Delete from all systems (Qdrant, MinIO, and SyncedFile table)
-                delete_file_from_all_systems(user.email, file_name, file_id)
+                delete_file_from_all_systems(user.email, file_name, onedrive_file_id=file_id)
                 print(f"Deleted OneDrive file {file_name} (ID: {file_id}) from all systems")
             
             completed += 1

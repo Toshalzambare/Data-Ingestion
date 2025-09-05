@@ -535,13 +535,13 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
           setFocusCitationsMap(prev => ({
             ...prev,
             [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
-              c => !(c.id === citationId && c.file_name === fileName)
+              c => !((c.db_id || c.id) === citationId && c.file_name === fileName)
             ) || []
           }));
           setAllCitationsMap(prev => ({
             ...prev,
             [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
-              c => !(c.id === citationId && c.file_name === fileName)
+              c => !((c.db_id || c.id) === citationId && c.file_name === fileName)
             ) || []
           }));
         }
@@ -551,7 +551,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
         setFocusCitationsMap(prev => ({
           ...prev,
           [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
-            c => !(c.id === citationId && c.file_name === fileName)
+            c => !((c.db_id || c.id) === citationId && c.file_name === fileName)
           ) || []
         }));
         setAllCitationsMap(prev => ({
@@ -624,7 +624,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
       file_id: citation.file_id || citation.google_file_id,
       file_name: citation.file_name || citation.fileName,
       chunk_content: citation.chunk_content || citation.content || citation.description || '',
-      file_url: `http://localhost:9000/documents/${encodeURIComponent(citation.file_name || citation.fileName || '')}`
+      file_url: `/api/v2/files/download/${encodeURIComponent(citation.file_name || citation.fileName || '')}`
     };
     
     // Always show preview with highlighted text if we have chunk_content

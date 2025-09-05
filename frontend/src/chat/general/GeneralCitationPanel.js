@@ -26,6 +26,7 @@ const GeneralCitationPanel = ({
       }
       grouped[fileName].excerpts.push({
         id: citation.id,
+        db_id: citation.db_id || citation.id,  // Use db_id if available, fallback to id
         chunk_content: citation.chunk_content,
         score: citation.score,
         timestamp: citation.timestamp || Date.now(),
@@ -207,6 +208,8 @@ const GeneralCitationPanel = ({
                           className="remove-file-btn"
                           onClick={(e) => {
                             e.stopPropagation();
+                            e.preventDefault();
+                            console.log('Remove file clicked:', fileName);
                             onRemoveFile(fileName);
                           }}
                           title="Remove all citations from this file"
@@ -266,7 +269,9 @@ const GeneralCitationPanel = ({
                               className="remove-excerpt-btn"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onRemoveCitation(excerpt.id, fileName);
+                                e.preventDefault();
+                                console.log('Remove citation clicked:', excerpt.db_id || excerpt.id, fileName);
+                                onRemoveCitation(excerpt.db_id || excerpt.id, fileName);
                               }}
                               title="Remove this citation"
                             >

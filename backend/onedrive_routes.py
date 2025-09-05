@@ -271,7 +271,7 @@ async def desync_onedrive_file(
     
     # Delete from all systems (Qdrant, MinIO, and SyncedFile table)
     from ingest import delete_file_from_all_systems
-    delete_file_from_all_systems(user.email, file_name, file_id)
+    delete_file_from_all_systems(user.email, file_name, onedrive_file_id=file_id)
     
     return {
         "message": f"File {file_name} has been removed from synced files",

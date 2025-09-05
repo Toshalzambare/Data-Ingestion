@@ -27,6 +27,7 @@ const FocusCitationPanel = ({
       }
       grouped[fileName].excerpts.push({
         id: citation.id,
+        db_id: citation.db_id || citation.id,  // Use db_id if available, fallback to id
         chunk_content: citation.chunk_content,
         score: citation.score,
         timestamp: citation.timestamp || Date.now(),
@@ -183,7 +184,7 @@ const FocusCitationPanel = ({
                           const citationData = {
                             file_name: fileName,
                             file_id: fileData.file_id,
-                            file_url: `http://localhost:9000/documents/${encodeURIComponent(fileName)}`,
+                            file_url: `/api/v2/files/download/${encodeURIComponent(fileName)}`,
                             all_excerpts: fileData.excerpts.map(e => e.chunk_content),
                             questions: fileData.excerpts.map(e => e.question)  // Pass all questions for context
                           };
@@ -201,6 +202,8 @@ const FocusCitationPanel = ({
                           className="remove-file-btn"
                           onClick={(e) => {
                             e.stopPropagation();
+                            e.preventDefault();
+                            console.log('Remove file clicked (focus):', fileName);
                             onRemoveFile(fileName);
                           }}
                           title="Remove all citations from this file"
@@ -243,7 +246,9 @@ const FocusCitationPanel = ({
                               className="remove-excerpt-btn"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onRemoveCitation(excerpt.id, fileName);
+                                e.preventDefault();
+                                console.log('Remove citation clicked (focus):', excerpt.db_id || excerpt.id, fileName);
+                                onRemoveCitation(excerpt.db_id || excerpt.id, fileName);
                               }}
                               title="Remove this citation"
                             >
