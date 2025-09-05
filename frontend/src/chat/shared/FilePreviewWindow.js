@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-const FilePreviewWindow = ({ file, getFilePreview }) => {
+const FilePreviewWindow = ({ file, getFilePreview, onWindowOpen, onWindowClose }) => {
   useEffect(() => {
     if (!file) return;
     
@@ -37,13 +37,20 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
       let highlightStart = -1;
       let highlightEnd = -1;
       
-      // If we have file_id and chunk_text, fetch the full preview with smart highlighting
-      if (fileData.file_id && fileData.chunk_content && getFilePreview) {
+      // If we have file_id, always try to fetch the full preview
+      if (fileData.file_id && getFilePreview) {
         try {
+          // Use chunk_content if available and meaningful, otherwise use a placeholder
+          const chunkToSearch = (fileData.chunk_content && 
+                                fileData.chunk_content !== "No relevant sentences found" && 
+                                fileData.chunk_content.length > 10) 
+                                ? fileData.chunk_content 
+                                : fileData.question || "Show relevant content";
+          
           const preview = await getFilePreview(
             fileData.file_id, 
-            fileData.chunk_content,
-            15,  // context lines
+            chunkToSearch,
+            20,  // More context lines
             fileData.question  // Pass the question for context-aware highlighting
           );
           
@@ -52,13 +59,21 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
             highlightStart = preview.highlight_start;
             highlightEnd = preview.highlight_end;
             console.log('Got preview with smart highlighting:', { highlightStart, highlightEnd });
+          } else if (preview && preview.content) {
+            // Alternative field name
+            contentToShow = preview.content;
+          } else if (fileData.chunk_content && fileData.chunk_content !== "No relevant sentences found") {
+            // Fallback to chunk content if meaningful
+            contentToShow = fileData.chunk_content;
           } else {
-            // Fallback to chunk content
-            contentToShow = fileData.chunk_content || '';
+            // Final fallback
+            contentToShow = "Loading full content from file...\n\nIf this message persists, the file content may not be available.";
           }
         } catch (err) {
           console.error('Error fetching preview:', err);
-          contentToShow = fileData.chunk_content || '';
+          contentToShow = fileData.chunk_content && fileData.chunk_content !== "No relevant sentences found" 
+                          ? fileData.chunk_content 
+                          : "Error loading preview. Please try again.";
         }
       } else if (fileData.file_url) {
         // For full file view with multiple excerpts
@@ -368,8 +383,31 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
           previewWindow.document.write(htmlContent);
           previewWindow.document.close();
           previewWindow.focus();
+          
+          // Notify parent that window is opened
+          if (onWindowOpen) {
+            onWindowOpen(previewWindow);
+          }
+          
+          // Monitor when window is closed
+          const checkWindowClosed = setInterval(() => {
+            if (previewWindow.closed) {
+              clearInterval(checkWindowClosed);
+              if (onWindowClose) {
+                onWindowClose();
+              }
+            }
+          }, 500);
         } catch (e) {
           console.log('Window opened but cannot write content - likely popup blocker or cross-origin');
+          if (onWindowClose) {
+            onWindowClose();
+          }
+        }
+      } else {
+        // Window failed to open
+        if (onWindowClose) {
+          onWindowClose();
         }
       }
     };
@@ -377,7 +415,7 @@ const FilePreviewWindow = ({ file, getFilePreview }) => {
     // Open preview window with citation/file data
     openPreviewWindow(file);
     
-  }, [file, getFilePreview]);
+  }, [file, getFilePreview, onWindowOpen, onWindowClose]);
 
   return null;
 };

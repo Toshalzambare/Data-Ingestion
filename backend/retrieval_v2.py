@@ -818,15 +818,24 @@ def extract_relevant_excerpts_batch(citations: List[Dict], question: str, answer
                 else:
                     excerpt = extracted_text[start_idx:end_idx].strip()
                 
-                # Validate the excerpt is from the original text
+                # Clean and validate the excerpt
+                excerpt = excerpt.strip()
+                
+                # Ensure we have meaningful content
                 if excerpt and len(excerpt) > 20:
-                    citation['chunk_content'] = excerpt[:500]  # Limit length
+                    # Check if the excerpt is actually from the original text
+                    if excerpt.lower() in citation['full_chunk'].lower() or \
+                       any(sentence in citation['full_chunk'] for sentence in excerpt.split('.') if sentence.strip()):
+                        citation['chunk_content'] = excerpt[:500]  # Use the extracted excerpt
+                    else:
+                        # Extraction produced something not in original, use smart fallback
+                        citation['chunk_content'] = get_smart_excerpt(citation['full_chunk'], question)[:500]
                 else:
-                    # Fallback to first 300 chars
-                    citation['chunk_content'] = citation['full_chunk'][:300]
+                    # Empty or too short, use smart fallback
+                    citation['chunk_content'] = get_smart_excerpt(citation['full_chunk'], question)[:500]
             else:
-                # Fallback if extraction failed for this citation
-                citation['chunk_content'] = citation['full_chunk'][:300]
+                # No extraction found, use smart fallback
+                citation['chunk_content'] = get_smart_excerpt(citation['full_chunk'], question)[:500]
             
             # Remove full_chunk from response
             citation.pop('full_chunk', None)
@@ -835,11 +844,66 @@ def extract_relevant_excerpts_batch(citations: List[Dict], question: str, answer
         
     except Exception as e:
         logger.error(f"Error in batch extraction: {e}")
-        # Fallback to simple truncation
+        # Smart fallback for all citations
         for citation in citations:
-            citation['chunk_content'] = citation.get('full_chunk', '')[:300]
+            full_text = citation.get('full_chunk', '')
+            if full_text:
+                citation['chunk_content'] = get_smart_excerpt(full_text, question)[:500]
+            else:
+                citation['chunk_content'] = "Content not available"
             citation.pop('full_chunk', None)
         return citations
+
+
+def get_smart_excerpt(full_text: str, question: str, max_length: int = 500) -> str:
+    """
+    Extract a smart excerpt from the full text based on the question.
+    Looks for keywords from the question and returns surrounding context.
+    """
+    if not full_text:
+        return "No content available"
+    
+    # If text is short enough, return it all
+    if len(full_text) <= max_length:
+        return full_text
+    
+    # Extract keywords from question (remove common words)
+    stop_words = {'what', 'how', 'when', 'where', 'why', 'who', 'which', 'is', 'are', 'was', 'were', 
+                  'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with',
+                  'from', 'up', 'about', 'into', 'through', 'during', 'before', 'after', 'above',
+                  'below', 'between', 'under', 'again', 'further', 'then', 'once', 'much', 'many'}
+    
+    question_words = [word.lower() for word in question.split() 
+                      if word.lower() not in stop_words and len(word) > 2]
+    
+    # Find the best matching section
+    best_score = 0
+    best_start = 0
+    
+    # Check each possible excerpt position
+    sentences = full_text.split('.')
+    for i, sentence in enumerate(sentences):
+        score = 0
+        sentence_lower = sentence.lower()
+        
+        # Count keyword matches
+        for keyword in question_words:
+            if keyword in sentence_lower:
+                score += 1
+        
+        if score > best_score:
+            best_score = score
+            # Get surrounding context (previous and next sentence)
+            start_idx = max(0, i - 1)
+            end_idx = min(len(sentences), i + 2)
+            best_excerpt = '. '.join(sentences[start_idx:end_idx])
+            
+            # If we found a good match, return it
+            if best_score > 0:
+                return best_excerpt[:max_length].strip() + ('...' if len(best_excerpt) > max_length else '')
+    
+    # If no keywords matched, return the beginning with ellipsis
+    return full_text[:max_length].strip() + '...'
 
 
 def extract_relevant_excerpt(full_text: str, question: str, answer: str) -> str:

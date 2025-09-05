@@ -604,3 +604,21 @@
     padding: 24px 12px;
   }
 }
+/* Remove Button Styles for FileSearchPanel */
+.remove-button {
+  background: none !important;
+  border: 1px solid #30363d !important;
+  padding: 4px 8px !important;
+  opacity: 0.6;
+  transition: all 0.2s ease;
+}
+
+.remove-button:hover {
+  opacity: 1;
+  background: rgba(239, 68, 68, 0.1) !important;
+  border-color: #ef4444 !important;
+}
+
+.remove-button svg {
+  stroke: #ef4444;
+}

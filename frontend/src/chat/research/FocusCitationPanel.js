@@ -5,7 +5,9 @@ const FocusCitationPanel = ({
   focusSession,
   citations = [],
   onCitationClick,
-  onExitFocus
+  onExitFocus,
+  onRemoveCitation,
+  onRemoveFile
 }) => {
   const [expandedFiles, setExpandedFiles] = useState(new Set());
   const [searchTerm, setSearchTerm] = useState('');
@@ -194,6 +196,20 @@ const FocusCitationPanel = ({
                           <path d="M7 2C10 2 12 7 12 7S10 12 7 12S2 7 2 7S4 2 7 2Z" stroke="currentColor"/>
                         </svg>
                       </button>
+                      {onRemoveFile && (
+                        <button
+                          className="remove-file-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveFile(fileName);
+                          }}
+                          title="Remove all citations from this file"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                            <path d="M3 3L11 11M11 3L3 11" stroke="#ef4444" strokeWidth="2" strokeLinecap="round"/>
+                          </svg>
+                        </button>
+                      )}
                     </div>
                   </div>
                   
@@ -203,22 +219,39 @@ const FocusCitationPanel = ({
                         <div 
                           key={`${fileName}_excerpt_${idx}`}
                           className="excerpt-item"
-                          onClick={() => {
-                            // View specific excerpt with question context
-                            const citationData = {
-                              file_name: fileName,
-                              file_id: fileData.file_id,
-                              chunk_content: excerpt.chunk_content,
-                              id: excerpt.id,
-                              question: excerpt.question  // Pass the question for context-aware highlighting
-                            };
-                            onCitationClick(citationData);
-                          }}
                         >
-                          <div className="excerpt-number">[{excerpt.id}]</div>
-                          <div className="excerpt-text">
-                            {truncateText(excerpt.chunk_content)}
+                          <div className="excerpt-content"
+                            onClick={() => {
+                              // View specific excerpt with question context
+                              const citationData = {
+                                file_name: fileName,
+                                file_id: fileData.file_id,
+                                chunk_content: excerpt.chunk_content,
+                                id: excerpt.id,
+                                question: excerpt.question  // Pass the question for context-aware highlighting
+                              };
+                              onCitationClick(citationData);
+                            }}
+                          >
+                            <div className="excerpt-number">[{excerpt.id}]</div>
+                            <div className="excerpt-text">
+                              {truncateText(excerpt.chunk_content)}
+                            </div>
                           </div>
+                          {onRemoveCitation && (
+                            <button
+                              className="remove-excerpt-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRemoveCitation(excerpt.id, fileName);
+                              }}
+                              title="Remove this citation"
+                            >
+                              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                                <path d="M2 2L10 10M10 2L2 10" stroke="#ef4444" strokeWidth="1.5" strokeLinecap="round"/>
+                              </svg>
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>

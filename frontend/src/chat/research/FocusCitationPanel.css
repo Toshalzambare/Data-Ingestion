@@ -483,3 +483,57 @@
 .focus-citation-panel {
   animation: slideIn 0.3s ease-out;
 }
+/* Remove Button Styles for FocusCitationPanel */
+.remove-file-btn,
+.remove-excerpt-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  opacity: 0.6;
+}
+
+.remove-file-btn:hover,
+.remove-excerpt-btn:hover {
+  opacity: 1;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.remove-file-btn svg,
+.remove-excerpt-btn svg {
+  stroke: #ef4444;
+}
+
+.remove-file-btn {
+  margin-left: 4px;
+}
+
+.remove-excerpt-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.excerpt-item {
+  position: relative;
+}
+
+.excerpt-item:hover .remove-excerpt-btn {
+  opacity: 0.6;
+}
+
+.excerpt-item .remove-excerpt-btn:hover {
+  opacity: 1;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.excerpt-content {
+  padding-right: 32px; /* Make room for X button */
+}

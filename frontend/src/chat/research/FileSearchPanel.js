@@ -9,7 +9,8 @@ const FileSearchPanel = ({
   pinnedFiles = [],
   onResumeSession,
   onDeleteSession,
-  onOpenFile
+  onOpenFile,
+  onRemoveSearchResult  // New callback to remove search result
 }) => {
   console.log('FileSearchPanel received searchResults:', searchResults);
   const [expandedCitations, setExpandedCitations] = useState(new Set());
@@ -189,6 +190,20 @@ const FileSearchPanel = ({
                           <path d="M10 2H14V6M14 2L8 8M14 9V14H2V2H7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
                         </svg>
                         <span className="button-text">Open</span>
+                      </button>
+                    )}
+                    {onRemoveSearchResult && (
+                      <button
+                        className="action-button remove-button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveSearchResult(index);
+                        }}
+                        title="Remove from search results"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                          <path d="M4 4L12 12M12 4L4 12" stroke="#ef4444" strokeWidth="2" strokeLinecap="round"/>
+                        </svg>
                       </button>
                     )}
                   </div>

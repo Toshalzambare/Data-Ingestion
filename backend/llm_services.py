@@ -55,10 +55,12 @@ def get_ollama_response(prompt: str, is_json: bool = False) -> str:
     Gets a response from the local Ollama model.
     This is now the single point of contact for all LLM tasks.
     """
-    print(f"--- Sending prompt to local model: {OLLAMA_MODEL} ---")
+    # Get the model dynamically from environment to support runtime switching
+    current_model = os.getenv("OLLAMA_MODEL", OLLAMA_MODEL)  # Fallback to initial value if not set
+    print(f"--- Sending prompt to local model: {current_model} ---")
     try:
         payload = {
-            "model": OLLAMA_MODEL,
+            "model": current_model,
             "prompt": prompt,
             "stream": False
         }

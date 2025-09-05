@@ -38,7 +38,8 @@
       "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion_updating\\backend/**)",
       "Bash(python:*)",
       "Bash(pip install:*)",
-      "Bash(grep:*)"
+      "Bash(grep:*)",
+      "Bash(ollama list:*)"
     ],
     "deny": [],
     "ask": []

@@ -4394,3 +4394,31 @@ def read_root():
     return {"message": "Welcome to the Knowledge Hub API"}
 
 
+
+
+# Model Management Endpoints
+from model_management import get_available_models as get_models_list, select_model as switch_model
+
+@app.get("/api/models", tags=["Model Management"])
+def get_available_models(
+    current_user: User = Depends(get_current_user_dependency)
+):
+    """Get list of available Ollama models and current model."""
+    return get_models_list()
+
+
+@app.post("/api/models/select", tags=["Model Management"])
+def select_model(
+    request: dict,
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Select and update the active Ollama model."""
+    model_name = request.get("model")
+    user_email = current_user.email
+    
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    return switch_model(model_name, user_email)
+

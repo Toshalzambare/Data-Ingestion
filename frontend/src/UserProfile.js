@@ -21,6 +21,10 @@ function UserProfile({ currentUser, onClose }) {
     new_password: '',
     confirm_password: ''
   });
+  const [availableModels, setAvailableModels] = useState([]);
+  const [selectedModel, setSelectedModel] = useState('');
+  const [currentModel, setCurrentModel] = useState('');
+  const [modelLoading, setModelLoading] = useState(false);
 
   // Connector service configurations
   const connectorInfo = {
@@ -60,6 +64,8 @@ function UserProfile({ currentUser, onClose }) {
     fetchUserProfile();
     if (activeTab === 'connectors') {
       fetchConnectors();
+    } else if (activeTab === 'model') {
+      fetchModels();
     }
   }, [activeTab]);
 
@@ -93,6 +99,60 @@ function UserProfile({ currentUser, onClose }) {
       console.error('Error fetching connectors:', error);
     } finally {
       setConnectorsLoading(false);
+    }
+  };
+
+  const fetchModels = async () => {
+    setModelLoading(true);
+    try {
+      const response = await fetch('http://localhost:8000/api/models', {
+        credentials: 'include'
+      });
+      
+      if (response.ok) {
+        const data = await response.json();
+        setAvailableModels(data.models || []);
+        setCurrentModel(data.current_model || '');
+        setSelectedModel(data.current_model || '');
+      }
+    } catch (error) {
+      console.error('Error fetching models:', error);
+      setMessage('Failed to load models');
+    } finally {
+      setModelLoading(false);
+    }
+  };
+
+  const handleModelChange = async () => {
+    if (!selectedModel || selectedModel === currentModel) return;
+    
+    setModelLoading(true);
+    setMessage('');
+    
+    try {
+      const response = await fetch('http://localhost:8000/api/models/select', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        credentials: 'include',
+        body: JSON.stringify({ model: selectedModel })
+      });
+      
+      if (response.ok) {
+        const data = await response.json();
+        setCurrentModel(selectedModel);
+        setMessage(`Successfully switched to ${selectedModel}`);
+        setTimeout(() => setMessage(''), 3000);
+      } else {
+        const error = await response.json();
+        setMessage(error.detail || 'Failed to switch model');
+      }
+    } catch (error) {
+      console.error('Error changing model:', error);
+      setMessage('Failed to switch model');
+    } finally {
+      setModelLoading(false);
     }
   };
 
@@ -246,6 +306,12 @@ function UserProfile({ currentUser, onClose }) {
             onClick={() => setActiveTab('connectors')}
           >
             Connectors
+          </button>
+          <button
+            className={`tab ${activeTab === 'model' ? 'active' : ''}`}
+            onClick={() => setActiveTab('model')}
+          >
+            Model
           </button>
         </div>
 
@@ -421,6 +487,70 @@ function UserProfile({ currentUser, onClose }) {
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'model' && (
+            <div className="model-section">
+              <div className="model-intro">
+                <h3>Language Model Selection</h3>
+                <p>Choose the AI model that will be used for chat responses and analysis.</p>
+              </div>
+
+              <div className="current-model-info">
+                <div className="info-label">Currently Active Model:</div>
+                <div className="model-badge">
+                  <span className="model-icon">🤖</span>
+                  <span className="model-name">{currentModel || 'Loading...'}</span>
+                </div>
+              </div>
+
+              {modelLoading ? (
+                <div className="loading">Loading available models...</div>
+              ) : (
+                <div className="model-selection">
+                  <h4>Available Models</h4>
+                  <div className="models-grid">
+                    {availableModels.map(model => (
+                      <div 
+                        key={model.name}
+                        className={`model-card ${selectedModel === model.name ? 'selected' : ''} ${currentModel === model.name ? 'current' : ''}`}
+                        onClick={() => setSelectedModel(model.name)}
+                      >
+                        <div className="model-header">
+                          <h5>{model.name}</h5>
+                          {currentModel === model.name && <span className="current-tag">Current</span>}
+                        </div>
+                        <div className="model-details">
+                          <div className="model-stat">
+                            <span className="stat-label">Size:</span>
+                            <span className="stat-value">{model.size}</span>
+                          </div>
+                          <div className="model-stat">
+                            <span className="stat-label">Modified:</span>
+                            <span className="stat-value">{model.modified}</span>
+                          </div>
+                        </div>
+                        {model.description && (
+                          <p className="model-description">{model.description}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {selectedModel && selectedModel !== currentModel && (
+                    <div className="model-actions">
+                      <button 
+                        className="btn-primary"
+                        onClick={handleModelChange}
+                        disabled={modelLoading}
+                      >
+                        {modelLoading ? 'Switching Model...' : 'Switch to ' + selectedModel}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

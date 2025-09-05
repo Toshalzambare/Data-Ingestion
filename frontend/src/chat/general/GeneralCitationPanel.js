@@ -4,7 +4,9 @@ import './GeneralCitationPanel.css';
 const GeneralCitationPanel = ({ 
   citations = [], 
   onCitationClick, 
-  currentQuestion = null  // Pass the current question for context
+  currentQuestion = null,  // Pass the current question for context
+  onRemoveCitation,  // Callback to remove a single citation
+  onRemoveFile  // Callback to remove all citations from a file
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [groupedCitations, setGroupedCitations] = useState({});
@@ -200,6 +202,20 @@ const GeneralCitationPanel = ({
                           <path d="M11 7V3C11 2 10 1 9 1H3C2 1 1 2 1 3V9C1 10 2 11 3 11H7" stroke="currentColor" strokeWidth="1.5"/>
                         </svg>
                       </button>
+                      {onRemoveFile && (
+                        <button
+                          className="remove-file-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveFile(fileName);
+                          }}
+                          title="Remove all citations from this file"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                            <path d="M3 3L11 11M11 3L3 11" stroke="#ef4444" strokeWidth="2" strokeLinecap="round"/>
+                          </svg>
+                        </button>
+                      )}
                     </div>
                   </div>
                   
@@ -209,33 +225,55 @@ const GeneralCitationPanel = ({
                         <div 
                           key={`${fileName}_excerpt_${idx}`}
                           className="excerpt-item"
-                          onClick={() => {
-                            // View specific excerpt with smart highlighting
-                            const citationData = {
-                              file_name: fileName,
-                              file_id: fileData.file_id,
-                              chunk_content: excerpt.chunk_content,
-                              id: excerpt.id,
-                              question: excerpt.question  // Pass question for context-aware highlighting
-                            };
-                            onCitationClick(citationData);
-                          }}
                         >
-                          <div className="excerpt-header">
-                            <span className="excerpt-number">[{excerpt.id}]</span>
-                            {excerpt.score && (
-                              <span className="excerpt-score">
-                                {Math.round(excerpt.score * 100)}%
+                          <div className="excerpt-content"
+                            onClick={() => {
+                              // View specific excerpt with smart highlighting
+                              const citationData = {
+                                file_name: fileName,
+                                file_id: fileData.file_id,
+                                chunk_content: excerpt.chunk_content,
+                                id: excerpt.id,
+                                question: excerpt.question  // Pass question for context-aware highlighting
+                              };
+                              onCitationClick(citationData);
+                            }}
+                          >
+                            <div className="excerpt-header">
+                              <span className="excerpt-number">[{excerpt.id}]</span>
+                              {excerpt.score && (
+                                <span className="excerpt-score">
+                                  {Math.round(excerpt.score * 100)}%
+                                </span>
+                              )}
+                            </div>
+                          <div className="excerpt-text">
+                            {excerpt.chunk_content && excerpt.chunk_content !== "No relevant sentences found" ? 
+                              truncateText(excerpt.chunk_content) : 
+                              <span style={{color: '#9ca3af', fontStyle: 'italic'}}>
+                                Click to view full citation in context
                               </span>
+                            }
+                          </div>
+                            {excerpt.question && (
+                              <div className="excerpt-question">
+                                Q: {truncateText(excerpt.question, 50)}
+                              </div>
                             )}
                           </div>
-                          <div className="excerpt-text">
-                            {truncateText(excerpt.chunk_content)}
-                          </div>
-                          {excerpt.question && (
-                            <div className="excerpt-question">
-                              Q: {truncateText(excerpt.question, 50)}
-                            </div>
+                          {onRemoveCitation && (
+                            <button
+                              className="remove-excerpt-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRemoveCitation(excerpt.id, fileName);
+                              }}
+                              title="Remove this citation"
+                            >
+                              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                                <path d="M2 2L10 10M10 2L2 10" stroke="#ef4444" strokeWidth="1.5" strokeLinecap="round"/>
+                              </svg>
+                            </button>
                           )}
                         </div>
                       ))}

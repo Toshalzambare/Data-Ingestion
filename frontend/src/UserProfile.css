@@ -500,3 +500,172 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Model Selection Styles */
+.model-section {
+  padding: 24px;
+}
+
+.model-intro h3 {
+  font-size: 24px;
+  margin-bottom: 8px;
+  color: #111827;
+}
+
+.model-intro p {
+  color: #6b7280;
+  margin-bottom: 24px;
+}
+
+.current-model-info {
+  background: #f0f9ff;
+  border: 2px solid #3b82f6;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 32px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.info-label {
+  font-size: 14px;
+  color: #6b7280;
+  font-weight: 500;
+}
+
+.model-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: white;
+  padding: 8px 16px;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.model-icon {
+  font-size: 20px;
+}
+
+.model-name {
+  font-weight: 600;
+  color: #111827;
+  font-size: 16px;
+}
+
+.model-selection h4 {
+  font-size: 18px;
+  margin-bottom: 16px;
+  color: #111827;
+}
+
+.models-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.model-card {
+  background: white;
+  border: 2px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 16px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.model-card:hover {
+  border-color: #3b82f6;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
+}
+
+.model-card.selected {
+  border-color: #3b82f6;
+  background: #f0f9ff;
+}
+
+.model-card.current {
+  border-color: #10b981;
+}
+
+.model-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.model-header h5 {
+  font-size: 16px;
+  font-weight: 600;
+  color: #111827;
+  margin: 0;
+}
+
+.current-tag {
+  background: #10b981;
+  color: white;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.model-details {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.model-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat-label {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.stat-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.model-description {
+  font-size: 13px;
+  color: #6b7280;
+  line-height: 1.4;
+  margin: 0;
+}
+
+.model-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+
+.model-actions .btn-primary {
+  background: #3b82f6;
+  color: white;
+  border: none;
+  padding: 12px 24px;
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.model-actions .btn-primary:hover {
+  background: #2563eb;
+}
+
+.model-actions .btn-primary:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}

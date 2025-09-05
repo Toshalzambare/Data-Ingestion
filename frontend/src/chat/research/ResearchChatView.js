@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ChatHistorySidebar from '../shared/ChatHistorySidebar';
 import FocusTray from './FocusTray';
 import FileSearchPanel from './FileSearchPanel';
@@ -40,8 +40,10 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
   const [searchResults, setSearchResults] = useState([]);
   const [searchResultsHistory, setSearchResultsHistory] = useState({}); // Store search results per session
   const [focusCitationsMap, setFocusCitationsMap] = useState({});
+  const [allCitationsMap, setAllCitationsMap] = useState({}); // Store ALL citations per focus session
   const [previewFile, setPreviewFile] = useState(null);
   const [windowPreviewFile, setWindowPreviewFile] = useState(null);
+  const [previewWindows, setPreviewWindows] = useState(new Map()); // Track open preview windows
   const [isInFocusMode, setIsInFocusMode] = useState(false);
   const [showFocusNameDialog, setShowFocusNameDialog] = useState(false);
   const [focusName, setFocusName] = useState('');
@@ -136,12 +138,15 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
             .filter(m => m.citations && m.citations.length > 0)
             .flatMap(m => m.citations);
           setFocusCitationsMap({ [active.id]: citations });
+          setAllCitationsMap({ [active.id]: citations });
         } else {
           // Clear citations map if no active focus session
           setFocusCitationsMap({});
+          setAllCitationsMap({});
         }
       } else {
         setFocusCitationsMap({});
+        setAllCitationsMap({});
       }
     }
   };
@@ -153,7 +158,15 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
       setSearchResults([]);
       setPinnedFiles([]);
       setFocusCitationsMap({});
+      setAllCitationsMap({});
       setIsInFocusMode(false);
+      // Close all preview windows
+      previewWindows.forEach((window) => {
+        if (window && !window.closed) {
+          window.close();
+        }
+      });
+      setPreviewWindows(new Map());
     }
   };
 
@@ -335,7 +348,12 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
             timestamp: Date.now(),
             question: query  // Store the question with each citation
           }));
+          // Accumulate citations instead of replacing
           setFocusCitationsMap(prev => ({
+            ...prev,
+            [activeFocusSession.id]: [...timestampedCitations, ...(prev[activeFocusSession.id] || [])]
+          }));
+          setAllCitationsMap(prev => ({
             ...prev,
             [activeFocusSession.id]: [...timestampedCitations, ...(prev[activeFocusSession.id] || [])]
           }));
@@ -389,6 +407,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
         setPinnedFiles([]);
         // Initialize empty citations for this focus session
         setFocusCitationsMap(prev => ({ ...prev, [result.id]: [] }));
+        setAllCitationsMap(prev => ({ ...prev, [result.id]: [] }));
         setPanelTransition(false);
       }, 300);
       
@@ -445,6 +464,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
         .filter(m => m.citations && m.citations.length > 0)
         .flatMap(m => m.citations);
       setFocusCitationsMap(prev => ({ ...prev, [sessionToResume.id]: citations }));
+      setAllCitationsMap(prev => ({ ...prev, [sessionToResume.id]: citations }));
     }
     
     setShowAddFilesDialog(false);
@@ -483,6 +503,53 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
       setSelectedFilesToAdd([]);
     }
   };
+
+  // Handle removing search result
+  const handleRemoveSearchResult = useCallback((index) => {
+    setSearchResults(prev => prev.filter((_, i) => i !== index));
+    // Also update the history for the current session
+    if (currentSession) {
+      const updatedHistory = { ...searchResultsHistory };
+      updatedHistory[currentSession.id] = searchResults.filter((_, i) => i !== index);
+      setSearchResultsHistory(updatedHistory);
+    }
+  }, [searchResults, currentSession, searchResultsHistory]);
+
+  // Handle removing a single citation from focus mode
+  const handleRemoveFocusCitation = useCallback((citationId, fileName) => {
+    if (activeFocusSession) {
+      setFocusCitationsMap(prev => ({
+        ...prev,
+        [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+          c => !(c.id === citationId && c.file_name === fileName)
+        ) || []
+      }));
+      setAllCitationsMap(prev => ({
+        ...prev,
+        [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+          c => !(c.id === citationId && c.file_name === fileName)
+        ) || []
+      }));
+    }
+  }, [activeFocusSession]);
+
+  // Handle removing all citations from a file in focus mode
+  const handleRemoveFocusFile = useCallback((fileName) => {
+    if (activeFocusSession) {
+      setFocusCitationsMap(prev => ({
+        ...prev,
+        [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+          c => c.file_name !== fileName
+        ) || []
+      }));
+      setAllCitationsMap(prev => ({
+        ...prev,
+        [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+          c => c.file_name !== fileName
+        ) || []
+      }));
+    }
+  }, [activeFocusSession]);
 
   // Handle citation click with full file preview and highlighting (like Tab 1)
   const handleCitationClick = async (citation, openInWindow = true) => {
@@ -780,6 +847,8 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
               citations={focusCitationsMap[activeFocusSession?.id] || []}
               onCitationClick={handleCitationClick}
               onExitFocus={handleStopFocus}
+              onRemoveCitation={handleRemoveFocusCitation}
+              onRemoveFile={handleRemoveFocusFile}
             />
           </div>
         ) : (
@@ -793,6 +862,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
               onResumeSession={handleResumeSession}
               onDeleteSession={deleteFocusSession}
               onOpenFile={handleOpenFile}
+              onRemoveSearchResult={handleRemoveSearchResult}
             />
           </div>
         )}

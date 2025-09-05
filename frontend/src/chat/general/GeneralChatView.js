@@ -26,12 +26,14 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
 
   const [inputValue, setInputValue] = useState('');
   const [selectedCitations, setSelectedCitations] = useState([]);
+  const [allCitations, setAllCitations] = useState([]); // Store ALL citations from the session
   const [previewFile, setPreviewFile] = useState(null);
   const [windowPreviewFile, setWindowPreviewFile] = useState(null);
   const [isTyping, setIsTyping] = useState(false);
   const [expandedCitations, setExpandedCitations] = useState(new Set());
   const [citationLoading, setCitationLoading] = useState(false);
   const [currentQuestion, setCurrentQuestion] = useState(null);
+  const [previewWindows, setPreviewWindows] = useState(new Map()); // Track open preview windows
   
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
@@ -69,23 +71,35 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
     if (session.id !== currentSession?.id) {
       const loadedSession = await loadSession(session.id);
       
-      // Restore citations from the last assistant message to show in CitationPanel
+      // Restore ALL citations from the session
       if (loadedSession && loadedSession.messages) {
-        const lastAssistantMsg = [...loadedSession.messages]
-          .reverse()
-          .find(msg => msg.sender === 'assistant' && msg.citations?.length > 0);
+        const allSessionCitations = [];
         
-        if (lastAssistantMsg && lastAssistantMsg.citations) {
-          // Citations already have sequential numbering from backend (1, 2, 3...)
-          // Just set them directly to show in the citation panel
-          setSelectedCitations(lastAssistantMsg.citations.map(c => ({
-            ...c,
-            score: c.score || 0.95
-          })));
-        } else {
-          setSelectedCitations([]);
-        }
+        // Collect all citations from all messages, maintaining their question context
+        loadedSession.messages.forEach(msg => {
+          if (msg.sender === 'assistant' && msg.citations?.length > 0) {
+            // Find the previous user message to get the question
+            const msgIndex = loadedSession.messages.indexOf(msg);
+            const previousUserMsg = msgIndex > 0 ? loadedSession.messages[msgIndex - 1] : null;
+            const question = previousUserMsg?.sender === 'user' ? previousUserMsg.content : null;
+            
+            msg.citations.forEach(citation => {
+              allSessionCitations.push({
+                ...citation,
+                score: citation.score || 0.95,
+                question: question,
+                messageId: msg.id,
+                timestamp: msg.timestamp
+              });
+            });
+          }
+        });
+        
+        // Set all citations (newest first)
+        setAllCitations(allSessionCitations.reverse());
+        setSelectedCitations(allSessionCitations);
       } else {
+        setAllCitations([]);
         setSelectedCitations([]);
       }
       
@@ -98,7 +112,15 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
     const newSession = await createSession('New Conversation');
     if (newSession) {
       setSelectedCitations([]);
+      setAllCitations([]);
       setExpandedCitations(new Set());
+      // Close all preview windows
+      previewWindows.forEach((window) => {
+        if (window && !window.closed) {
+          window.close();
+        }
+      });
+      setPreviewWindows(new Map());
     }
   };
 
@@ -129,8 +151,8 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
     try {
       const result = await sendMessage(question, chatHistory);
       
-      // Show only citations that are actually referenced in the answer
-      if (result?.citations?.length > 0 && result?.answer) {
+      // Handle citations - accumulate them instead of replacing
+      if (result?.citations?.length > 0) {
         // Extract citation numbers from the answer text
         const citationRegex = /\[(\d+)\]/g;
         const usedCitationNumbers = new Set();
@@ -145,16 +167,24 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
           usedCitationNumbers.has(citation.id)
         );
         
-        // Add question context to citations
-        const citationsWithQuestion = (referencedCitations.length > 0 ? referencedCitations : result.citations.slice(0, 3))
+        // Add question context to citations and ensure they have content
+        const newCitations = (referencedCitations.length > 0 ? referencedCitations : result.citations.slice(0, 3))
           .map(citation => ({
             ...citation,
-            question: question  // Store question with each citation
+            question: question,  // Store question with each citation
+            messageId: result.message_id,
+            timestamp: new Date().toISOString(),
+            // Ensure chunk_content exists and is meaningful
+            chunk_content: citation.chunk_content && 
+                          citation.chunk_content !== "No relevant sentences found" && 
+                          citation.chunk_content.length > 10 
+                            ? citation.chunk_content 
+                            : citation.content || citation.text || "Full content available in preview"
           }));
         
-        setSelectedCitations(citationsWithQuestion);
-      } else {
-        setSelectedCitations([]);
+        // Accumulate citations - add new ones to the beginning (most recent first)
+        setAllCitations(prev => [...newCitations, ...prev]);
+        setSelectedCitations(prev => [...newCitations, ...prev]);
       }
     } catch (err) {
       console.error('Failed to send message:', err);
@@ -195,23 +225,17 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
       ...citation,
       file_id: citation.file_id || citation.google_file_id,
       file_name: citation.file_name || citation.fileName,
-      chunk_content: citation.chunk_content || citation.content || '',
+      chunk_content: citation.chunk_content || citation.content || citation.text || '',
       question: citation.question  // Include question for context-aware highlighting
     };
     
-    // If it has a file_id and chunk_content, show preview
-    if (citationData.file_id && citationData.chunk_content) {
+    // If it has a file_id, show preview (even if chunk_content is empty, we'll fetch it)
+    if (citationData.file_id) {
       if (openInWindow) {
-        // Open in new window - force update
-        setWindowPreviewFile(null);
-        setTimeout(() => {
-          setWindowPreviewFile(citationData);
-          // Hide loading after opening
-          setTimeout(() => {
-            setWindowPreviewFile(null);
-            setCitationLoading(false);
-          }, 500);
-        }, 50);
+        // Open in new window - keep reference to manage loading state
+        setWindowPreviewFile(citationData);
+        // Keep loading animation until window is actually opened
+        // The FilePreviewWindow component will handle setting loading to false
       } else {
         // Open in modal (fallback)
         try {
@@ -245,6 +269,24 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
       }
     }
   };
+
+  // Handle removing a single citation
+  const handleRemoveCitation = useCallback((citationId, fileName) => {
+    setSelectedCitations(prev => {
+      const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+      return updated;
+    });
+    setAllCitations(prev => {
+      const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+      return updated;
+    });
+  }, []);
+
+  // Handle removing all citations from a file
+  const handleRemoveFile = useCallback((fileName) => {
+    setSelectedCitations(prev => prev.filter(c => c.file_name !== fileName));
+    setAllCitations(prev => prev.filter(c => c.file_name !== fileName));
+  }, []);
 
   // Handle key press
   const handleKeyPress = (e) => {
@@ -489,6 +531,8 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
           citations={selectedCitations}
           onCitationClick={handleCitationClick}
           currentQuestion={currentQuestion}
+          onRemoveCitation={handleRemoveCitation}
+          onRemoveFile={handleRemoveFile}
         />
       </div>
 
@@ -507,6 +551,17 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
         <FilePreviewWindow
           file={windowPreviewFile}
           getFilePreview={getFilePreview}
+          onWindowOpen={(window) => {
+            // Store reference to the window
+            setPreviewWindows(prev => new Map(prev).set(windowPreviewFile.file_id, window));
+            // Hide loading after window opens
+            setTimeout(() => setCitationLoading(false), 300);
+          }}
+          onWindowClose={() => {
+            // Clean up when window closes
+            setWindowPreviewFile(null);
+            setCitationLoading(false);
+          }}
         />
       )}
       
