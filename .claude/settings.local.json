@@ -39,7 +39,9 @@
       "Bash(python:*)",
       "Bash(pip install:*)",
       "Bash(grep:*)",
-      "Bash(ollama list:*)"
+      "Bash(ollama list:*)",
+      "Bash(alembic revision:*)",
+      "Bash(alembic:*)"
     ],
     "deny": [],
     "ask": []

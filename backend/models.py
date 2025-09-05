@@ -6,6 +6,16 @@ from sqlalchemy.sql import func
 
 Base = declarative_base()
 
+class SystemSettings(Base):
+    """System-wide settings stored in database for production deployment."""
+    __tablename__ = "system_settings"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    key = Column(String, unique=True, nullable=False, index=True)
+    value = Column(String, nullable=False)
+    description = Column(String, nullable=True)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+
 class User(Base):
     __tablename__ = "users"
 

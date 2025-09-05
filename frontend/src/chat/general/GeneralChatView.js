@@ -271,22 +271,73 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
   };
 
   // Handle removing a single citation
-  const handleRemoveCitation = useCallback((citationId, fileName) => {
-    setSelectedCitations(prev => {
-      const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
-      return updated;
-    });
-    setAllCitations(prev => {
-      const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
-      return updated;
-    });
+  const handleRemoveCitation = useCallback(async (citationId, fileName) => {
+    // Call backend to delete citation
+    try {
+      const response = await fetch(`http://localhost:8000/api/v2/chat/citations/${citationId}`, {
+        method: 'DELETE',
+        credentials: 'include'
+      });
+      
+      if (response.ok) {
+        // Update frontend state only after successful backend deletion
+        setSelectedCitations(prev => {
+          const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+          return updated;
+        });
+        setAllCitations(prev => {
+          const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+          return updated;
+        });
+      } else {
+        console.error('Failed to delete citation from backend');
+      }
+    } catch (error) {
+      console.error('Error deleting citation:', error);
+      // Still update frontend state for better UX
+      setSelectedCitations(prev => {
+        const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+        return updated;
+      });
+      setAllCitations(prev => {
+        const updated = prev.filter(c => !(c.id === citationId && c.file_name === fileName));
+        return updated;
+      });
+    }
   }, []);
 
   // Handle removing all citations from a file
-  const handleRemoveFile = useCallback((fileName) => {
-    setSelectedCitations(prev => prev.filter(c => c.file_name !== fileName));
-    setAllCitations(prev => prev.filter(c => c.file_name !== fileName));
-  }, []);
+  const handleRemoveFile = useCallback(async (fileName) => {
+    // Call backend to delete all citations from this file
+    if (currentSession?.id) {
+      try {
+        const response = await fetch(
+          `http://localhost:8000/api/v2/chat/citations/file/${currentSession.id}/${encodeURIComponent(fileName)}`,
+          {
+            method: 'DELETE',
+            credentials: 'include'
+          }
+        );
+        
+        if (response.ok) {
+          // Update frontend state after successful backend deletion
+          setSelectedCitations(prev => prev.filter(c => c.file_name !== fileName));
+          setAllCitations(prev => prev.filter(c => c.file_name !== fileName));
+        } else {
+          console.error('Failed to delete file citations from backend');
+        }
+      } catch (error) {
+        console.error('Error deleting file citations:', error);
+        // Still update frontend for better UX
+        setSelectedCitations(prev => prev.filter(c => c.file_name !== fileName));
+        setAllCitations(prev => prev.filter(c => c.file_name !== fileName));
+      }
+    } else {
+      // No session, just update frontend
+      setSelectedCitations(prev => prev.filter(c => c.file_name !== fileName));
+      setAllCitations(prev => prev.filter(c => c.file_name !== fileName));
+    }
+  }, [currentSession]);
 
   // Handle key press
   const handleKeyPress = (e) => {

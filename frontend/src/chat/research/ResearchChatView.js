@@ -505,51 +505,111 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
   };
 
   // Handle removing search result
-  const handleRemoveSearchResult = useCallback((index) => {
-    setSearchResults(prev => prev.filter((_, i) => i !== index));
-    // Also update the history for the current session
+  const handleRemoveSearchResult = useCallback(async (index) => {
+    const updatedResults = searchResults.filter((_, i) => i !== index);
+    setSearchResults(updatedResults);
+    
+    // Update backend with new search results
     if (currentSession) {
       const updatedHistory = { ...searchResultsHistory };
-      updatedHistory[currentSession.id] = searchResults.filter((_, i) => i !== index);
+      updatedHistory[currentSession.id] = updatedResults;
       setSearchResultsHistory(updatedHistory);
+      
+      // Save to backend
+      await saveSearchResults(currentSession.id, updatedResults);
     }
   }, [searchResults, currentSession, searchResultsHistory]);
 
   // Handle removing a single citation from focus mode
-  const handleRemoveFocusCitation = useCallback((citationId, fileName) => {
+  const handleRemoveFocusCitation = useCallback(async (citationId, fileName) => {
     if (activeFocusSession) {
-      setFocusCitationsMap(prev => ({
-        ...prev,
-        [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
-          c => !(c.id === citationId && c.file_name === fileName)
-        ) || []
-      }));
-      setAllCitationsMap(prev => ({
-        ...prev,
-        [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
-          c => !(c.id === citationId && c.file_name === fileName)
-        ) || []
-      }));
+      // Call backend to delete citation
+      try {
+        const response = await fetch(`http://localhost:8000/api/v2/chat/citations/${citationId}`, {
+          method: 'DELETE',
+          credentials: 'include'
+        });
+        
+        if (response.ok) {
+          // Update frontend state after successful deletion
+          setFocusCitationsMap(prev => ({
+            ...prev,
+            [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+              c => !(c.id === citationId && c.file_name === fileName)
+            ) || []
+          }));
+          setAllCitationsMap(prev => ({
+            ...prev,
+            [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+              c => !(c.id === citationId && c.file_name === fileName)
+            ) || []
+          }));
+        }
+      } catch (error) {
+        console.error('Error deleting focus citation:', error);
+        // Still update frontend for UX
+        setFocusCitationsMap(prev => ({
+          ...prev,
+          [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+            c => !(c.id === citationId && c.file_name === fileName)
+          ) || []
+        }));
+        setAllCitationsMap(prev => ({
+          ...prev,
+          [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+            c => !(c.id === citationId && c.file_name === fileName)
+          ) || []
+        }));
+      }
     }
   }, [activeFocusSession]);
 
   // Handle removing all citations from a file in focus mode
-  const handleRemoveFocusFile = useCallback((fileName) => {
-    if (activeFocusSession) {
-      setFocusCitationsMap(prev => ({
-        ...prev,
-        [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
-          c => c.file_name !== fileName
-        ) || []
-      }));
-      setAllCitationsMap(prev => ({
-        ...prev,
-        [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
-          c => c.file_name !== fileName
-        ) || []
-      }));
+  const handleRemoveFocusFile = useCallback(async (fileName) => {
+    if (activeFocusSession && currentSession) {
+      // Call backend to delete all citations from this file
+      try {
+        const response = await fetch(
+          `http://localhost:8000/api/v2/chat/citations/file/${currentSession.id}/${encodeURIComponent(fileName)}`,
+          {
+            method: 'DELETE',
+            credentials: 'include'
+          }
+        );
+        
+        if (response.ok) {
+          // Update frontend state after successful deletion
+          setFocusCitationsMap(prev => ({
+            ...prev,
+            [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+              c => c.file_name !== fileName
+            ) || []
+          }));
+          setAllCitationsMap(prev => ({
+            ...prev,
+            [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+              c => c.file_name !== fileName
+            ) || []
+          }));
+        }
+      } catch (error) {
+        console.error('Error deleting file citations:', error);
+        // Still update frontend for UX
+        setFocusCitationsMap(prev => ({
+          ...prev,
+          [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+            c => c.file_name !== fileName
+          ) || []
+        }));
+        setAllCitationsMap(prev => ({
+          ...prev,
+          [activeFocusSession.id]: prev[activeFocusSession.id]?.filter(
+            c => c.file_name !== fileName
+          ) || []
+        }));
+      }
     }
-  }, [activeFocusSession]);
+  }, [activeFocusSession, currentSession]);
 
   // Handle citation click with full file preview and highlighting (like Tab 1)
   const handleCitationClick = async (citation, openInWindow = true) => {

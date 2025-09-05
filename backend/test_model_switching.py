@@ -1,42 +1,34 @@
 #!/usr/bin/env python
-"""Test model switching without server restart."""
+"""Test database-based model switching."""
 
-import os
-import sys
+from model_management import get_model_from_db, update_model_in_db
+from llm_services import get_model_from_db as llm_get_model
 
-# Test the model switching
-print("Testing Model Switching")
-print("=" * 50)
+print("Testing Database-Based Model Switching")
+print("=" * 40)
 
-# Show initial model
-initial_model = os.getenv("OLLAMA_MODEL")
-print(f"Initial model from .env: {initial_model}")
+# Test 1: Read current model
+current = get_model_from_db()
+print(f"1. Current model from DB: {current}")
 
-# Import after setting up environment
-from llm_services import get_ollama_response
+# Test 2: Update to mistral
+print("\n2. Switching to mistral:latest...")
+success = update_model_in_db("mistral:latest")
+print(f"   Update success: {success}")
 
-# Test with initial model
-print(f"\nTest 1: Using initial model")
-response = get_ollama_response("Say 'Hello' in one word", is_json=False)
-print(f"Response received (truncated): {response[:100]}...")
+# Test 3: Verify the switch
+new_model = get_model_from_db()
+print(f"   New model from DB: {new_model}")
 
-# Switch model in environment
-new_model = "mistral:latest" if initial_model == "llama3:8b" else "llama3:8b"
-print(f"\nSwitching to model: {new_model}")
-os.environ["OLLAMA_MODEL"] = new_model
+# Test 4: Check that llm_services sees the same
+llm_model = llm_get_model()
+print(f"   LLM services sees: {llm_model}")
 
-# Test with new model
-print(f"\nTest 2: Using switched model")
-response = get_ollama_response("Say 'Hi' in one word", is_json=False)
-print(f"Response received (truncated): {response[:100]}...")
+# Test 5: Switch back to llama3:8b
+print("\n3. Switching back to llama3:8b...")
+success = update_model_in_db("llama3:8b")
+print(f"   Update success: {success}")
+final_model = get_model_from_db()
+print(f"   Final model: {final_model}")
 
-# Switch back
-print(f"\nSwitching back to: {initial_model}")
-os.environ["OLLAMA_MODEL"] = initial_model
-
-# Test again
-print(f"\nTest 3: Using original model")
-response = get_ollama_response("Say 'Hey' in one word", is_json=False)
-print(f"Response received (truncated): {response[:100]}...")
-
-print("\n✅ Model switching works without restart!")
+print("\n✓ Database-based model switching is working!")

@@ -4396,6 +4396,78 @@ def read_root():
 
 
 
+# Citation Management Endpoints
+@app.delete("/api/v2/chat/citations/{citation_id}", tags=["Chat V2"])
+def delete_citation(
+    citation_id: int,
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Delete a specific citation from a chat message."""
+    user_email = current_user.email
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Find and delete the citation
+    citation = db.query(ChatCitation).filter(
+        ChatCitation.id == citation_id
+    ).first()
+    
+    if not citation:
+        raise HTTPException(status_code=404, detail="Citation not found")
+    
+    # Verify the citation belongs to the user's message
+    message = db.query(ChatMessage).join(ChatSession).filter(
+        ChatMessage.id == citation.message_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not message:
+        raise HTTPException(status_code=403, detail="Not authorized to delete this citation")
+    
+    db.delete(citation)
+    db.commit()
+    
+    return {"status": "success", "message": "Citation deleted"}
+
+
+@app.delete("/api/v2/chat/citations/file/{session_id}/{file_name}", tags=["Chat V2"])
+def delete_file_citations(
+    session_id: int,
+    file_name: str,
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Delete all citations from a specific file in a chat session."""
+    user_email = current_user.email
+    if not user_email:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Verify session belongs to user
+    session = db.query(ChatSession).filter(
+        ChatSession.id == session_id,
+        ChatSession.user_email == user_email
+    ).first()
+    
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    
+    # Delete all citations with this file_name in this session's messages
+    deleted_count = db.query(ChatCitation).filter(
+        ChatCitation.message_id.in_(
+            db.query(ChatMessage.id).filter(ChatMessage.session_id == session_id)
+        ),
+        ChatCitation.file_name == file_name
+    ).delete(synchronize_session=False)
+    
+    db.commit()
+    
+    return {
+        "status": "success", 
+        "message": f"Deleted {deleted_count} citations from {file_name}"
+    }
+
+
 # Model Management Endpoints
 from model_management import get_available_models as get_models_list, select_model as switch_model
 

@@ -4,6 +4,9 @@ import os
 import requests
 import json
 from dotenv import load_dotenv
+from sqlalchemy.orm import Session
+from models import SystemSettings
+from database import get_db
 # import google.generativeai as genai
 # from google.generativeai.types import HarmCategory, HarmBlockThreshold
 
@@ -50,13 +53,32 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL")
 
 #     return get_ollama_response(prompt, is_json=True)
 
+def get_model_from_db():
+    """Get the current model setting from database."""
+    try:
+        db = next(get_db())
+        setting = db.query(SystemSettings).filter(SystemSettings.key == "ollama_model").first()
+        if setting:
+            return setting.value
+        return "llama3:8b"  # Default fallback
+    except Exception as e:
+        print(f"Error reading model from database: {e}")
+        return "llama3:8b"  # Default fallback
+    finally:
+        if 'db' in locals():
+            db.close()
+
 def get_ollama_response(prompt: str, is_json: bool = False) -> str:
     """
     Gets a response from the local Ollama model.
     This is now the single point of contact for all LLM tasks.
     """
-    # Get the model dynamically from environment to support runtime switching
-    current_model = os.getenv("OLLAMA_MODEL", OLLAMA_MODEL)  # Fallback to initial value if not set
+    # Get model from database (production approach)
+    current_model = get_model_from_db()
+    
+    # COMMENTED OUT: Old approach using environment variable
+    # current_model = os.getenv("OLLAMA_MODEL", OLLAMA_MODEL)  # Fallback to initial value if not set
+    
     print(f"--- Sending prompt to local model: {current_model} ---")
     try:
         payload = {
