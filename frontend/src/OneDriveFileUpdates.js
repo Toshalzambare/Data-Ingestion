@@ -157,6 +157,34 @@ export default function OneDriveFileUpdates({
       const response = await fetch('http://localhost:8000/onedrive/pending-updates', { 
         credentials: 'include' 
       });
+      
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => null);
+        
+        // Check if authentication failed
+        if (response.status === 401 || (errorData && (errorData.error === 'authentication_failed' || errorData.requiresReconnect))) {
+          // Show Windows notification
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification('OneDrive Authentication Failed', {
+              body: 'Your OneDrive authentication has expired. Please reconnect OneDrive from your profile.',
+              icon: '/favicon.ico',
+              requireInteraction: true
+            });
+          }
+          
+          // Show alert as fallback
+          alert('OneDrive Authentication Failed!\n\nYour OneDrive authentication has expired. Please reconnect OneDrive from your profile.');
+          
+          // Redirect to profile page after 3 seconds
+          setTimeout(() => {
+            window.location.href = '/profile';
+          }, 3000);
+        }
+        
+        setUpdates([]);
+        return;
+      }
+      
       const data = await response.json();
       
       // Group updates by file to keep only the latest
@@ -171,6 +199,26 @@ export default function OneDriveFileUpdates({
       setUpdates(Object.values(latestUpdates));
     } catch (error) {
       console.error("Failed to fetch OneDrive updates:", error);
+      
+      // Check if it's an authentication error
+      if (error && error.message && (error.message.includes('401') || error.message.includes('authentication'))) {
+        // Show Windows notification
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification('OneDrive Authentication Failed', {
+            body: 'Your OneDrive authentication has expired. Please reconnect OneDrive from your profile.',
+            icon: '/favicon.ico',
+            requireInteraction: true
+          });
+        }
+        
+        // Show alert as fallback
+        alert('OneDrive Authentication Failed!\n\nYour OneDrive authentication has expired. Please reconnect OneDrive from your profile.');
+        
+        // Redirect to profile page after 3 seconds
+        setTimeout(() => {
+          window.location.href = '/profile';
+        }, 3000);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -244,6 +292,33 @@ export default function OneDriveFileUpdates({
         body: JSON.stringify({ update_ids: Array.from(selectedIds) }),
         credentials: 'include'
       });
+      
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => null);
+        
+        // Check if authentication failed
+        if (response.status === 401 || (errorData && (errorData.error === 'authentication_failed' || errorData.requiresReconnect))) {
+          // Show Windows notification
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification('OneDrive Authentication Failed', {
+              body: 'Your OneDrive authentication has expired. Please reconnect OneDrive from your profile.',
+              icon: '/favicon.ico',
+              requireInteraction: true
+            });
+          }
+          
+          // Show alert as fallback
+          alert('OneDrive Authentication Failed!\n\nYour OneDrive authentication has expired. Please reconnect OneDrive from your profile.');
+          
+          // Redirect to profile page after 3 seconds
+          setTimeout(() => {
+            window.location.href = '/profile';
+          }, 3000);
+          return;
+        }
+        
+        throw new Error(`Failed to apply updates: ${response.statusText}`);
+      }
       
       const data = await response.json();
       if (data.total_tasks > 0) {

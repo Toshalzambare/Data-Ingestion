@@ -1,124 +1,151 @@
-# === Python Project Dependencies ===
-
-# Core Web Framework
-fastapi
-uvicorn[standard]
-
-# Database and ORM
-sqlalchemy
-psycopg2-binary
-alembic
-
-# Asynchronous Task Queue
-celery
-redis
-
-# Authentication & Security
-python-jose[cryptography]
-google-auth-oauthlib
-cryptography
-
-# Vector DB & Object Storage
-qdrant-client
-minio
-
-# AI & Machine Learning
-google-generativeai
-openai-whisper
-torch
-torchvision
-torchaudio
-transformers
-sentence-transformers
-Pillow
-opencv-python
-
-# Data Ingestion & Parsing
-requests
-langchain
-langchain-community
-beautifulsoup4
-patool              # For archive file extraction (.zip, .rar)
-python-docx         # For .docx files
-openpyxl            # For .xlsx files
-python-pptx        # For .pptx files
-
-# Web & API Utilities
-sse-starlette
-gevent              # For running Celery on Windows
-python-dotenv
-python-multipart
-pypdf
-docx2txt
-
-
-
-
-# Core Web Framework & Server
-fastapi
-uvicorn[standard]
-
-# Database & Migrations
-sqlalchemy
-psycopg2-binary
-alembic
-redis
-
-# Asynchronous Task Queue
-celery[redis]
-
-# Data Stores & File Handling
-qdrant-client
-minio
-patool
-
-# Authentication & Security
-python-jose[cryptography]
-cryptography
-
-# Google API Services
-google-api-python-client
-google-auth-oauthlib
-google-auth-httplib2
-
-# LLM & AI Services
-google-generativeai
-requests
-sse-starlette
-
-# LangChain & Document Processing
-langchain
-langchain-community
-unstructured[all-docs]  # Installs parsers for docx, pptx, xlsx, pdf, epub, etc.
-docx2txt
-beautifulsoup4
-cairosvg # For converting SVG images during ingestion
-
-# Machine Learning & AI Models
-torch
-transformers
-sentence-transformers
-openai-whisper
-openai-clip
-Pillow
-opencv-python-headless
-
-# Utilities
-python-dotenv
-
-
-
-[Image #1] [Image #3] [Image #4] [Image #5]\
-  now there are 3 UI errors fix them then i will test complete feature \
-  1st. if user haven't logged in then the screen has nothing but menu button but if user hasn't loged in then he   
-  should see the sign in button on screen to sign then after that the normal interface analyze image 5 to
-  understand \
-  2.nd see all images from 1-4 as you can see now we moved the navigantion menu to collapsive the tabs like drive  
-   manegment , connections , chat have moved there component to left and there is empty space at right so it does  
-   not tooks that space analyze images 1-4 to understand more properly \
-  3rd. i log in ingest files and log out and change files in drive and again log in so i am supposted to recive    
-  the pop notification as before version has but after you implemnt this feature i don't get that pop
-  notifiaction just a red mark on drive management button in navigation , i should get pop notifiaction at bottum  
-   left corner as before was \
-  \
-  fix this 3 things and don't change anything else at all then i will test complete system then give you feedback
+-  # === Python Project Dependencies ===
+         2 -  
+         3 -  # Core Web Framework
+         4 -  fastapi
+         5 -  uvicorn[standard]
+         6 -  
+         7 -  # Database and ORM
+         8 -  sqlalchemy
+         9 -  psycopg2-binary
+        10 -  alembic
+        11 -  
+        12 -  # Asynchronous Task Queue
+        13 -  celery
+        14 -  redis
+        15 -  
+        16 -  # Authentication & Security
+        17 -  python-jose[cryptography]
+        18 -  google-auth-oauthlib
+        19 -  cryptography
+        20 -  
+        21 -  # Vector DB & Object Storage
+        22 -  qdrant-client
+        23 -  minio
+        24 -  
+        25 -  # AI & Machine Learning
+        26 -  google-generativeai
+        27 -  openai-whisper
+        28 -  torch
+        29 -  torchvision
+        30 -  torchaudio
+        31 -  transformers
+        32 -  sentence-transformers
+        33 -  Pillow
+        34 -  opencv-python
+        35 -  
+        36 -  # Data Ingestion & Parsing
+        37 -  requests
+        38 -  langchain
+        39 -  langchain-community
+        40 -  beautifulsoup4
+        41 -  patool              # For archive file extraction (.zip, .rar)
+        42 -  python-docx         # For .docx files
+        43 -  openpyxl            # For .xlsx files
+        44 -  python-pptx        # For .pptx files
+        45 -  
+        46 -  # Web & API Utilities
+        47 -  sse-starlette
+        48 -  gevent              # For running Celery on Windows
+        49 -  python-dotenv
+        50 -  python-multipart
+        51 -  
+        52 -  # Monitoring & Production
+        53 -  psutil              # For system resource monitoring
+        54 -  pypdf
+        55 -  docx2txt
+        56 -  
+        57 -  
+        58 -  
+        59 -  
+        60 -  # Core Web Framework & Server
+        61 -  fastapi
+        62 -  uvicorn[standard]
+        63 -  
+        64 -  # Database & Migrations
+        65 -  sqlalchemy
+        66 -  psycopg2-binary
+        67 -  alembic
+        68 -  redis
+        69 -  
+        70 -  # Asynchronous Task Queue
+        71 -  celery[redis]
+        72 -  
+        73 -  # Data Stores & File Handling
+        74 -  qdrant-client
+        75 -  minio
+        76 -  patool
+        77 -  
+        78 -  # Authentication & Security
+        79 -  python-jose[cryptography]
+        80 -  cryptography
+        81 -  
+        82 -  # Google API Services
+        83 -  google-api-python-client
+        84 -  google-auth-oauthlib
+        85 -  google-auth-httplib2
+        86 -  
+        87 -  # LLM & AI Services
+        88 -  google-generativeai
+        89 -  requests
+        90 -  sse-starlette
+        91 -  
+        92 -  # LangChain & Document Processing
+        93 -  langchain
+        94 -  langchain-community
+        95 -  unstructured[all-docs]  # Installs parsers for docx, pptx, xlsx, pdf, epub, etc.
+        96 -  docx2txt
+        97 -  beautifulsoup4
+        98 -  cairosvg # For converting SVG images during ingestion
+        99 -  
+       100 -  # Machine Learning & AI Models
+       101 -  torch
+       102 -  transformers
+       103 -  sentence-transformers
+       104 -  openai-whisper
+       105 -  openai-clip
+       106 -  Pillow
+       107 -  opencv-python-headless
+       108 -  
+       109 -  # Utilities
+       110 -  python-dotenv
+       111 -  passlib[bcrypt]
+       112 -  pdfkit
+       113 -  
+       114 -  pydantic
+       115 -  passlib[bcrypt]
+       116 -  python-jose[cryptography]
+       117 -  python-multipart
+       118 -  pydantic[email]
+       119 -  
+       120 -  # Core Authentication Dependencies
+       121 -  fastapi
+       122 -  uvicorn[standard]
+       123 -  sqlalchemy
+       124 -  psycopg2-binary
+       125 -  bcrypt>=4.0.0
+       126 -  passlib[bcrypt]>=1.7.4
+       127 -  pyjwt
+       128 -  pydantic
+       129 -  python-multipart
+       130 -  email-validator
+       131 -  cryptography
+       132 -  python-dotenv
+       133 -  tabulate
+       134 -  
+       135 -  # Service Dependencies
+       136 -  minio
+       137 -  redis
+       138 -  qdrant-client
+       139 -  requests
+       140 -  
+       141 -  # Google OAuth Dependencies  
+       142 -  google-auth
+       143 -  google-auth-oauthlib
+       144 -  google-auth-httplib2
+       145 -  
+       146 -  # Testing (Optional)
+       147 -  pytest
+       148 -  httpx
+       149 -  
+       150 -  torch --index-url https://download.pytorch.org/whl/cpu
+       151 -  random

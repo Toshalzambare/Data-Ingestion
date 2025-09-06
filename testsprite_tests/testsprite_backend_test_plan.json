@@ -1,0 +1,52 @@
+[
+  {
+    "id": "TC001",
+    "title": "verify_user_registration_with_valid_data",
+    "description": "Test the /auth/register endpoint to ensure it successfully registers a new user when provided with valid email, password, and name."
+  },
+  {
+    "id": "TC002",
+    "title": "verify_user_login_with_correct_credentials",
+    "description": "Test the /auth/login endpoint to verify that a user can log in successfully using valid email and password, and receives a valid JWT session token."
+  },
+  {
+    "id": "TC003",
+    "title": "verify_google_oauth_login_initiation",
+    "description": "Test the /auth/google/login endpoint to confirm it initiates the Google OAuth login flow correctly."
+  },
+  {
+    "id": "TC004",
+    "title": "verify_microsoft_oauth_callback_handling",
+    "description": "Test the /auth/microsoft/callback endpoint to ensure it correctly processes the OAuth callback and establishes a user session."
+  },
+  {
+    "id": "TC005",
+    "title": "verify_user_logout_clears_session",
+    "description": "Test the /auth/logout endpoint to confirm that it logs out the user and clears the session data properly."
+  },
+  {
+    "id": "TC006",
+    "title": "verify_password_reset_otp_request",
+    "description": "Test the /auth/forgot-password endpoint to ensure it sends a password reset OTP to the user's registered email."
+  },
+  {
+    "id": "TC007",
+    "title": "verify_password_reset_with_valid_otp",
+    "description": "Test the /auth/reset-password endpoint to verify that the password can be reset successfully when a valid OTP and new password are provided."
+  },
+  {
+    "id": "TC008",
+    "title": "verify_google_drive_file_listing",
+    "description": "Test the /drive/files endpoint to ensure it returns the list of Google Drive files accessible to the user."
+  },
+  {
+    "id": "TC009",
+    "title": "verify_manual_google_drive_sync_trigger",
+    "description": "Test the /drive/trigger-sync endpoint to confirm it triggers a manual sync operation for Google Drive files."
+  },
+  {
+    "id": "TC010",
+    "title": "verify_google_drive_file_ingestion",
+    "description": "Test the /drive/files/{google_file_id}/ingest endpoint to verify that a specific Google Drive file can be ingested correctly."
+  }
+]

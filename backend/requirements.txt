@@ -1,148 +1,88 @@
-# === Python Project Dependencies ===
+# === Data Ingestion System Requirements ===
+# Python 3.10+ Required
 
-# Core Web Framework
-fastapi
-uvicorn[standard]
+# === Core Web Framework ===
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+python-multipart==0.0.6
+sse-starlette==1.6.5
 
-# Database and ORM
-sqlalchemy
-psycopg2-binary
-alembic
+# === Database & ORM ===
+sqlalchemy==2.0.23
+psycopg2-binary==2.9.9
+alembic==1.13.0
 
-# Asynchronous Task Queue
-celery
-redis
+# === Caching & Message Queue ===
+redis==5.0.1
+celery[redis]==5.3.4
+gevent==23.9.1  # For Windows compatibility
 
-# Authentication & Security
-python-jose[cryptography]
-google-auth-oauthlib
-cryptography
+# === Authentication & Security ===
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.1.1
+pyjwt==2.8.0
+cryptography==41.0.7
+email-validator==2.1.0
 
-# Vector DB & Object Storage
-qdrant-client
-minio
+# === Google Services ===
+google-api-python-client==2.108.0
+google-auth==2.25.1
+google-auth-oauthlib==1.1.0
+google-auth-httplib2==0.1.1
+google-generativeai==0.3.1
 
-# AI & Machine Learning
-google-generativeai
-openai-whisper
-torch
-torchvision
-torchaudio
-transformers
-sentence-transformers
-Pillow
-opencv-python
+# === Microsoft Services ===
+msal==1.25.0
+requests-oauthlib==1.3.1
 
-# Data Ingestion & Parsing
-requests
-langchain
-langchain-community
-beautifulsoup4
-patool              # For archive file extraction (.zip, .rar)
-python-docx         # For .docx files
-openpyxl            # For .xlsx files
-python-pptx        # For .pptx files
+# === Vector Database & Storage ===
+qdrant-client==1.7.0
+minio==7.2.0
 
-# Web & API Utilities
-sse-starlette
-gevent              # For running Celery on Windows
-python-dotenv
-python-multipart
-pypdf
-docx2txt
+# === AI & Machine Learning ===
+torch==2.1.1
+torchvision==0.16.1
+torchaudio==2.1.1
+transformers==4.36.1
+sentence-transformers==2.2.2
+openai-whisper==20231117
+Pillow==10.1.0
+opencv-python-headless==4.8.1.78
 
+# === Document Processing ===
+langchain==0.0.350
+langchain-community==0.0.10
+pypdf==3.17.3
+python-docx==1.1.0
+openpyxl==3.1.2
+python-pptx==0.6.23
+docx2txt==0.8
+beautifulsoup4==4.12.2
+cairosvg==2.7.1
+pdfkit==1.0.0
+unstructured[all-docs]==0.11.5
+patool==1.12
 
+# === Utilities ===
+python-dotenv==1.0.0
+pydantic[email]==2.5.2
+tabulate==0.9.0
+psutil==5.9.6
+requests==2.31.0
 
+# === Monitoring & Production (New) ===
+prometheus-client==0.19.0  # For metrics collection
+aiofiles==23.2.1  # For async file operations
 
-# Core Web Framework & Server
-fastapi
-uvicorn[standard]
+# === Testing ===
+pytest==7.4.3
+httpx==0.25.2
+pytest-asyncio==0.21.1
+pytest-cov==4.1.0
 
-# Database & Migrations
-sqlalchemy
-psycopg2-binary
-alembic
-redis
-
-# Asynchronous Task Queue
-celery[redis]
-
-# Data Stores & File Handling
-qdrant-client
-minio
-patool
-
-# Authentication & Security
-python-jose[cryptography]
-cryptography
-
-# Google API Services
-google-api-python-client
-google-auth-oauthlib
-google-auth-httplib2
-
-# LLM & AI Services
-google-generativeai
-requests
-sse-starlette
-
-# LangChain & Document Processing
-langchain
-langchain-community
-unstructured[all-docs]  # Installs parsers for docx, pptx, xlsx, pdf, epub, etc.
-docx2txt
-beautifulsoup4
-cairosvg # For converting SVG images during ingestion
-
-# Machine Learning & AI Models
-torch
-transformers
-sentence-transformers
-openai-whisper
-openai-clip
-Pillow
-opencv-python-headless
-
-# Utilities
-python-dotenv
-passlib[bcrypt]
-pdfkit
-
-pydantic
-passlib[bcrypt]
-python-jose[cryptography]
-python-multipart
-pydantic[email]
-
-# Core Authentication Dependencies
-fastapi
-uvicorn[standard]
-sqlalchemy
-psycopg2-binary
-bcrypt>=4.0.0
-passlib[bcrypt]>=1.7.4
-pyjwt
-pydantic
-python-multipart
-email-validator
-cryptography
-python-dotenv
-tabulate
-
-# Service Dependencies
-minio
-redis
-qdrant-client
-requests
-
-# Google OAuth Dependencies  
-google-auth
-google-auth-oauthlib
-google-auth-httplib2
-
-# Testing (Optional)
-pytest
-httpx
-
-torch --index-url https://download.pytorch.org/whl/cpu
-random
+# === Development Tools ===
+black==23.12.0
+flake8==6.1.0
+mypy==1.7.1
+pre-commit==3.6.0

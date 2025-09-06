@@ -427,7 +427,7 @@ class ConnectorService:
         db.commit()
         db.refresh(connector)
         
-        print(f"✅ OneDrive connector saved successfully!")
+        print(f"[SUCCESS] OneDrive connector saved successfully!")
         print(f"Connector ID: {connector.id}")
         print(f"Service email: {connector.service_email}")
         print(f"=== MICROSOFT CALLBACK END ===\n")
@@ -504,7 +504,7 @@ class ConnectorService:
         
         # Update connector with new token
         connector.encrypted_access_token = encrypt_token(new_access_token)
-        connector.token_expiry = datetime.now(timezone.utc).timestamp() + tokens.get('expires_in', 3600)
+        connector.token_expiry = datetime.now(timezone.utc) + timedelta(seconds=tokens.get('expires_in', 3600))
         db.commit()
         
         return new_access_token
@@ -537,12 +537,21 @@ class ConnectorService:
         
         if response.status_code != 200:
             print(f"ERROR: Failed to refresh token. Status: {response.status_code}, Response: {response.text}")
-            connector.sync_status = 'error'
-            connector.error_message = f'Failed to refresh token: {response.text[:200]}'
-            db.commit()
+            error_text = response.text[:200]
+            
+            # Check if it's a JWT or authentication error - delete connector
+            if "JWT" in error_text or "invalid_grant" in error_text or "expired" in error_text.lower():
+                print(f"Deleting OneDrive connector due to authentication failure for connector {connector.id}")
+                db.delete(connector)
+                db.commit()
+            else:
+                connector.sync_status = 'error'
+                connector.error_message = f'Failed to refresh token: {error_text}'
+                db.commit()
+            
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Failed to refresh Microsoft token: {response.text[:200]}"
+                detail=f"Failed to refresh Microsoft token: {error_text}"
             )
         
         tokens = response.json()

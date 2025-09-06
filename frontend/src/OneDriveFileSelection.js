@@ -33,12 +33,67 @@ export default function OneDriveFileSelection({ currentUser, setIsSyncing, setAc
       } else {
         const treeData = await treeResponse.json();
         console.log('OneDrive tree data:', treeData);
-        setDriveTree(treeData.tree || []);
+        
+        // Check if authentication failed
+        if (treeData.error === 'authentication_failed' || treeData.requiresReconnect) {
+          // Show Windows notification
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification('OneDrive Authentication Failed', {
+              body: 'Your OneDrive authentication has expired. Please reconnect OneDrive from your profile.',
+              icon: '/favicon.ico',
+              requireInteraction: true
+            });
+          } else if ('Notification' in window && Notification.permission !== 'denied') {
+            // Request permission and then show notification
+            Notification.requestPermission().then(permission => {
+              if (permission === 'granted') {
+                new Notification('OneDrive Authentication Failed', {
+                  body: 'Your OneDrive authentication has expired. Please reconnect OneDrive from your profile.',
+                  icon: '/favicon.ico',
+                  requireInteraction: true
+                });
+              }
+            });
+          }
+          
+          // Show alert as fallback
+          alert('OneDrive Authentication Failed!\n\nYour OneDrive authentication has expired. Please reconnect OneDrive from your profile.');
+          
+          // Redirect to profile page after 3 seconds
+          setTimeout(() => {
+            window.location.href = '/profile';
+          }, 3000);
+          
+          setDriveTree([]);
+        } else {
+          setDriveTree(treeData.tree || []);
+        }
       }
 
       const selectionResponse = await fetch(`http://localhost:8000/onedrive/synced-selection`, { credentials: 'include' });
       if (!selectionResponse.ok) {
         console.error('Failed to fetch synced selection:', selectionResponse.status, selectionResponse.statusText);
+        const errorData = await selectionResponse.json().catch(() => null);
+        
+        // Check if authentication failed
+        if (selectionResponse.status === 401 || (errorData && (errorData.error === 'authentication_failed' || errorData.requiresReconnect))) {
+          // Show Windows notification
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification('OneDrive Authentication Failed', {
+              body: 'Your OneDrive authentication has expired. Please reconnect OneDrive from your profile.',
+              icon: '/favicon.ico',
+              requireInteraction: true
+            });
+          }
+          
+          // Show alert as fallback
+          alert('OneDrive Authentication Failed!\n\nYour OneDrive authentication has expired. Please reconnect OneDrive from your profile.');
+          
+          // Redirect to profile page after 3 seconds
+          setTimeout(() => {
+            window.location.href = '/profile';
+          }, 3000);
+        }
         setSelectedFileIds(new Set());
       } else {
         const selectionData = await selectionResponse.json();
@@ -47,6 +102,27 @@ export default function OneDriveFileSelection({ currentUser, setIsSyncing, setAc
       }
     } catch (error) {
       console.error("Failed to fetch data:", error);
+      
+      // Check if it's an authentication error
+      if (error && error.message && (error.message.includes('401') || error.message.includes('authentication'))) {
+        // Show Windows notification
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification('OneDrive Authentication Failed', {
+            body: 'Your OneDrive authentication has expired. Please reconnect OneDrive from your profile.',
+            icon: '/favicon.ico',
+            requireInteraction: true
+          });
+        }
+        
+        // Show alert as fallback
+        alert('OneDrive Authentication Failed!\n\nYour OneDrive authentication has expired. Please reconnect OneDrive from your profile.');
+        
+        // Redirect to profile page after 3 seconds
+        setTimeout(() => {
+          window.location.href = '/profile';
+        }, 3000);
+      }
+      
       setDriveTree([]);
       setSelectedFileIds(new Set());
     } finally {

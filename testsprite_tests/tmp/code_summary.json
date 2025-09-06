@@ -1,0 +1,173 @@
+{
+  "tech_stack": [
+    "JavaScript",
+    "React",
+    "Python",
+    "FastAPI",
+    "PostgreSQL",
+    "Redis",
+    "Celery",
+    "MinIO",
+    "LangChain",
+    "SQLAlchemy"
+  ],
+  "features": [
+    {
+      "name": "User Authentication",
+      "description": "Complete authentication system with login, registration, password reset, and OAuth support for Google and Microsoft",
+      "files": [
+        "frontend/src/Login.js",
+        "frontend/src/ForgotPassword.js",
+        "frontend/src/ResetPassword.js",
+        "backend/auth_routes.py",
+        "backend/auth_service.py",
+        "backend/auth_dependencies.py",
+        "backend/security.py",
+        "backend/password_utils.py"
+      ]
+    },
+    {
+      "name": "Dashboard",
+      "description": "Main dashboard showing user stats, file counts, and system overview",
+      "files": [
+        "frontend/src/Dashboard.js",
+        "frontend/src/NavigationMenu.js",
+        "frontend/src/NavigationControls.js"
+      ]
+    },
+    {
+      "name": "Chat Interface",
+      "description": "AI-powered chat system with research and general chat modes, streaming responses, and citations",
+      "files": [
+        "frontend/src/chat/ChatApp.js",
+        "frontend/src/chat/research/ResearchChatView.js",
+        "frontend/src/chat/general/GeneralChatView.js",
+        "frontend/src/chat/hooks/useChatState.js",
+        "frontend/src/chat/shared/ChatHistorySidebar.js",
+        "frontend/src/chat/shared/CitationCard.js",
+        "backend/llm_services.py",
+        "backend/retrieval.py",
+        "backend/retrieval_v2.py"
+      ]
+    },
+    {
+      "name": "Google Drive Integration",
+      "description": "Complete Google Drive file browsing, syncing, and ingestion capabilities",
+      "files": [
+        "frontend/src/DriveManagement.js",
+        "frontend/src/ExplorerView.js",
+        "frontend/src/FileSelection.js",
+        "frontend/src/FileNode.js",
+        "frontend/src/SelectionFileNode.js",
+        "frontend/src/FileUpdates.js",
+        "backend/google_services.py",
+        "backend/connector_service.py"
+      ]
+    },
+    {
+      "name": "OneDrive Integration",
+      "description": "Microsoft OneDrive file management, delta sync, and file ingestion",
+      "files": [
+        "frontend/src/OneDriveManagement.js",
+        "frontend/src/OneDriveFileSelection.js",
+        "frontend/src/OneDriveFileNode.js",
+        "frontend/src/OneDriveSelectionFileNode.js",
+        "frontend/src/OneDriveFileUpdates.js",
+        "backend/onedrive_services.py",
+        "backend/onedrive_routes.py"
+      ]
+    },
+    {
+      "name": "Gmail Integration",
+      "description": "Gmail email browsing, thread management, and email ingestion",
+      "files": [
+        "frontend/src/EmailExplorer.js",
+        "frontend/src/EmailNode.js",
+        "frontend/src/EmailThreadNode.js",
+        "backend/gmail_services.py"
+      ]
+    },
+    {
+      "name": "File Upload and Ingestion",
+      "description": "Document upload, processing, and vector database storage using MinIO and LangChain",
+      "files": [
+        "frontend/src/ConnectionsDashboard.js",
+        "backend/ingest.py",
+        "backend/celery_worker.py",
+        "backend/create_collection.py"
+      ]
+    },
+    {
+      "name": "Focus Mode",
+      "description": "Advanced research mode with file search, focus sessions, and citation management",
+      "files": [
+        "frontend/src/FocusModeManager.js",
+        "frontend/src/chat/research/FocusModeInterface.js",
+        "frontend/src/chat/research/FocusTray.js",
+        "frontend/src/chat/research/FocusSessionList.js",
+        "frontend/src/chat/research/FocusCitationPanel.js",
+        "frontend/src/chat/research/FileSearchPanel.js"
+      ]
+    },
+    {
+      "name": "Chat Sharing and Export",
+      "description": "Share chat sessions via links and export conversations to various formats",
+      "files": [
+        "frontend/src/ChatShare.js",
+        "frontend/src/ChatExport.js",
+        "frontend/src/ShareViewer.js",
+        "frontend/src/chat/shared/ChatExportMenu.js",
+        "backend/share_links.py",
+        "backend/export_service.py"
+      ]
+    },
+    {
+      "name": "User Profile Management",
+      "description": "User profile settings, password change, and account management",
+      "files": [
+        "frontend/src/UserProfile.js",
+        "frontend/src/Settings.js"
+      ]
+    },
+    {
+      "name": "Real-time Progress Updates",
+      "description": "SSE-based real-time progress tracking for file syncing and processing",
+      "files": [
+        "frontend/src/UpdateNotification.js",
+        "backend/progress_tracker.py"
+      ]
+    },
+    {
+      "name": "Permission System",
+      "description": "Role-based access control and permission management",
+      "files": [
+        "frontend/src/PermissionGate.js"
+      ]
+    },
+    {
+      "name": "Model Management",
+      "description": "Dynamic AI model switching and management system",
+      "files": [
+        "backend/model_management.py"
+      ]
+    },
+    {
+      "name": "Database Models",
+      "description": "SQLAlchemy models for users, chats, files, and system data",
+      "files": [
+        "backend/models.py",
+        "backend/database.py"
+      ]
+    },
+    {
+      "name": "Main Application Entry",
+      "description": "React app entry point and FastAPI main server",
+      "files": [
+        "frontend/src/App.js",
+        "frontend/src/index.js",
+        "frontend/src/AppStateContext.js",
+        "backend/main.py"
+      ]
+    }
+  ]
+}

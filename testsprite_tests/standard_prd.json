@@ -1,0 +1,226 @@
+{
+  "meta": {
+    "project": "Knowledge Hub",
+    "date": "2025-09-05",
+    "prepared_by": "Software Development Manager"
+  },
+  "product_overview": "Knowledge Hub is a React and FastAPI-based application designed to provide a seamless research and communication platform integrating multiple cloud services and AI-powered chat modes for enhanced productivity and content management.",
+  "core_goals": [
+    "Enable secure user authentication with support for OAuth providers like Google and Microsoft.",
+    "Provide a unified dashboard presenting user stats, file counts, and system overviews.",
+    "Support management and ingestion of files from cloud services like Google Drive, OneDrive, and Gmail.",
+    "Offer an advanced AI-powered chat interface with dual modes: General chat and Research mode supporting citation and focus workflows.",
+    "Facilitate user profile and permissions management including role-based access control.",
+    "Enable real-time progress updates on file syncing and data processing tasks.",
+    "Allow sharing and exporting of chat transcripts in multiple formats."
+  ],
+  "key_features": [
+    "Complete authentication system with login, registration, password reset, and OAuth support.",
+    "Dashboard displaying user analytics, file counts, and system status.",
+    "Cloud service integrations: Google Drive, OneDrive, and Gmail with file browsing, syncing, and ingestion.",
+    "AI-powered dual-mode chat interface with streaming responses, citations, and stateful research workflows.",
+    "Focus Mode for advanced research with file search, focus sessions, and citation management.",
+    "File Preview modal with dynamic text highlighting for citations.",
+    "User profile management with connector status display and management.",
+    "Role-Based Access Control enforced via permission gating components.",
+    "Real-time SSE-based progress notifications for syncing and ingestion.",
+    "Chat sharing via links and export to various formats.",
+    "Dynamic AI model switching capabilities for tailored chat interactions."
+  ],
+  "user_flow_summary": [
+    "User logs in or registers via authentication screens; session is managed globally via AppStateContext.",
+    "Upon login, user lands on Dashboard showing overview statistics and file counts.",
+    "Users navigate to Profile to manage personal information and connect external services like OneDrive or Google Drive.",
+    "PermissionGate monitors access to service-specific views and prompts users to connect required services if not active.",
+    "Users access Chat screen where they toggle between General Chat and Research modes; research mode includes multi-stage workflows with file search and citation panels.",
+    "Clicking citations in chat opens FilePreviewModal fetching and highlighting relevant document snippets.",
+    "Users can share chat sessions by generating shareable links or export conversations in supported formats.",
+    "Real-time progress updates on file syncing and ingestion are visible to users throughout workflows."
+  ],
+  "validation_criteria": [
+    "Authentication workflows must securely handle login, registration, password reset, and OAuth redirections.",
+    "Dashboard displays accurate and up-to-date user statistics and file counts.",
+    "Cloud connectors must reliably sync, ingest, and display files from Google Drive, OneDrive, and Gmail.",
+    "Chat interface correctly switches between General and Research modes with seamless streaming response rendering.",
+    "Focus Mode components execute multi-stage research workflows with proper state management and citation tracking.",
+    "PermissionGate blocks unauthorized access and correctly prompts users to connect necessary services.",
+    "FilePreviewModal fetches full document text and highlights citation snippets accurately.",
+    "Real-time progress notifications reflect actual syncing and ingestion status without lag.",
+    "Chat sharing links are accessible and export functionalities produce correctly formatted files.",
+    "User profile updates, including connector statuses, persist and reflect immediately after changes.",
+    "AI model management supports dynamic switching without interrupting user sessions."
+  ],
+  "code_summary": {
+    "tech_stack": [
+      "JavaScript",
+      "React",
+      "Python",
+      "FastAPI",
+      "PostgreSQL",
+      "Redis",
+      "Celery",
+      "MinIO",
+      "LangChain",
+      "SQLAlchemy"
+    ],
+    "features": [
+      {
+        "name": "User Authentication",
+        "description": "Complete authentication system with login, registration, password reset, and OAuth support for Google and Microsoft",
+        "files": [
+          "frontend/src/Login.js",
+          "frontend/src/ForgotPassword.js",
+          "frontend/src/ResetPassword.js",
+          "backend/auth_routes.py",
+          "backend/auth_service.py",
+          "backend/auth_dependencies.py",
+          "backend/security.py",
+          "backend/password_utils.py"
+        ]
+      },
+      {
+        "name": "Dashboard",
+        "description": "Main dashboard showing user stats, file counts, and system overview",
+        "files": [
+          "frontend/src/Dashboard.js",
+          "frontend/src/NavigationMenu.js",
+          "frontend/src/NavigationControls.js"
+        ]
+      },
+      {
+        "name": "Chat Interface",
+        "description": "AI-powered chat system with research and general chat modes, streaming responses, and citations",
+        "files": [
+          "frontend/src/chat/ChatApp.js",
+          "frontend/src/chat/research/ResearchChatView.js",
+          "frontend/src/chat/general/GeneralChatView.js",
+          "frontend/src/chat/hooks/useChatState.js",
+          "frontend/src/chat/shared/ChatHistorySidebar.js",
+          "frontend/src/chat/shared/CitationCard.js",
+          "backend/llm_services.py",
+          "backend/retrieval.py",
+          "backend/retrieval_v2.py"
+        ]
+      },
+      {
+        "name": "Google Drive Integration",
+        "description": "Complete Google Drive file browsing, syncing, and ingestion capabilities",
+        "files": [
+          "frontend/src/DriveManagement.js",
+          "frontend/src/ExplorerView.js",
+          "frontend/src/FileSelection.js",
+          "frontend/src/FileNode.js",
+          "frontend/src/SelectionFileNode.js",
+          "frontend/src/FileUpdates.js",
+          "backend/google_services.py",
+          "backend/connector_service.py"
+        ]
+      },
+      {
+        "name": "OneDrive Integration",
+        "description": "Microsoft OneDrive file management, delta sync, and file ingestion",
+        "files": [
+          "frontend/src/OneDriveManagement.js",
+          "frontend/src/OneDriveFileSelection.js",
+          "frontend/src/OneDriveFileNode.js",
+          "frontend/src/OneDriveSelectionFileNode.js",
+          "frontend/src/OneDriveFileUpdates.js",
+          "backend/onedrive_services.py",
+          "backend/onedrive_routes.py"
+        ]
+      },
+      {
+        "name": "Gmail Integration",
+        "description": "Gmail email browsing, thread management, and email ingestion",
+        "files": [
+          "frontend/src/EmailExplorer.js",
+          "frontend/src/EmailNode.js",
+          "frontend/src/EmailThreadNode.js",
+          "backend/gmail_services.py"
+        ]
+      },
+      {
+        "name": "File Upload and Ingestion",
+        "description": "Document upload, processing, and vector database storage using MinIO and LangChain",
+        "files": [
+          "frontend/src/ConnectionsDashboard.js",
+          "backend/ingest.py",
+          "backend/celery_worker.py",
+          "backend/create_collection.py"
+        ]
+      },
+      {
+        "name": "Focus Mode",
+        "description": "Advanced research mode with file search, focus sessions, and citation management",
+        "files": [
+          "frontend/src/FocusModeManager.js",
+          "frontend/src/chat/research/FocusModeInterface.js",
+          "frontend/src/chat/research/FocusTray.js",
+          "frontend/src/chat/research/FocusSessionList.js",
+          "frontend/src/chat/research/FocusCitationPanel.js",
+          "frontend/src/chat/research/FileSearchPanel.js"
+        ]
+      },
+      {
+        "name": "Chat Sharing and Export",
+        "description": "Share chat sessions via links and export conversations to various formats",
+        "files": [
+          "frontend/src/ChatShare.js",
+          "frontend/src/ChatExport.js",
+          "frontend/src/ShareViewer.js",
+          "frontend/src/chat/shared/ChatExportMenu.js",
+          "backend/share_links.py",
+          "backend/export_service.py"
+        ]
+      },
+      {
+        "name": "User Profile Management",
+        "description": "User profile settings, password change, and account management",
+        "files": [
+          "frontend/src/UserProfile.js",
+          "frontend/src/Settings.js"
+        ]
+      },
+      {
+        "name": "Real-time Progress Updates",
+        "description": "SSE-based real-time progress tracking for file syncing and processing",
+        "files": [
+          "frontend/src/UpdateNotification.js",
+          "backend/progress_tracker.py"
+        ]
+      },
+      {
+        "name": "Permission System",
+        "description": "Role-based access control and permission management",
+        "files": [
+          "frontend/src/PermissionGate.js"
+        ]
+      },
+      {
+        "name": "Model Management",
+        "description": "Dynamic AI model switching and management system",
+        "files": [
+          "backend/model_management.py"
+        ]
+      },
+      {
+        "name": "Database Models",
+        "description": "SQLAlchemy models for users, chats, files, and system data",
+        "files": [
+          "backend/models.py",
+          "backend/database.py"
+        ]
+      },
+      {
+        "name": "Main Application Entry",
+        "description": "React app entry point and FastAPI main server",
+        "files": [
+          "frontend/src/App.js",
+          "frontend/src/index.js",
+          "frontend/src/AppStateContext.js",
+          "backend/main.py"
+        ]
+      }
+    ]
+  }
+}

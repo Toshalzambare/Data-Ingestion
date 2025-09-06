@@ -51,15 +51,30 @@ async def login(
     # Create JWT token
     token = AuthService.create_jwt_token(user.id, user.email)
     
-    # Set cookie
+    # Set cookie (secure flag only in production)
+    is_production = os.getenv("ENVIRONMENT", "development") == "production"
     response.set_cookie(
         key="session_token",
         value=token,
         httponly=True,
-        secure=True,
+        secure=is_production,  # Only use secure in production
         samesite="lax",
         max_age=86400  # 24 hours
     )
+    
+    # Also return token in response for API testing
+    response_data = {
+        "access_token": token,
+        "token_type": "bearer",
+        "message": "Login successful",
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "name": user.name,
+            "username": user.username,
+            "profile_picture": user.profile_picture
+        }
+    }
     
     # Trigger delta sync for Google Drive if user has connected it
     print(f"\n=== LOGIN DELTA SYNC CHECK for {user.email} ===")
@@ -78,18 +93,18 @@ async def login(
         from celery_worker import delta_drive_sync_task
         from google_services import watch_google_drive
         
-        print(f"✅ TRIGGERING GOOGLE DRIVE DELTA SYNC for {user.email} after username/password login")
+        print(f"TRIGGERING GOOGLE DRIVE DELTA SYNC for {user.email} after username/password login")
         task = delta_drive_sync_task.delay(user.email)
         print(f"Task ID: {task.id}")
         
         # Renew webhook subscription if configured
         try:
             watch_google_drive(user.email)
-            print(f"✅ Webhook setup successful")
+            print(f"Webhook setup successful")
         except Exception as e:
-            print(f"⚠️ Failed to setup webhook: {e}")
+            print(f"WARNING: Failed to setup webhook: {e}")
     else:
-        print(f"⚠️ No Google Drive connected for {user.email} - skipping delta sync")
+        print(f"WARNING: No Google Drive connected for {user.email} - skipping delta sync")
     
     # Trigger OneDrive delta sync if connected
     connector = db.query(Connector).filter(
@@ -103,24 +118,15 @@ async def login(
     
     if connector and connector.encrypted_access_token:
         from celery_worker import delta_onedrive_sync_task
-        print(f"✅ TRIGGERING ONEDRIVE DELTA SYNC for user {user.id} after login")
+        print(f"TRIGGERING ONEDRIVE DELTA SYNC for user {user.id} after login")
         task = delta_onedrive_sync_task.delay(user.id)
         print(f"Task ID: {task.id}")
     else:
-        print(f"⚠️ No OneDrive connected for user {user.id} - skipping delta sync")
+        print(f"[WARNING] No OneDrive connected for user {user.id} - skipping delta sync")
     
     print(f"=== END LOGIN DELTA SYNC CHECK ===")
     
-    return {
-        "message": "Login successful",
-        "user": {
-            "id": user.id,
-            "email": user.email,
-            "name": user.name,
-            "username": user.username,
-            "profile_picture": user.profile_picture
-        }
-    }
+    return response_data
 
 
 @router.get("/google/login")
@@ -232,18 +238,18 @@ async def google_callback(
             from celery_worker import delta_drive_sync_task
             from google_services import watch_google_drive
             
-            print(f"✅ TRIGGERING GOOGLE DRIVE DELTA SYNC for {user.email} after Google OAuth login")
+            print(f"TRIGGERING GOOGLE DRIVE DELTA SYNC for {user.email} after Google OAuth login")
             task = delta_drive_sync_task.delay(user.email)
             print(f"Task ID: {task.id}")
             
             # Try to setup webhook
             try:
                 watch_google_drive(user.email)
-                print(f"✅ Webhook setup successful")
+                print(f"Webhook setup successful")
             except Exception as e:
-                print(f"⚠️ Failed to setup webhook: {e}")
+                print(f"WARNING: Failed to setup webhook: {e}")
         else:
-            print(f"⚠️ No Google Drive refresh token for {user.email} - skipping delta sync")
+            print(f"WARNING: No Google Drive refresh token for {user.email} - skipping delta sync")
         
         # Check if user has OneDrive connected and trigger delta sync
         from models import Connector
@@ -258,11 +264,11 @@ async def google_callback(
         
         if connector and connector.encrypted_access_token:
             from celery_worker import delta_onedrive_sync_task
-            print(f"✅ TRIGGERING ONEDRIVE DELTA SYNC for user {user.id} after Google OAuth login")
+            print(f"TRIGGERING ONEDRIVE DELTA SYNC for user {user.id} after Google OAuth login")
             task = delta_onedrive_sync_task.delay(user.id)
             print(f"Task ID: {task.id}")
         else:
-            print(f"⚠️ No OneDrive connected for user {user.id} - skipping delta sync")
+            print(f"[WARNING] No OneDrive connected for user {user.id} - skipping delta sync")
         
         print(f"=== END GOOGLE OAUTH LOGIN DELTA SYNC CHECK ===")
         
@@ -272,11 +278,12 @@ async def google_callback(
         # Set cookie and redirect to frontend
         FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
         response = RedirectResponse(url=f"{FRONTEND_URL}/")
+        is_production = os.getenv("ENVIRONMENT", "development") == "production"
         response.set_cookie(
             key="session_token",
             value=token,
             httponly=True,
-            secure=True,
+            secure=is_production,  # Only use secure in production
             samesite="lax",
             max_age=86400
         )

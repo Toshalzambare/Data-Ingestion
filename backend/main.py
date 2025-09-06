@@ -63,6 +63,14 @@ import json
 from share_links import ShareLinkService
 from export_service import ExportService
 
+# Import production features (commented temporarily for testing)
+# from monitoring import MonitoringMiddleware, MetricsCollector, ErrorTracker
+# from health_checks import router as health_router
+# from rate_limiting import RateLimitMiddleware
+# from feature_flags import FeatureFlagManager
+# from cache_manager import CacheManager
+# from circuit_breaker import CircuitBreaker
+
 load_dotenv()
 
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "default_secret") 
@@ -82,8 +90,20 @@ redis_client = redis.from_url("redis://localhost:6379", encoding="utf-8", decode
 
 
 app = FastAPI(title="Knowledge Hub API")
+
+# Initialize production features (commented temporarily for testing)
+# metrics_collector = MetricsCollector()
+# error_tracker = ErrorTracker()
+# feature_flags = FeatureFlagManager()
+# cache_manager = CacheManager()
+# circuit_breaker = CircuitBreaker()
+
 # Get frontend URL from environment
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+
+# Add production middleware (commented temporarily for testing)
+# app.add_middleware(MonitoringMiddleware, metrics_collector=metrics_collector)
+# app.add_middleware(RateLimitMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=[FRONTEND_URL, "http://localhost:3000"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 # Include authentication routes
@@ -93,6 +113,9 @@ app.include_router(auth_router)
 # Include OneDrive routes
 from onedrive_routes import router as onedrive_router
 app.include_router(onedrive_router)
+
+# Include health check routes (commented temporarily for testing)
+# app.include_router(health_router)
 
 @app.middleware("http")
 async def refresh_session_middleware(request: Request, call_next):
@@ -530,7 +553,31 @@ async def progress_stream(current_user: User = Depends(get_current_user_dependen
 
 @app.on_event("startup")
 def on_startup():
+    """Initialize application on startup."""
+    # Create database tables
     create_db_and_tables()
+    
+    # Initialize production features (commented temporarily for testing)
+    # await feature_flags.initialize()
+    # await cache_manager.initialize()
+    
+    # Log startup
+    import logging
+    logger = logging.getLogger(__name__)
+    logger.info("Application started successfully")
+    logger.info(f"Environment: {os.getenv('ENVIRONMENT', 'development')}")
+    logger.info(f"Database pool size: 50, max overflow: 100")
+
+# @app.on_event("shutdown")
+# async def on_shutdown():
+#     """Cleanup on application shutdown."""
+#     # Cleanup production features
+#     await cache_manager.cleanup()
+#     
+#     # Log shutdown
+#     import logging
+#     logger = logging.getLogger(__name__)
+#     logger.info("Application shutting down gracefully")
 
 @app.get("/login/google", tags=["Authentication"])
 def google_login():
@@ -659,21 +706,21 @@ def check_drive_updates(current_user: User = Depends(get_current_user_dependency
     print(f"Has Google Drive (new method): {bool(google_drive_connector and google_drive_connector.encrypted_refresh_token)}")
     
     if has_google_drive:
-        print(f"✅ MANUALLY TRIGGERING GOOGLE DRIVE DELTA SYNC for {user_email}")
+        print(f"[SUCCESS] MANUALLY TRIGGERING GOOGLE DRIVE DELTA SYNC for {user_email}")
         task = delta_drive_sync_task.delay(user_email)
         print(f"Task ID: {task.id}")
         
         # Also try to renew webhook
         try:
             watch_google_drive(user_email)
-            print(f"✅ Webhook renewed successfully")
+            print(f"[SUCCESS] Webhook renewed successfully")
         except Exception as e:
-            print(f"⚠️ Failed to setup webhook: {e}")
+            print(f"[WARNING] Failed to setup webhook: {e}")
         
         print(f"=== END DRIVE CHECK-UPDATES ===")
         return {"status": "checking", "message": "Checking for Google Drive updates..."}
     
-    print(f"⚠️ No Google Drive connected for {user_email}")
+    print(f"[WARNING] No Google Drive connected for {user_email}")
     print(f"  Old method token: {bool(user.encrypted_refresh_token) if user else False}")
     print(f"  New method connector: {bool(google_drive_connector)}")
     print(f"=== END DRIVE CHECK-UPDATES ===")
@@ -700,13 +747,13 @@ def check_onedrive_updates(current_user: User = Depends(get_current_user_depende
         print(f"Has OneDrive access token: {bool(connector.encrypted_access_token)}")
     
     if connector and connector.encrypted_access_token:
-        print(f"✅ MANUALLY TRIGGERING ONEDRIVE DELTA SYNC for user {user_id}")
+        print(f"[SUCCESS] MANUALLY TRIGGERING ONEDRIVE DELTA SYNC for user {user_id}")
         task = delta_onedrive_sync_task.delay(user_id)
         print(f"Task ID: {task.id}")
         print(f"=== END ONEDRIVE CHECK-UPDATES ===")
         return {"status": "checking", "message": "Checking for OneDrive updates..."}
     
-    print(f"⚠️ No OneDrive connected for user {user_id}")
+    print(f"[WARNING] No OneDrive connected for user {user_id}")
     print(f"=== END ONEDRIVE CHECK-UPDATES ===")
     return {"status": "not_connected", "message": "OneDrive not connected"}
 
@@ -825,8 +872,58 @@ def list_full_onedrive_tree(
             return tree
         
         return {"tree": build_tree(files)}
+    except HTTPException as he:
+        # Check if it's an authentication error (401)
+        if he.status_code == 401 or "InvalidAuthenticationToken" in str(he.detail) or "JWT is not well formed" in str(he.detail):
+            print(f"OneDrive authentication failed for user {current_user.email}: {he.detail}")
+            
+            # Disable the OneDrive connector
+            connector = db.query(Connector).filter(
+                Connector.user_id == current_user.id,
+                Connector.service_name == "onedrive"
+            ).first()
+            
+            if connector:
+                # Delete the connector to force re-authentication
+                db.delete(connector)
+                db.commit()
+                print(f"Deleted OneDrive connector for user {current_user.email} due to authentication failure")
+            
+            # Return error with authentication failure flag
+            return {
+                "tree": [],
+                "error": "authentication_failed",
+                "message": "OneDrive authentication expired. Please reconnect OneDrive from your profile.",
+                "requiresReconnect": True
+            }
+        else:
+            # Re-raise other HTTP exceptions
+            raise he
     except Exception as e:
         print(f"Error getting OneDrive tree: {e}")
+        
+        # Check if error message contains JWT or authentication issues
+        error_str = str(e)
+        if "401" in error_str or "InvalidAuthenticationToken" in error_str or "JWT" in error_str:
+            # Disable the OneDrive connector
+            connector = db.query(Connector).filter(
+                Connector.user_id == current_user.id,
+                Connector.service_name == "onedrive"
+            ).first()
+            
+            if connector:
+                # Delete the connector to force re-authentication
+                db.delete(connector)
+                db.commit()
+                print(f"Deleted OneDrive connector for user {current_user.email} due to authentication failure")
+            
+            return {
+                "tree": [],
+                "error": "authentication_failed",
+                "message": "OneDrive authentication expired. Please reconnect OneDrive from your profile.",
+                "requiresReconnect": True
+            }
+        
         return {"tree": []}
 
 @app.get("/onedrive/synced-selection", tags=["OneDrive"])
@@ -1192,7 +1289,16 @@ def ingest_drive_file(google_file_id: str, current_user: dict = Depends(get_goog
     if not user_email:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     
-    task = ingest_single_drive_file_task.delay(user_email, google_file_id)
+    # Default progress weights for single file ingestion
+    task = ingest_single_drive_file_task.delay(
+        user_email, 
+        google_file_id,
+        start_weight=0,  # Starting at 0%
+        task_weight=100,  # This task represents 100% of the work
+        total_weight=100,  # Total is 100%
+        task_index=1,  # First and only task
+        total_tasks=1  # Only one task
+    )
     return {"status": "acknowledged", "message": "File ingestion has started.", "task_id": task.id}
 
 @app.delete("/drive/files/{google_file_id}", tags=["Google Drive"])
@@ -1572,7 +1678,7 @@ def ask_question(
         # Format response for file search
         if search_results.get("status") == "success" and search_results.get("files"):
             files_text = "\n\n".join([
-                f"📁 **{file['file_name']}** (Relevance: {file['relevance_score']*100:.1f}%)\n"
+                f"[FILE] **{file['file_name']}** (Relevance: {file['relevance_score']*100:.1f}%)\n"
                 f"   {file['description']}"
                 for file in search_results["files"]
             ])
@@ -3015,14 +3121,14 @@ def generate_shared_chat_html(share_link, session, messages, views_remaining):
             <h1>{share_link.title}</h1>
             {f'<div class="description">{share_link.description}</div>' if share_link.description else ''}
             <div class="metadata">
-                <span>📅 Created: {share_link.created_at.strftime('%B %d, %Y') if share_link.created_at else 'Unknown'}</span>
-                {f'<span>👁️ Views remaining: {views_remaining}</span>' if views_remaining is not None else ''}
-                {f'<span>⏱️ Expires: {share_link.expires_at.strftime("%B %d, %Y") if share_link.expires_at else "Never"}</span>' if share_link.expires_at else '<span>⏱️ No expiration</span>'}
+                <span>[DATE] Created: {share_link.created_at.strftime('%B %d, %Y') if share_link.created_at else 'Unknown'}</span>
+                {f'<span>[VIEWS] Views remaining: {views_remaining}</span>' if views_remaining is not None else ''}
+                {f'<span>[EXPIRES] Expires: {share_link.expires_at.strftime("%B %d, %Y") if share_link.expires_at else "Never"}</span>' if share_link.expires_at else '<span>[EXPIRES] No expiration</span>'}
             </div>
         </div>
         
         <div class="chat-container">
-            {f'<div class="warning">⚠️ This link will expire after {views_remaining} more view(s)</div>' if views_remaining and views_remaining <= 5 else ''}
+            {f'<div class="warning">[WARNING] This link will expire after {views_remaining} more view(s)</div>' if views_remaining and views_remaining <= 5 else ''}
             {messages_html}
         </div>
         

@@ -42,6 +42,14 @@ class OneDriveService:
         ).first()
         
         if not connector:
+            # Delete any inactive connector records
+            inactive_connector = db.query(Connector).filter(
+                Connector.user_id == user_id,
+                Connector.service_name == 'onedrive'
+            ).first()
+            if inactive_connector:
+                db.delete(inactive_connector)
+                db.commit()
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="OneDrive not connected. Please connect OneDrive from your profile."
@@ -49,10 +57,8 @@ class OneDriveService:
         
         # Check if connector has valid tokens
         if not connector.encrypted_access_token or not connector.encrypted_refresh_token:
-            # Mark connector as needing reconnection
-            connector.is_active = False
-            connector.sync_status = 'error'
-            connector.error_message = 'Invalid tokens - reconnection required'
+            # Delete the connector to force reconnection
+            db.delete(connector)
             db.commit()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -75,6 +81,16 @@ class OneDriveService:
                     return new_token
                 except Exception as e:
                     print(f"Failed to refresh OneDrive token for user {user_id}: {e}")
+                    error_str = str(e)
+                    # Check if it's a JWT or authentication error
+                    if "JWT" in error_str or "401" in error_str or "InvalidAuthenticationToken" in error_str:
+                        # Delete the connector to force reconnection
+                        db.delete(connector)
+                        db.commit()
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="OneDrive authentication failed. Please reconnect OneDrive from your profile."
+                        )
                     raise
         
         # Return existing token
@@ -103,6 +119,11 @@ class OneDriveService:
                 return new_token
             except Exception as refresh_error:
                 print(f"Failed to refresh token after decrypt error: {refresh_error}")
+                error_str = str(refresh_error)
+                # Check if it's a JWT or authentication error and delete connector
+                if "JWT" in error_str or "401" in error_str or "InvalidAuthenticationToken" in error_str:
+                    db.delete(connector)
+                    db.commit()
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid OneDrive access token. Please reconnect OneDrive from your profile."

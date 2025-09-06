@@ -769,37 +769,74 @@ def get_file_preview_with_highlights(
 
 def extract_relevant_excerpts_batch(citations: List[Dict], question: str, answer: str) -> List[Dict]:
     """
-    Extract relevant excerpts for multiple citations in a single LLM call.
-    This reduces the number of LLM calls significantly.
+    Extract relevant content for multiple citations in a single LLM call.
+    Dynamically adjusts extraction based on question type.
     """
     try:
         if not citations:
             return citations
         
-        # Build a single prompt for all citations
-        extraction_prompt = f"""
-        Question: {question}
+        # Determine question type
+        question_lower = question.lower()
+        is_complex_question = any(word in question_lower for word in 
+                                ['how', 'why', 'explain', 'describe', 'what is the process',
+                                 'what are the steps', 'compare', 'differentiate', 'analyze'])
         
-        Answer Given: {answer[:300]}...
-        
-        For each source below, extract ONLY the 1-2 most relevant sentences that directly answer the question.
-        Return your response in the exact format shown, with source numbers matching exactly.
-        
-        SOURCES TO EXTRACT FROM:
-        """
+        # Build prompt based on question complexity
+        if is_complex_question:
+            extraction_prompt = f"""
+            Question: {question}
+            
+            For each source below, extract the COMPLETE RELEVANT SECTION that answers the question.
+            Include full sentences and context for complex explanations.
+            
+            For complex questions like "how", "why", or "explain", include:
+            - The complete explanation or process
+            - Any relevant context or examples
+            - Full sentences that provide understanding
+            
+            SOURCES TO EXTRACT FROM:
+            """
+            max_extract_length = 500
+        else:
+            extraction_prompt = f"""
+            Question: {question}
+            
+            For each source below, extract ONLY the MINIMAL PHRASE that directly answers the question.
+            For simple factual questions, extract just the essential information.
+            
+            Examples of good extractions:
+            - Question: "What color is the sky?" → "sky is blue"
+            - Question: "When was it founded?" → "founded in 1990"  
+            - Question: "Who is the CEO?" → "CEO is John Smith"
+            
+            SOURCES TO EXTRACT FROM:
+            """
+            max_extract_length = 150
         
         for citation in citations:
             extraction_prompt += f"\n\n[Source {citation['id']}]: {citation['full_chunk'][:800]}"
         
-        extraction_prompt += """
-        
-        IMPORTANT: Extract ONLY the most relevant 1-2 sentences for each source.
-        Format your response EXACTLY like this:
-        [Source 1]: The relevant sentence from source 1.
-        [Source 2]: The relevant sentence from source 2.
-        
-        EXTRACTED SENTENCES:
-        """
+        if is_complex_question:
+            extraction_prompt += f"""
+            
+            IMPORTANT: Extract the complete relevant section (up to {max_extract_length} characters).
+            Format your response EXACTLY like this:
+            [Source 1]: complete relevant section from source 1
+            [Source 2]: complete relevant section from source 2
+            
+            EXTRACTED SECTIONS:
+            """
+        else:
+            extraction_prompt += """
+            
+            IMPORTANT: Extract ONLY the minimal phrase (5-50 words) that answers the question.
+            Format your response EXACTLY like this:
+            [Source 1]: minimal phrase from source 1
+            [Source 2]: minimal phrase from source 2
+            
+            EXTRACTED PHRASES:
+            """
         
         # Single LLM call for all extractions
         extracted_text = get_ollama_response(extraction_prompt)
@@ -819,23 +856,45 @@ def extract_relevant_excerpts_batch(citations: List[Dict], question: str, answer
                     excerpt = extracted_text[start_idx:end_idx].strip()
                 
                 # Clean and validate the excerpt
-                excerpt = excerpt.strip()
+                excerpt = excerpt.strip().strip('"\'')  # Remove quotes
                 
-                # Ensure we have meaningful content
-                if excerpt and len(excerpt) > 20:
+                # Ensure we have meaningful content and it's not too long
+                if excerpt and 10 <= len(excerpt) <= max_extract_length + 100:
                     # Check if the excerpt is actually from the original text
-                    if excerpt.lower() in citation['full_chunk'].lower() or \
-                       any(sentence in citation['full_chunk'] for sentence in excerpt.split('.') if sentence.strip()):
-                        citation['chunk_content'] = excerpt[:500]  # Use the extracted excerpt
+                    if excerpt.lower() in citation['full_chunk'].lower():
+                        # Find exact match in original text to preserve case
+                        idx = citation['full_chunk'].lower().find(excerpt.lower())
+                        if idx != -1:
+                            citation['chunk_content'] = citation['full_chunk'][idx:idx + len(excerpt)]
+                        else:
+                            citation['chunk_content'] = excerpt[:150]
                     else:
-                        # Extraction produced something not in original, use smart fallback
-                        citation['chunk_content'] = get_smart_excerpt(citation['full_chunk'], question)[:500]
+                        # Try to find a portion of the excerpt in the original
+                        words = excerpt.split()
+                        if len(words) >= 3:
+                            # Try with first few words
+                            partial = ' '.join(words[:5])
+                            if partial.lower() in citation['full_chunk'].lower():
+                                idx = citation['full_chunk'].lower().find(partial.lower())
+                                if idx != -1:
+                                    # Extract a window around this match based on question type
+                                    end_idx = min(idx + max_extract_length, len(citation['full_chunk']))
+                                    # Find word boundary
+                                    while end_idx < len(citation['full_chunk']) and citation['full_chunk'][end_idx - 1] not in ' \n':
+                                        end_idx += 1
+                                    citation['chunk_content'] = citation['full_chunk'][idx:end_idx].strip()
+                                else:
+                                    citation['chunk_content'] = get_minimal_excerpt(citation['full_chunk'], question)
+                            else:
+                                citation['chunk_content'] = get_minimal_excerpt(citation['full_chunk'], question)
+                        else:
+                            citation['chunk_content'] = get_minimal_excerpt(citation['full_chunk'], question)
                 else:
-                    # Empty or too short, use smart fallback
-                    citation['chunk_content'] = get_smart_excerpt(citation['full_chunk'], question)[:500]
+                    # Too short or too long, use fallback
+                    citation['chunk_content'] = get_minimal_excerpt(citation['full_chunk'], question)
             else:
-                # No extraction found, use smart fallback
-                citation['chunk_content'] = get_smart_excerpt(citation['full_chunk'], question)[:500]
+                # No extraction found, use fallback
+                citation['chunk_content'] = get_minimal_excerpt(citation['full_chunk'], question)
             
             # Remove full_chunk from response
             citation.pop('full_chunk', None)
@@ -844,171 +903,469 @@ def extract_relevant_excerpts_batch(citations: List[Dict], question: str, answer
         
     except Exception as e:
         logger.error(f"Error in batch extraction: {e}")
-        # Smart fallback for all citations
+        # Fallback for all citations
         for citation in citations:
             full_text = citation.get('full_chunk', '')
             if full_text:
-                citation['chunk_content'] = get_smart_excerpt(full_text, question)[:500]
+                citation['chunk_content'] = get_minimal_excerpt(full_text, question)
             else:
                 citation['chunk_content'] = "Content not available"
             citation.pop('full_chunk', None)
         return citations
 
 
-def get_smart_excerpt(full_text: str, question: str, max_length: int = 500) -> str:
+def get_minimal_excerpt(full_text: str, question: str, max_length: int = None) -> str:
     """
-    Extract a smart excerpt from the full text based on the question.
-    Looks for keywords from the question and returns surrounding context.
+    Extract a minimal excerpt from the full text based on the question.
+    Dynamically adjusts extraction based on question type.
     """
     if not full_text:
         return "No content available"
+    
+    # Determine question type if max_length not specified
+    if max_length is None:
+        question_lower = question.lower()
+        is_complex_question = any(word in question_lower for word in 
+                                ['how', 'why', 'explain', 'describe', 'what is the process',
+                                 'what are the steps', 'compare', 'differentiate', 'analyze'])
+        max_length = 500 if is_complex_question else 150
+    
+    # If text is already short enough, return it all
+    if len(full_text) <= max_length:
+        return full_text
+    
+    # Extract important keywords from question
+    stop_words = {'what', 'how', 'when', 'where', 'why', 'who', 'which', 'is', 'are', 'was', 'were',
+                  'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with',
+                  'from', 'does', 'do', 'did', 'will', 'would', 'could', 'should', 'may', 'might'}
+    
+    question_keywords = [word.lower() for word in question.split() 
+                        if word.lower() not in stop_words and len(word) > 2]
+    
+    if not question_keywords:
+        # If no keywords, use first few words from question
+        question_keywords = question.lower().split()[:3]
+    
+    # Find the smallest window containing the most keywords
+    words_in_text = full_text.split()
+    
+    # Adjust window sizes based on max_length
+    if max_length >= 500:  # Complex question
+        min_window = 10
+        max_window = min(50, len(words_in_text))
+        default_end = min(50, len(words_in_text))
+    else:  # Simple question
+        min_window = 5
+        max_window = min(20, len(words_in_text))
+        default_end = min(20, len(words_in_text))
+    
+    best_start = 0
+    best_end = default_end
+    best_score = 0
+    
+    # Slide through with windows
+    for window_size in range(min_window, max_window + 1):
+        for i in range(len(words_in_text) - window_size + 1):
+            window_words = words_in_text[i:i + window_size]
+            window_text = ' '.join(window_words).lower()
+            
+            # Count keyword matches
+            matches = sum(1 for kw in question_keywords if kw in window_text)
+            
+            # Score based on matches and brevity
+            score = matches * 100 - window_size  # Prefer more matches, shorter windows
+            
+            if score > best_score:
+                best_score = score
+                best_start = i
+                best_end = i + window_size
+                
+                # If we found most keywords, that's good enough
+                if matches >= len(question_keywords) * 0.7:
+                    break
+    
+    # Extract the best window
+    result = ' '.join(words_in_text[best_start:best_end])
+    
+    # Trim to max length if needed
+    if len(result) > max_length:
+        result = result[:max_length].rsplit(' ', 1)[0] + '...'
+    
+    return result
+
+
+def get_smart_excerpt(full_text: str, question: str, max_length: int = None) -> str:
+    """
+    Extract a smart excerpt from the full text based on the question.
+    Dynamically adjusts extraction based on question type.
+    """
+    if not full_text:
+        return "No content available"
+    
+    # Determine question type if max_length not specified
+    if max_length is None:
+        question_lower = question.lower()
+        is_complex_question = any(word in question_lower for word in 
+                                ['how', 'why', 'explain', 'describe', 'what is the process',
+                                 'what are the steps', 'compare', 'differentiate', 'analyze'])
+        max_length = 500 if is_complex_question else 150
     
     # If text is short enough, return it all
     if len(full_text) <= max_length:
         return full_text
     
-    # Extract keywords from question (remove common words)
-    stop_words = {'what', 'how', 'when', 'where', 'why', 'who', 'which', 'is', 'are', 'was', 'were', 
-                  'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with',
-                  'from', 'up', 'about', 'into', 'through', 'during', 'before', 'after', 'above',
-                  'below', 'between', 'under', 'again', 'further', 'then', 'once', 'much', 'many'}
-    
-    question_words = [word.lower() for word in question.split() 
-                      if word.lower() not in stop_words and len(word) > 2]
-    
-    # Find the best matching section
-    best_score = 0
-    best_start = 0
-    
-    # Check each possible excerpt position
-    sentences = full_text.split('.')
-    for i, sentence in enumerate(sentences):
-        score = 0
-        sentence_lower = sentence.lower()
-        
-        # Count keyword matches
-        for keyword in question_words:
-            if keyword in sentence_lower:
-                score += 1
-        
-        if score > best_score:
-            best_score = score
-            # Get surrounding context (previous and next sentence)
-            start_idx = max(0, i - 1)
-            end_idx = min(len(sentences), i + 2)
-            best_excerpt = '. '.join(sentences[start_idx:end_idx])
-            
-            # If we found a good match, return it
-            if best_score > 0:
-                return best_excerpt[:max_length].strip() + ('...' if len(best_excerpt) > max_length else '')
-    
-    # If no keywords matched, return the beginning with ellipsis
-    return full_text[:max_length].strip() + '...'
+    # Use the same logic as get_minimal_excerpt for consistency
+    return get_minimal_excerpt(full_text, question, max_length)
 
 
 def extract_relevant_excerpt(full_text: str, question: str, answer: str) -> str:
     """
-    Extract the specific sentences from the full text that directly answer the question.
-    Uses semantic matching and LLM to identify the most relevant portions.
+    Extract the relevant content from the full text that answers the question.
+    Dynamically adjusts excerpt length based on question type and complexity.
     """
     try:
-        # First, split the text into sentences
-        sentences = []
-        current = ""
+        # Clean and normalize the text
+        full_text_normalized = full_text.strip()
+        if not full_text_normalized:
+            return ""
         
-        for char in full_text:
-            current += char
-            if char in '.!?\n' and len(current.strip()) > 10:
-                if current.strip():
-                    sentences.append(current.strip())
-                current = ""
-        if current.strip():
-            sentences.append(current.strip())
+        # Determine question type and appropriate excerpt length
+        question_lower = question.lower()
+        is_complex_question = any(word in question_lower for word in 
+                                ['how', 'why', 'explain', 'describe', 'what is the process',
+                                 'what are the steps', 'compare', 'differentiate', 'analyze'])
         
-        if not sentences:
-            return full_text[:500] if len(full_text) > 500 else full_text
+        # Set dynamic max length based on question type
+        if is_complex_question:
+            max_length = 500  # Allow longer excerpts for complex questions
+        else:
+            max_length = 150  # Keep short excerpts for simple factual questions
         
-        # Use LLM to identify the most relevant sentences
-        extract_prompt = f"""
-        Question: {question}
+        # Short text - return as is
+        if len(full_text_normalized) <= max_length:
+            return full_text_normalized
         
-        Answer Given: {answer[:200]}...
-        
-        From the following text, extract ONLY the specific sentences that directly answer the above question.
-        Do not include irrelevant context. Return the exact sentences that contain the answer.
-        
-        Text:
-        {full_text[:1500]}
-        
-        Return ONLY the relevant sentences (exact text from above), nothing else:
-        """
+        # Use LLM to identify the most relevant content
+        if is_complex_question:
+            extract_prompt = f"""
+            Question: {question}
+            
+            From the text below, extract the COMPLETE EXPLANATION that answers the question.
+            Include full sentences that provide context and explanation.
+            For complex questions, include the entire relevant paragraph or process description.
+            
+            Text:
+            {full_text[:2000]}
+            
+            Return the complete relevant section (up to {max_length} characters) that thoroughly answers the question:
+            """
+        else:
+            extract_prompt = f"""
+            Question: {question}
+            
+            From the text below, extract ONLY the MINIMAL PHRASE that directly answers the question.
+            For simple factual questions, extract just the essential information.
+            
+            Examples:
+            - Question: "What color is the sky?" → Extract: "sky is blue"
+            - Question: "When was it founded?" → Extract: "founded in 1990"
+            - Question: "Who is the CEO?" → Extract: "CEO is John Smith"
+            
+            Text:
+            {full_text[:1500]}
+            
+            Return ONLY the minimal phrase (5-50 words max) that answers the question:
+            """
         
         extracted = get_ollama_response(extract_prompt)
         
-        # Verify the extracted text is actually from the original
-        if extracted and len(extracted) > 20 and len(extracted) < len(full_text):
-            # Check if the extracted text is actually present in the full text
-            # Clean up common issues
+        # Clean and validate the extracted phrase
+        if extracted:
             extracted = extracted.strip()
-            if extracted in full_text:
-                return extracted
+            # Remove any quotation marks that LLM might have added
+            extracted = extracted.strip('"\'')
             
-            # Try to find partial matches
-            extracted_words = extracted.split()[:10]  # First 10 words
-            if len(extracted_words) > 3:
-                search_text = ' '.join(extracted_words)
-                if search_text in full_text:
-                    # Find the complete sentence(s) containing this text
-                    start_idx = full_text.find(search_text)
-                    if start_idx != -1:
-                        # Find sentence boundaries
-                        end_idx = start_idx + len(extracted)
-                        
-                        # Extend to sentence boundaries
-                        while start_idx > 0 and full_text[start_idx-1] not in '.!?\n':
-                            start_idx -= 1
-                        while end_idx < len(full_text) and full_text[end_idx-1] not in '.!?':
-                            if end_idx < len(full_text) - 1:
-                                end_idx += 1
-                            else:
-                                break
-                        
-                        return full_text[start_idx:end_idx].strip()
+            # Check if extracted phrase is reasonable length (adjusted for question type)
+            min_length = 10
+            adjusted_max_length = max_length + 100  # Allow some flexibility
+            
+            if min_length <= len(extracted) <= adjusted_max_length:
+                # Try to find the exact phrase in the text
+                if extracted.lower() in full_text.lower():
+                    # Find the exact position (case-insensitive search)
+                    idx = full_text.lower().find(extracted.lower())
+                    if idx != -1:
+                        # Return the original case version
+                        return full_text[idx:idx + len(extracted)]
+                
+                # If exact match not found, try finding key parts
+                # Split into meaningful chunks (3-5 words)
+                words = extracted.split()
+                if len(words) >= 3:
+                    # Try to find the core phrase (middle portion often most relevant)
+                    for window_size in [5, 4, 3]:
+                        if len(words) >= window_size:
+                            for i in range(len(words) - window_size + 1):
+                                phrase = ' '.join(words[i:i + window_size])
+                                if phrase.lower() in full_text.lower():
+                                    idx = full_text.lower().find(phrase.lower())
+                                    # Extend slightly to include meaningful context
+                                    start_idx = idx
+                                    end_idx = idx + len(phrase)
+                                    
+                                    # Add context based on question complexity
+                                    if is_complex_question:
+                                        # For complex questions, extend to sentence boundaries
+                                        words_before = 50
+                                        words_after = 100
+                                    else:
+                                        # For simple questions, minimal extension
+                                        words_before = 10
+                                        words_after = 10
+                                    
+                                    # Smart boundary detection
+                                    if is_complex_question:
+                                        # Extend to complete sentences for complex questions
+                                        temp_start = max(0, start_idx - words_before)
+                                        # Find sentence start (look for period, question mark, or exclamation)
+                                        while temp_start > 0 and full_text[temp_start - 1] not in '.!?\n':
+                                            temp_start -= 1
+                                            if start_idx - temp_start > 200:  # Limit backward search
+                                                break
+                                        # Skip the punctuation and space
+                                        while temp_start < start_idx and full_text[temp_start] in ' \n.!?':
+                                            temp_start += 1
+                                        start_idx = temp_start
+                                        
+                                        # Extend to sentence end
+                                        temp_end = min(len(full_text), end_idx + words_after)
+                                        # Find sentence end
+                                        while temp_end < len(full_text) and full_text[temp_end - 1] not in '.!?':
+                                            temp_end += 1
+                                            if temp_end - end_idx > 300:  # Limit forward search
+                                                break
+                                        # Include the punctuation
+                                        if temp_end < len(full_text) and full_text[temp_end - 1] in '.!?':
+                                            end_idx = temp_end
+                                        else:
+                                            end_idx = temp_end
+                                    else:
+                                        # For simple questions, just extend to word boundaries
+                                        temp_start = max(0, start_idx - words_before)
+                                        while temp_start < start_idx and full_text[temp_start] not in ' \n':
+                                            temp_start += 1
+                                        if temp_start < start_idx:
+                                            start_idx = temp_start
+                                        
+                                        temp_end = min(len(full_text), end_idx + words_after)
+                                        while temp_end > end_idx and temp_end < len(full_text) and full_text[temp_end - 1] not in ' \n':
+                                            temp_end -= 1
+                                        if temp_end > end_idx:
+                                            end_idx = temp_end
+                                    
+                                    return full_text[start_idx:end_idx].strip()
         
-        # Fallback: Use keyword matching
-        question_words = set(question.lower().split())
-        question_words.discard('the')
-        question_words.discard('is')
-        question_words.discard('are')
-        question_words.discard('what')
-        question_words.discard('where')
-        question_words.discard('when')
-        question_words.discard('how')
-        question_words.discard('why')
-        question_words.discard('does')
-        question_words.discard('do')
+        # Fallback: Use precise keyword matching to find minimal phrase
+        # Extract only important words from question
+        stop_words = {'what', 'how', 'when', 'where', 'why', 'who', 'which', 'is', 'are', 'was', 'were',
+                      'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with',
+                      'from', 'does', 'do', 'did', 'will', 'would', 'could', 'should', 'may', 'might'}
         
-        # Score sentences by relevance
-        scored_sentences = []
-        for sent in sentences:
-            sent_lower = sent.lower()
-            score = sum(1 for word in question_words if word in sent_lower)
-            if score > 0:
-                scored_sentences.append((sent, score))
+        question_keywords = [word.lower() for word in question.split() 
+                            if word.lower() not in stop_words and len(word) > 2]
         
-        if scored_sentences:
-            scored_sentences.sort(key=lambda x: x[1], reverse=True)
-            # Take top 2-3 most relevant sentences
-            top_sentences = [s[0] for s in scored_sentences[:3]]
-            return ' '.join(top_sentences)
+        if not question_keywords:
+            # If no keywords, use first N words from question
+            question_keywords = question.lower().split()[:3]
         
-        # Final fallback: return first 500 characters
-        return full_text[:500] + '...' if len(full_text) > 500 else full_text
+        # Find the best text segments containing keywords
+        best_excerpts = []  # Store multiple relevant excerpts for potential merging
+        max_excerpt_length = max_length  # Use dynamic max length
+        
+        # Adjust window size based on question type
+        if is_complex_question:
+            min_window = 10
+            max_window = min(50, len(words_in_text))
+        else:
+            min_window = 3
+            max_window = min(20, len(words_in_text))
+        
+        # Slide through text with windows
+        words_in_text = full_text.split()
+        for window_size in range(min_window, max_window + 1):
+            for i in range(len(words_in_text) - window_size + 1):
+                window_text = ' '.join(words_in_text[i:i + window_size])
+                window_lower = window_text.lower()
+                
+                # Count keyword matches
+                matches = sum(1 for kw in question_keywords if kw in window_lower)
+                
+                if matches > 0:
+                    # Calculate relevance score
+                    score = matches * 100 / window_size  # Normalize by window size
+                    
+                    # Store excerpt with its position and score
+                    best_excerpts.append({
+                        'text': window_text,
+                        'start': i,
+                        'end': i + window_size,
+                        'score': score,
+                        'matches': matches
+                    })
+        
+        # Sort excerpts by score
+        best_excerpts.sort(key=lambda x: x['score'], reverse=True)
+        
+        if best_excerpts:
+            # Merge nearby relevant excerpts
+            merged_excerpt = merge_nearby_excerpts(best_excerpts, words_in_text, max_excerpt_length, is_complex_question)
+            if merged_excerpt:
+                return merged_excerpt
+        
+        # No good excerpts found with merging, try single best
+        if best_excerpts:
+            return best_excerpts[0]['text'][:max_excerpt_length]
+        
+        # Final fallback: Return first occurrence of any keyword with context
+        for keyword in question_keywords:
+            idx = full_text.lower().find(keyword.lower())
+            if idx != -1:
+                # Adjust context based on question type
+                if is_complex_question:
+                    before_context = 100
+                    after_context = 200
+                else:
+                    before_context = 20
+                    after_context = 50
+                
+                start = max(0, idx - before_context)
+                end = min(len(full_text), idx + len(keyword) + after_context)
+                
+                # Adjust to word boundaries
+                while start > 0 and full_text[start - 1] not in ' \n':
+                    start -= 1
+                while end < len(full_text) and full_text[end - 1] not in ' \n':
+                    end += 1
+                    
+                return full_text[start:end].strip()
+        
+        # Absolute fallback: return first N characters based on question type
+        return full_text[:max_excerpt_length].strip() + ('...' if len(full_text) > max_excerpt_length else '')
         
     except Exception as e:
         logger.error(f"Error extracting relevant excerpt: {str(e)}")
         # On error, return truncated text
-        return full_text[:500] + '...' if len(full_text) > 500 else full_text
+        return full_text[:150] + '...' if len(full_text) > 150 else full_text
+
+
+def merge_nearby_excerpts(excerpts: List[Dict], words_in_text: List[str], max_length: int, is_complex: bool) -> str:
+    """
+    Merge nearby relevant excerpts if they're within a certain distance of each other.
+    This helps capture complete context for complex answers.
+    """
+    if not excerpts:
+        return ""
+    
+    # Take top excerpts based on score
+    top_excerpts = excerpts[:5]  # Consider top 5 excerpts for merging
+    
+    # Sort by position in text
+    top_excerpts.sort(key=lambda x: x['start'])
+    
+    # Determine merge distance based on question complexity
+    if is_complex:
+        merge_distance = 15  # Merge if excerpts are within 15 words (about 100 chars)
+    else:
+        merge_distance = 7   # Merge if excerpts are within 7 words (about 50 chars)
+    
+    # Merge nearby excerpts
+    merged_groups = []
+    current_group = [top_excerpts[0]]
+    
+    for i in range(1, len(top_excerpts)):
+        prev_excerpt = current_group[-1]
+        curr_excerpt = top_excerpts[i]
+        
+        # Check if current excerpt is close enough to merge
+        distance = curr_excerpt['start'] - prev_excerpt['end']
+        
+        if distance <= merge_distance:
+            # Merge with current group
+            current_group.append(curr_excerpt)
+        else:
+            # Start new group
+            merged_groups.append(current_group)
+            current_group = [curr_excerpt]
+    
+    # Add the last group
+    if current_group:
+        merged_groups.append(current_group)
+    
+    # Select the best merged group (highest combined score)
+    best_group = None
+    best_score = 0
+    
+    for group in merged_groups:
+        # Calculate combined score with confidence boost for multiple excerpts
+        combined_score = sum(e['score'] for e in group)
+        # Boost score if multiple high-scoring excerpts are nearby (confidence indicator)
+        if len(group) > 1:
+            combined_score *= (1 + 0.2 * len(group))  # 20% boost per additional excerpt
+        
+        # Also consider total keyword matches
+        total_matches = sum(e['matches'] for e in group)
+        combined_score += total_matches * 10
+        
+        if combined_score > best_score:
+            best_score = combined_score
+            best_group = group
+    
+    if not best_group:
+        return excerpts[0]['text'][:max_length] if excerpts else ""
+    
+    # Construct the merged text from the best group
+    start_idx = best_group[0]['start']
+    end_idx = best_group[-1]['end']
+    
+    # Extend to complete sentences if complex question
+    if is_complex:
+        # Look backward for sentence start
+        while start_idx > 0 and start_idx < len(words_in_text):
+            word = words_in_text[start_idx - 1] if start_idx > 0 else ""
+            if any(punct in word for punct in ['.', '!', '?']):
+                break
+            start_idx -= 1
+            if best_group[0]['start'] - start_idx > 20:  # Limit backward extension
+                break
+        
+        # Look forward for sentence end
+        while end_idx < len(words_in_text):
+            word = words_in_text[end_idx - 1] if end_idx > 0 else ""
+            if any(punct in word for punct in ['.', '!', '?']):
+                break
+            end_idx += 1
+            if end_idx - best_group[-1]['end'] > 20:  # Limit forward extension
+                break
+    
+    # Build the final merged text
+    merged_text = ' '.join(words_in_text[start_idx:end_idx])
+    
+    # Trim to max length if needed, preserving sentence boundaries when possible
+    if len(merged_text) > max_length:
+        if is_complex:
+            # Try to cut at sentence boundary
+            sentences = merged_text.split('. ')
+            trimmed = ""
+            for sentence in sentences:
+                if len(trimmed) + len(sentence) + 2 <= max_length:
+                    trimmed += sentence + ". "
+                else:
+                    break
+            merged_text = trimmed.strip() if trimmed else merged_text[:max_length]
+        else:
+            merged_text = merged_text[:max_length]
+    
+    return merged_text
 
 
 def decompose_query_with_llm(question: str, chat_history: List[Dict] = None) -> Dict:

@@ -11,9 +11,64 @@ from pydantic import BaseModel
 from database import get_db
 from auth_service import AuthService
 from onedrive_services import OneDriveService
-from models import User, SyncedFile
+from models import User, SyncedFile, Connector
+from functools import wraps
 
 router = APIRouter(prefix="/api/onedrive", tags=["onedrive"])
+
+
+def handle_onedrive_auth_errors(func):
+    """Decorator to handle OneDrive authentication errors consistently"""
+    @wraps(func)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await func(*args, **kwargs)
+        except HTTPException as he:
+            # Check if it's an authentication error
+            if he.status_code == status.HTTP_401_UNAUTHORIZED or \
+               "JWT" in str(he.detail) or \
+               "InvalidAuthenticationToken" in str(he.detail) or \
+               "authentication" in str(he.detail).lower():
+                # Get db and user from kwargs
+                db = kwargs.get('db')
+                request = kwargs.get('request')
+                if db and request:
+                    try:
+                        user = AuthService.get_current_user(request, db)
+                        # Delete the connector to force re-authentication
+                        connector = db.query(Connector).filter(
+                            Connector.user_id == user.id,
+                            Connector.service_name == "onedrive"
+                        ).first()
+                        if connector:
+                            db.delete(connector)
+                            db.commit()
+                    except:
+                        pass
+                # Return a structured error response
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={
+                        "error": "authentication_failed",
+                        "message": "OneDrive authentication expired. Please reconnect OneDrive from your profile.",
+                        "requiresReconnect": True
+                    }
+                )
+            raise
+        except Exception as e:
+            error_str = str(e)
+            # Check if error contains JWT or authentication issues
+            if "401" in error_str or "JWT" in error_str or "InvalidAuthenticationToken" in error_str:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={
+                        "error": "authentication_failed",
+                        "message": "OneDrive authentication expired. Please reconnect OneDrive from your profile.",
+                        "requiresReconnect": True
+                    }
+                )
+            raise
+    return wrapper
 
 
 class SyncRequest(BaseModel):
@@ -21,6 +76,7 @@ class SyncRequest(BaseModel):
 
 
 @router.get("/files")
+@handle_onedrive_auth_errors
 async def list_onedrive_files(
     folder_id: Optional[str] = Query(None),
     request: Request = None,
@@ -33,6 +89,7 @@ async def list_onedrive_files(
 
 
 @router.get("/tree")
+@handle_onedrive_auth_errors
 async def get_onedrive_tree(
     request: Request = None,
     db: Session = Depends(get_db)
@@ -44,6 +101,7 @@ async def get_onedrive_tree(
 
 
 @router.get("/recent")
+@handle_onedrive_auth_errors
 async def get_recent_files(
     limit: int = Query(20, le=100),
     request: Request = None,
@@ -56,6 +114,7 @@ async def get_recent_files(
 
 
 @router.get("/shared")
+@handle_onedrive_auth_errors
 async def get_shared_files(
     request: Request = None,
     db: Session = Depends(get_db)
@@ -67,6 +126,7 @@ async def get_shared_files(
 
 
 @router.get("/search")
+@handle_onedrive_auth_errors
 async def search_files(
     q: str = Query(..., min_length=1),
     request: Request = None,
