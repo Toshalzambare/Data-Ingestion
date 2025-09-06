@@ -3,7 +3,7 @@ import { Routes, Route, useLocation, useNavigate, Navigate } from 'react-router-
 import './App.css';
 import './UpdateNotification.css';
 import UpdateNotification from './UpdateNotification';
-import FocusTray from './FocusTray';
+// import FocusTray from './FocusTray'; // Not currently used
 import ExplorerView from './ExplorerView';
 import EmailExplorer from './EmailExplorer';
 import ConnectionsDashboard from './ConnectionsDashboard';
@@ -32,21 +32,21 @@ function App() {
     // Don't load from localStorage anymore to prevent stale data
     return [{ text: "Hello! Please sign in to begin.", sender: 'bot', citations: [] }];
   });
-  const [citations, setCitations] = useState([]);
-  const [messageCitations, setMessageCitations] = useState({}); // Store citations per message
+  const [citations, setCitations] = useState([]); // eslint-disable-line no-unused-vars
+  const [messageCitations, setMessageCitations] = useState({}); // eslint-disable-line no-unused-vars
   const [input, setInput] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true); // Add loading state for auth
   const [isSyncing, setIsSyncingState] = useState(false);
   
   const setIsSyncing = setIsSyncingState;
-  const [loadingChatId, setLoadingChatId] = useState(null);
+  const [loadingChatId, setLoadingChatId] = useState(null); // eslint-disable-line no-unused-vars
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState('');
   const [lastProgressUpdate, setLastProgressUpdate] = useState(null);
   const [progressStalled, setProgressStalled] = useState(false);
   const [hasReceivedProgressEvent, setHasReceivedProgressEvent] = useState(false);
-  const [forceShowProgress, setForceShowProgress] = useState(false);
+  const [forceShowProgress, setForceShowProgress] = useState(false); // eslint-disable-line no-unused-vars
   // Remove activeView state - we'll use routing instead
   // const [activeView, setActiveView] = useState('chat');
   
@@ -66,6 +66,7 @@ function App() {
     
     window.addEventListener('keydown', handleKeyPress);
     return () => window.removeEventListener('keydown', handleKeyPress);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [refreshTrigger, setRefreshTrigger] = useState(false);
   // eslint-disable-next-line no-unused-vars
@@ -89,9 +90,10 @@ function App() {
   const [chatSessions, setChatSessions] = useState([]);
   const [activeChatId, setActiveChatId] = useState(null);
   const [currentChatId, setCurrentChatId] = useState(null);
-  const [isLoadingChats, setIsLoadingChats] = useState(false);
+  const [isLoadingChats, setIsLoadingChats] = useState(false); // eslint-disable-line no-unused-vars
   const [chatError, setChatError] = useState(null);
   const [migrationComplete, setMigrationComplete] = useState(false);
+  // eslint-disable-next-line no-unused-vars
   const [focusModeHistory, setFocusModeHistory] = useState([]);  // Store focus mode sessions
   
   // New modal states
@@ -263,6 +265,7 @@ function App() {
       localStorage.setItem('chatSessions', JSON.stringify(updated));
       return chatData.id;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser]);
 
   const saveMessage = useCallback(async (sessionId, messageContent, sender = 'user', metadata = {}) => {
@@ -419,6 +422,7 @@ function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  // eslint-disable-next-line no-unused-vars
   const addFileToFocus = (file) => {
     // Normalize the file object
     const normalizedFile = {
@@ -438,10 +442,12 @@ function App() {
     }
   };
 
+  // eslint-disable-next-line no-unused-vars
   const removeFileFromFocus = (file) => {
     setActiveFiles(prev => prev.filter(f => (f.google_file_id || f.fileName) !== (file.google_file_id || file.fileName)));
   };
 
+  // eslint-disable-next-line no-unused-vars
   const toggleFocusMode = () => {
     const newFocusMode = !isFocusMode;
     setIsFocusMode(newFocusMode);
@@ -508,6 +514,7 @@ function App() {
     setMessages(prev => [...prev, statusMessage]);
   };
   
+  // eslint-disable-next-line no-unused-vars
   const handleReuseCurrentFocusMode = async () => {
     if (activeFiles.length === 0) {
       showErrorNotification('No files currently in focus mode to reuse');
@@ -663,6 +670,7 @@ function App() {
   }, [currentUser, migrationComplete, saveChatSession, saveMessage]);
 
   // Chat management functions
+  // eslint-disable-next-line no-unused-vars
   const handlePinChat = useCallback(async (chatId) => {
     try {
       await apiCall(`http://localhost:8000/chats/${chatId}/pin`, { method: 'POST' });
@@ -675,6 +683,7 @@ function App() {
     }
   }, []);
 
+  // eslint-disable-next-line no-unused-vars
   const handleUnpinChat = useCallback(async (chatId) => {
     try {
       await apiCall(`http://localhost:8000/chats/${chatId}/pin`, { method: 'DELETE' });
@@ -687,6 +696,7 @@ function App() {
     }
   }, []);
 
+  // eslint-disable-next-line no-unused-vars
   const handleAddTag = useCallback(async (chatId, tag) => {
     try {
       await apiCall(`http://localhost:8000/chats/${chatId}/tags`, {
@@ -706,6 +716,7 @@ function App() {
     }
   }, []);
 
+  // eslint-disable-next-line no-unused-vars
   const handleRemoveTag = useCallback(async (chatId, tag) => {
     try {
       await apiCall(`http://localhost:8000/chats/${chatId}/tags/${tag}`, { method: 'DELETE' });
@@ -723,6 +734,7 @@ function App() {
   }, []);
 
   // Modal handlers
+  // eslint-disable-next-line no-unused-vars
   const handleShareChat = (chat = null) => {
     const chatToShare = chat || chatSessions.find(c => c.id === activeChatId);
     if (!chatToShare) {
@@ -741,6 +753,7 @@ function App() {
     setShowShareModal(true);
   };
 
+  // eslint-disable-next-line no-unused-vars
   const handleExportChat = (chat = null) => {
     const chatToExport = chat || chatSessions.find(c => c.id === activeChatId);
     if (!chatToExport) {
@@ -759,6 +772,7 @@ function App() {
     setShowExportModal(true);
   };
 
+  // eslint-disable-next-line no-unused-vars
   const handleOpenFocusManager = () => {
     setShowFocusManager(true);
   };
@@ -987,8 +1001,19 @@ function App() {
 
 
   const handleRedirectToUpdates = () => {
+    // Check which service has updates
+    const hasGoogleDrive = pendingUpdates.some(u => u.source_type === 'google_drive');
+    const hasOneDrive = pendingUpdates.some(u => u.source_type === 'onedrive');
+    
     setInitialDriveTab('updates'); // Tell the component to open the 'updates' tab
-    navigate('/drive/google');
+    
+    // Navigate to the appropriate service (prefer Google Drive if both have updates)
+    if (hasGoogleDrive) {
+      navigate('/drive/google');
+    } else if (hasOneDrive) {
+      navigate('/drive/onedrive');
+    }
+    
     setPendingUpdateCount(0);
     setShowUpdateNotification(false);
     setNotificationDismissed(false);
@@ -1005,6 +1030,7 @@ function App() {
 
   // Add this handler function inside your App component
 
+  // eslint-disable-next-line no-unused-vars
   const handleDeleteFromCitation = async (citation) => {
     if (!window.confirm(`Are you sure you want to delete ${citation.fileName}?`)) return;
     
@@ -1040,11 +1066,13 @@ function App() {
     }
   };
   
+  // eslint-disable-next-line no-unused-vars
   const handleClearChat = () => {
     setMessages([{ text: "Chat history cleared. Ask me a new question!", sender: 'bot', citations: [] }]);
     setCitations([]);
   };
   
+  // eslint-disable-next-line no-unused-vars
   const handleClearCitations = () => { setCitations([]); };
 
   // --- Navigation Handlers ---
@@ -1155,6 +1183,7 @@ function App() {
     }
   };
 
+  // eslint-disable-next-line no-unused-vars
   const handleChatSelect = async (chatId) => {
     try {
       // Clear any existing errors first
@@ -1251,6 +1280,7 @@ function App() {
     }
   };
 
+  // eslint-disable-next-line no-unused-vars
   const handleDeleteChat = async (chatId) => {
     // Immediately prevent any further operations on this chat
     if (chatId === currentChatId) {
@@ -1270,6 +1300,7 @@ function App() {
     }
   };
 
+  // eslint-disable-next-line no-unused-vars
   const handleRenameChat = async (chatId, newTitle) => {
     try {
       // Call backend API to update the chat title
@@ -1348,6 +1379,18 @@ function App() {
                 if (data.status === 'checking') {
                   console.log('✅ Google Drive delta sync triggered successfully');
                 }
+                // Check for pending updates immediately after sync check
+                return fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' });
+              })
+              .then(res => res ? res.json() : null)
+              .then(updatesData => {
+                if (updatesData && updatesData.updates && updatesData.updates.length > 0) {
+                  setPendingUpdates(updatesData.updates);
+                  setPendingUpdateCount(updatesData.updates.length);
+                  // Show notification popup for new updates
+                  setShowUpdateNotification(true);
+                  setNotificationDismissed(false); // Reset dismissal state
+                }
               })
               .catch(err => console.error('Failed to check Google Drive updates:', err));
             
@@ -1365,6 +1408,18 @@ function App() {
                 console.log('OneDrive sync check response:', data);
                 if (data.status === 'checking') {
                   console.log('✅ OneDrive delta sync triggered successfully');
+                }
+                // Check for pending updates immediately after sync check
+                return fetch('http://localhost:8000/onedrive/pending-updates', { credentials: 'include' });
+              })
+              .then(res => res ? res.json() : null)
+              .then(updatesData => {
+                if (updatesData && updatesData.updates && updatesData.updates.length > 0) {
+                  setPendingUpdates(prev => [...prev, ...updatesData.updates]); // Append OneDrive updates
+                  setPendingUpdateCount(prev => prev + updatesData.updates.length);
+                  // Show notification popup for new updates
+                  setShowUpdateNotification(true);
+                  setNotificationDismissed(false); // Reset dismissal state
                 }
               })
               .catch(err => console.error('Failed to check OneDrive updates:', err));
@@ -1421,6 +1476,7 @@ function App() {
   
   useEffect(() => {
     checkCurrentUser();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkCurrentUser]);
 
   // Monitor for stalled progress
@@ -1449,6 +1505,7 @@ function App() {
     }, 1000);
 
     return () => clearInterval(checkInterval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSyncing, lastProgressUpdate]);
 
   // Fetch chat sessions when user loads
@@ -1488,6 +1545,7 @@ function App() {
       clearTimeout(initialCleanup);
       clearInterval(cleanupInterval);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, performAutoCleanup]);
 
 
@@ -1511,26 +1569,47 @@ function App() {
 
     const checkForUpdates = async () => {
       try {
-        // First get the count
-        const countResponse = await fetch('http://localhost:8000/drive/pending-updates-count', { credentials: 'include' });
-        if (countResponse.ok) {
-          const countData = await countResponse.json();
-          setPendingUpdateCount(countData.count || 0);
-          
-          // If there are updates, fetch the details
-          if (countData.count > 0) {
-            const updatesResponse = await fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' });
-            if (updatesResponse.ok) {
-              const updatesData = await updatesResponse.json();
-              setPendingUpdates(updatesData.updates || []);
-              // Show notification popup for new updates
-              if (!notificationDismissed && updatesData.updates?.length > 0) {
-                setShowUpdateNotification(true);
-              }
+        // Check both Google Drive and OneDrive updates
+        const [driveCountRes, onedriveCountRes] = await Promise.all([
+          fetch('http://localhost:8000/drive/pending-updates-count', { credentials: 'include' }),
+          fetch('http://localhost:8000/onedrive/pending-updates-count', { credentials: 'include' })
+        ]);
+        
+        let totalCount = 0;
+        let allUpdates = [];
+        
+        // Get Google Drive updates
+        if (driveCountRes.ok) {
+          const driveCount = await driveCountRes.json();
+          if (driveCount.count > 0) {
+            const driveUpdatesRes = await fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' });
+            if (driveUpdatesRes.ok) {
+              const driveData = await driveUpdatesRes.json();
+              allUpdates = [...allUpdates, ...driveData.updates];
+              totalCount += driveCount.count;
             }
-          } else {
-            setPendingUpdates([]);
           }
+        }
+        
+        // Get OneDrive updates
+        if (onedriveCountRes.ok) {
+          const onedriveCount = await onedriveCountRes.json();
+          if (onedriveCount.count > 0) {
+            const onedriveUpdatesRes = await fetch('http://localhost:8000/onedrive/pending-updates', { credentials: 'include' });
+            if (onedriveUpdatesRes.ok) {
+              const onedriveData = await onedriveUpdatesRes.json();
+              allUpdates = [...allUpdates, ...onedriveData.updates];
+              totalCount += onedriveCount.count;
+            }
+          }
+        }
+        
+        setPendingUpdateCount(totalCount);
+        setPendingUpdates(allUpdates);
+        
+        // Show notification if there are updates
+        if (!notificationDismissed && allUpdates.length > 0) {
+          setShowUpdateNotification(true);
         }
       } catch (error) {
         console.error("Failed to check for pending updates:", error);
@@ -1541,6 +1620,7 @@ function App() {
     const interval = setInterval(checkForUpdates, 120000); // And check every 2 minutes
 
     return () => clearInterval(interval); // Cleanup on unmount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, refreshTrigger]);
 
 
@@ -1595,18 +1675,28 @@ function App() {
 
             if (data.event === "updates_pending") {
               setRefreshTrigger(prev => !prev);
-              // Fetch the update details for the notification
-              fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' })
-                .then(response => {
+              // Fetch both Google Drive and OneDrive updates
+              Promise.all([
+                fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' }),
+                fetch('http://localhost:8000/onedrive/pending-updates', { credentials: 'include' })
+              ])
+                .then(async ([driveRes, onedriveRes]) => {
                   if (!mounted) return;
-                  return response.json();
-                })
-                .then(updatesData => {
-                  if (!mounted || !updatesData) return;
-                  setPendingUpdates(updatesData.updates || []);
-                  setPendingUpdateCount(updatesData.updates?.length || 0);
+                  
+                  let allUpdates = [];
+                  if (driveRes.ok) {
+                    const driveData = await driveRes.json();
+                    allUpdates = [...allUpdates, ...(driveData.updates || [])];
+                  }
+                  if (onedriveRes.ok) {
+                    const onedriveData = await onedriveRes.json();
+                    allUpdates = [...allUpdates, ...(onedriveData.updates || [])];
+                  }
+                  
+                  setPendingUpdates(allUpdates);
+                  setPendingUpdateCount(allUpdates.length);
                   // Show notification popup for new updates
-                  if (!notificationDismissed && updatesData.updates?.length > 0) {
+                  if (!notificationDismissed && allUpdates.length > 0) {
                     setShowUpdateNotification(true);
                   }
                 })
@@ -1726,6 +1816,7 @@ function App() {
         abortController.abort();
       };
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, notificationDismissed]); // Removed unnecessary dependencies
 
   useEffect(() => { 
@@ -1755,6 +1846,7 @@ function App() {
 
       return () => clearTimeout(timeoutId);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages.length, currentChatId, currentUser]); // Added currentUser dependency
 
   // Check if we're on a shared route (AFTER all hooks are declared)
@@ -1806,6 +1898,17 @@ function App() {
       
       {/* Main Content Container */}
       <div className={`main-app-container ${location.pathname === '/chat' ? 'chat-view' : ''} ${!currentUser ? 'no-user' : ''}`}>
+        {/* Sign In Button for non-authenticated users */}
+        {!currentUser && !isAuthLoading && location.pathname !== '/login' && location.pathname !== '/forgot-password' && location.pathname !== '/reset-password' && !location.pathname.startsWith('/share/') && (
+          <div className="login-prompt-container">
+            <button 
+              className="btn-signin-prompt"
+              onClick={() => navigate('/login')}
+            >
+              Sign In to Continue
+            </button>
+          </div>
+        )}
         
         {/* Content Area */}
         <div className="content-area">
@@ -2004,7 +2107,7 @@ function App() {
         isVisible={showUpdateNotification}
         onClose={handleDismissNotification}
         onViewDetails={handleRedirectToUpdates}
-        autoHideDelay={10000}
+        autoHideDelay={15000}
       />
     </div>
   );

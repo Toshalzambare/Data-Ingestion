@@ -2371,3 +2371,46 @@ h1, h2, h3, h4, h5, h6 {
   height: 100%;
   box-sizing: border-box;
 }
+
+/* Fix #2: Layout spacing when navigation menu is collapsed */
+.main-content-area {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 0;
+}
+
+/* Content should take full width in non-chat views */
+.main-app-container:not(.chat-view) .main-content-area > div {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* Login Prompt Container - Fix #1 */
+.login-prompt-container {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1000;
+  text-align: center;
+}
+
+.btn-signin-prompt {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  padding: 16px 48px;
+  font-size: 18px;
+  font-weight: 600;
+  border: none;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+}
+
+.btn-signin-prompt:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(102, 126, 234, 0.5);
+}

@@ -887,6 +887,18 @@ def update_onedrive_selection(
     
     return {"status": "success", "total_tasks": 0}
 
+@app.get("/onedrive/pending-updates-count", tags=["OneDrive"])
+def get_onedrive_pending_updates_count(
+    current_user: User = Depends(get_current_user_dependency),
+    db: Session = Depends(get_db)
+):
+    """Get count of pending OneDrive updates."""
+    count = db.query(PendingUpdate).filter(
+        PendingUpdate.user_email == current_user.email,
+        PendingUpdate.source_type == 'onedrive'
+    ).count()
+    return {"count": count}
+
 @app.get("/onedrive/pending-updates", tags=["OneDrive"])
 def get_onedrive_pending_updates(
     current_user: User = Depends(get_current_user_dependency),
@@ -1777,13 +1789,19 @@ def update_synced_selection(
 @app.get("/drive/pending-updates-count", tags=["Drive Management"])
 def get_pending_updates_count(current_user: User = Depends(get_current_user_dependency), db: Session = Depends(get_db)):
     user_email = current_user.email
-    count = db.query(PendingUpdate).filter(PendingUpdate.user_email == user_email).count()
+    count = db.query(PendingUpdate).filter(
+        PendingUpdate.user_email == user_email,
+        PendingUpdate.source_type == 'google_drive'
+    ).count()
     return {"count": count}
 
 @app.get("/drive/pending-updates", tags=["Drive Management"])
 def get_pending_updates(current_user: User = Depends(get_current_user_dependency), db: Session = Depends(get_db)):
     user_email = current_user.email
-    updates = db.query(PendingUpdate).filter(PendingUpdate.user_email == user_email).all()
+    updates = db.query(PendingUpdate).filter(
+        PendingUpdate.user_email == user_email,
+        PendingUpdate.source_type == 'google_drive'
+    ).all()
     return {"updates": updates}
 
 @app.post("/drive/apply-updates", tags=["Drive Management"])

@@ -43,7 +43,8 @@
       "Bash(alembic revision:*)",
       "Bash(alembic:*)",
       "Bash(curl:*)",
-      "Bash(npm start)"
+      "Bash(npm start)",
+      "Bash(cat:*)"
     ],
     "deny": [],
     "ask": []

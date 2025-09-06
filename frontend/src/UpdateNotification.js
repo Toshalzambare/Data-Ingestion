@@ -49,6 +49,19 @@ const UpdateNotification = ({
     
     return parts.join(', ');
   };
+  
+  const getServiceNames = () => {
+    const hasGoogleDrive = pendingUpdates.some(u => u.source_type === 'google_drive');
+    const hasOneDrive = pendingUpdates.some(u => u.source_type === 'onedrive');
+    
+    if (hasGoogleDrive && hasOneDrive) {
+      return 'Drive & OneDrive Updates';
+    } else if (hasOneDrive) {
+      return 'OneDrive Updates Available';
+    } else {
+      return 'Drive Updates Available';
+    }
+  };
 
   return (
     <div 
@@ -62,7 +75,7 @@ const UpdateNotification = ({
           🔔
         </div>
         <div className="notification-content">
-          <div className="notification-title">Drive Updates Available</div>
+          <div className="notification-title">{getServiceNames()}</div>
           <div className="notification-summary">{getUpdateSummary()}</div>
         </div>
         <div className="notification-actions">
@@ -94,6 +107,7 @@ const UpdateNotification = ({
                    update.change_type === 'deleted' ? '-' : '?'}
                 </span>
                 <span className="update-file-name" title={update.file_name}>
+                  {update.source_type === 'onedrive' ? '📁 ' : '🗂️ '}
                   {update.file_name}
                 </span>
               </div>
