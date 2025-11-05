@@ -4,7 +4,7 @@ __pycache__/
 *.pyc
 
 # Local Files
-.env
+#.env
 temp_files/
 *.pdf
 
