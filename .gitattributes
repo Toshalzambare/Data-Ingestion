@@ -1,1 +1,16 @@
-*.json filter=lfs diff=lfs merge=lfs -text
+
+# LFS for large binary assets only
+*.png filter=lfs diff=lfs merge=lfs -text
+*.jpg filter=lfs diff=lfs merge=lfs -text
+*.jpeg filter=lfs diff=lfs merge=lfs -text
+*.gif filter=lfs diff=lfs merge=lfs -text
+*.mp4 filter=lfs diff=lfs merge=lfs -text
+*.zip filter=lfs diff=lfs merge=lfs -text
+*.pt filter=lfs diff=lfs merge=lfs -text
+*.onnx filter=lfs diff=lfs merge=lfs -text
+
+# Explicitly disable LFS for json/lockfiles
+*.json -filter -diff -merge
+*.lock -filter -diff -merge
+package.json -filter -diff -merge
+package-lock.json -filter -diff -merge
