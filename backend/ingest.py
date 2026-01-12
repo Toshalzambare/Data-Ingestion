@@ -74,6 +74,29 @@ qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
 sync_redis_client = sync_redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
 
 
+def init_qdrant():
+    collections = ["sources_text", "sources_media"]
+    
+    for name in collections:
+        try:
+            # Check if exists
+            client.get_collection(collection_name=name)
+            print(f"Collection '{name}' already exists.")
+        except Exception:
+            print(f"Creating collection '{name}'...")
+            # We use 384 dimensions for 'all-MiniLM-L6-v2' (text_embedder_model)
+            # and 512 for OpenAI/CLIP models if you use them in sources_media
+            vector_size = 384 if name == "sources_text" else 512
+            
+            client.create_collection(
+                collection_name=name,
+                vectors_config=rest.VectorParams(
+                    size=vector_size, 
+                    distance=rest.Distance.COSINE
+                )
+            )
+            print(f"Successfully created '{name}'.")
+
 def extract_metadata_with_llm(document_text: str) -> dict:
     """
     Uses a local LLM to extract structured metadata from a document's text.

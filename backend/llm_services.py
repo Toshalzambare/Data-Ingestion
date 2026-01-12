@@ -101,3 +101,77 @@ def get_ollama_response(prompt: str, is_json: bool = False) -> str:
     except Exception as e:
         print(f"!!!!!! ERROR occurred with Ollama: {e} !!!!!!")
         return f"Error: Could not get a response from Ollama."
+    
+# def get_ai_response(prompt: str, is_json: bool = False) -> str:
+#     """
+#     Unified LLM Interface.
+#     Checks for 'AI_API' in .env. If found, uses it as a cloud API key.
+#     Otherwise, falls back to the local Ollama instance.
+#     """
+#     # 1. Check for the single Cloud API key
+#     ai_api_key = os.getenv("AI_API")
+    
+#     if ai_api_key:
+#         print("--- Routing to Cloud AI Service (AI_API detected) ---")
+#         try:
+#             # We use the OpenAI standard as it's the industry baseline for generic 'AI_API' usage
+#             client = OpenAI(api_key=ai_api_key)
+            
+#             # Standard high-performance model (e.g., GPT-4o)
+#             # You can also move this model name to .env as AI_MODEL
+#             model_name = os.getenv("AI_MODEL", "gpt-4o")
+            
+#             response_format = {"type": "json_object"} if is_json else None
+            
+#             completion = client.chat.completions.create(
+#                 model=model_name,
+#                 messages=[{"role": "user", "content": prompt}],
+#                 response_format=response_format,
+#                 temperature=0.1 # Low temperature for consistent metadata extraction
+#             )
+            
+#             # Return identical format to Ollama: a stripped string
+#             return completion.choices[0].message.content.strip()
+            
+#         except Exception as e:
+#             print(f"!!!!!! Cloud AI Error: {e}. Attempting local fallback... !!!!!!")
+
+#     # 2. Fallback to Local Ollama Logic
+#     # (Matches your existing structure perfectly)
+#     from database import get_db
+#     from models import SystemSettings
+    
+#     # Logic to get model name from DB
+#     current_model = "llama3:8b" # Default fallback
+#     try:
+#         db = next(get_db())
+#         setting = db.query(SystemSettings).filter(SystemSettings.key == "ollama_model").first()
+#         if setting:
+#             current_model = setting.value
+#     except Exception as e:
+#         print(f"Error reading model from database: {e}")
+#     finally:
+#         if 'db' in locals(): db.close()
+
+#     OLLAMA_API_URL = os.getenv("OLLAMA_API_URL", "http://localhost:11434/api/generate")
+#     print(f"--- Sending prompt to local Ollama model: {current_model} ---")
+    
+#     try:
+#         payload = {
+#             "model": current_model,
+#             "prompt": prompt,
+#             "stream": False
+#         }
+#         if is_json:
+#             payload["format"] = "json"
+
+#         response = requests.post(OLLAMA_API_URL, json=payload, timeout=60)
+#         response.raise_for_status()
+
+#         response_json = json.loads(response.text)
+#         # Return identical format: a stripped string
+#         return response_json.get("response", "").strip()
+
+#     except Exception as e:
+#         print(f"!!!!!! CRITICAL AI ERROR: {e} !!!!!!")
+#         return "Error: Could not obtain AI response from Cloud or Local sources."

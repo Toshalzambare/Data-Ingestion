@@ -52,7 +52,7 @@ from retrieval_v2 import (
     get_file_preview_with_highlights
 )
 from llm_services import get_ollama_response
-from ingest import publish_progress
+from ingest import publish_progress,init_qdrant
 from typing import List, Dict, Optional
 from datetime import datetime as dt
 import threading
@@ -87,7 +87,8 @@ qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
 minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
 redis_client = redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
 
-
+if __name__ == "__main__":
+    init_qdrant()
 
 app = FastAPI(title="Knowledge Hub API")
 

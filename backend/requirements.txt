@@ -1,88 +1,68 @@
-# === Data Ingestion System Requirements ===
-# Python 3.10+ Required
+# ===============================================================
+# Knowledge Hub - High-Performance Backend (Final Optimized)
+# ===============================================================
 
-# === Core Web Framework ===
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-python-multipart==0.0.6
+# --- Core Framework & Streaming ---
+fastapi==0.111.0
+uvicorn[standard]==0.30.1
+python-multipart==0.0.9
 sse-starlette==1.6.5
+aiofiles==23.2.1
 
-# === Database & ORM ===
-sqlalchemy==2.0.23
+# --- Database & Task Queue ---
+sqlalchemy==2.0.30
+alembic==1.13.1
 psycopg2-binary==2.9.9
-alembic==1.13.0
+celery[redis]==5.4.0
+redis==5.0.4
+gevent==23.9.1
 
-# === Caching & Message Queue ===
-redis~=4.6.0
-celery[redis]==5.3.4
-gevent==23.9.1  # For Windows compatibility
+# --- AI & Vector Engines (Conflict-Free) ---
+qdrant-client==1.9.1
+langchain==0.2.1
+langchain-community==0.2.1
+sentence-transformers==3.0.0
+transformers==4.41.2
+huggingface_hub>=0.23.2
+torch==2.1.1 --index-url https://download.pytorch.org/whl/cpu
+openai==1.30.5
+google-generativeai==0.5.4
+openai-whisper==20231117
 
-# === Authentication & Security ===
+# --- Connectors & Logic ---
+google-api-python-client==2.131.0
+google-auth-oauthlib==1.2.0
+google-auth-httplib2==0.2.0
+msal==1.28.0
+requests==2.32.3
+requests-oauthlib==1.3.1
+
+# --- Security ---
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 bcrypt==4.1.1
 pyjwt==2.8.0
-cryptography==41.0.7
-email-validator==2.1.0
+cryptography==42.0.7
 
-# === Google Services ===
-google-api-python-client==2.108.0
-google-auth==2.25.1
-google-auth-oauthlib==1.1.0
-google-auth-httplib2==0.1.1
-google-generativeai==0.3.1
-
-# === Microsoft Services ===
-msal==1.25.0
-requests-oauthlib==1.3.1
-
-# === Vector Database & Storage ===
-qdrant-client==1.7.0
-minio==7.2.0
-
-# === AI & Machine Learning ===
-torch==2.1.1
-torchvision==0.16.1
-torchaudio==2.1.1
-transformers==4.36.1
-sentence-transformers==2.2.2
-openai-whisper==20231117
-Pillow==10.1.0
-opencv-python-headless==4.8.1.78
-
-# === Document Processing ===
-langchain==0.0.350
-langchain-community==0.0.10
+# --- Parsing & Utilities ---
+minio==7.2.7
+patool==2.2.0
+beautifulsoup4==4.12.3
 pypdf==3.17.3
-python-docx==1.1.0
-openpyxl==3.1.2
+python-docx==1.1.2
 python-pptx==0.6.23
-docx2txt==0.8
-beautifulsoup4==4.12.2
-cairosvg==2.7.1
-pdfkit==1.0.0
+openpyxl==3.1.2
 unstructured[all-docs]==0.11.5
-patool==1.12
+opencv-python-headless==4.8.1.78
+Pillow==10.1.0
+cairosvg==2.7.1
+docx2txt==0.8
+pdfkit==1.0.0
 
-# === Utilities ===
-python-dotenv==1.0.0
-pydantic[email]==2.5.2
-tabulate==0.9.0
+# --- Monitoring ---
+prometheus-client==0.20.0
+httpx==0.27.0
 psutil==5.9.6
-requests==2.31.0
-
-# === Monitoring & Production (New) ===
-prometheus-client==0.19.0  # For metrics collection
-aiofiles==23.2.1  # For async file operations
-
-# === Testing ===
-pytest==7.4.3
-httpx==0.25.2
-pytest-asyncio==0.21.1
-pytest-cov==4.1.0
-
-# === Development Tools ===
-black==23.12.0
-flake8==6.1.0
-mypy==1.7.1
-pre-commit==3.6.0
+tabulate==0.9.0
+python-dotenv==1.0.1
+pydantic[email]==2.7.4

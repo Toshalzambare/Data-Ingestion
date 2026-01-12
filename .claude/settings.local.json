@@ -1,3 +1,52 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:21cc19b6a16c282d25d702ac1af9cb432225e048edb2480843249e4bb1bcc6b2
-size 3090
+{
+  "permissions": {
+    "allow": [
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "Write(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "Edit(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "MultiEdit(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "NotebookEdit(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "Bash(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "BashOutput(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "KillBash(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "Glob(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "Grep(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "Task(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "TodoWrite(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "ExitPlanMode(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy/**)",
+      "WebFetch",
+      "WebSearch",
+      "mcp__TestSprite__testsprite_bootstrap_tests",
+      "mcp__TestSprite__testsprite_generate_code_summary",
+      "mcp__TestSprite__testsprite_generate_standardized_prd",
+      "mcp__TestSprite__testsprite_generate_frontend_test_plan",
+      "mcp__TestSprite__testsprite_generate_backend_test_plan",
+      "mcp__TestSprite__testsprite_generate_code_and_execute",
+      "mcp__ide__getDiagnostics",
+      "mcp__ide__executeCode",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend\\src/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend\\src/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend\\src/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend\\src/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend\\src/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend\\src/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\backend/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend\\src/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend\\src\\chat/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion - error - Copy\\frontend/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion_updating\\backend/**)",
+      "Read(/C:\\Toshal\\devlopment\\MINE\\Temp\\Data-Ingestion_updating\\backend/**)",
+      "Bash(python:*)",
+      "Bash(pip install:*)",
+      "Bash(grep:*)",
+      "Bash(ollama list:*)",
+      "Bash(alembic revision:*)",
+      "Bash(alembic:*)",
+      "Bash(curl:*)",
+      "Bash(npm start)",
+      "Bash(cat:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}
