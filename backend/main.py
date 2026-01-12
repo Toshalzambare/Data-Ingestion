@@ -1,9 +1,13 @@
-from dotenv import load_dotenv
+"""
+RAG Knowledge Hub - Main FastAPI Application
+
+This is the main entry point for the backend API.
+"""
+
 from fastapi import FastAPI, UploadFile, File
 from pydantic import BaseModel
 import qdrant_client
 import shutil
-import os
 import torch
 from minio import Minio
 from qdrant_client.http import models as rest
@@ -11,11 +15,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from sentence_transformers import SentenceTransformer
 from transformers import CLIPProcessor, CLIPModel
 from fastapi.responses import RedirectResponse
-# from google_auth import get_google_auth_url, get_google_tokens  # Deprecated - using auth_dependencies now
 from jose import jwt, JOSEError
 from fastapi import Request, Response, Depends, HTTPException, status, Header
 from datetime import datetime, timedelta, timezone
-from google_services import list_drive_files,_get_credentials_for_user,watch_google_drive, get_all_drive_files,delete_drive_file_by_id,get_full_drive_tree
+from google_services import list_drive_files, _get_credentials_for_user, watch_google_drive, get_all_drive_files, delete_drive_file_by_id, get_full_drive_tree
 from auth_dependencies import (
     get_current_user_dependency,
     get_gmail_credentials,
@@ -35,7 +38,7 @@ from celery_worker import (
     delta_drive_sync_task, delta_onedrive_sync_task, ingest_single_drive_file_task,
     ingest_single_onedrive_file_task, onedrive_sync_selection_task,
     apply_onedrive_updates_task,
-    ingest_email_task,bulk_ingest_emails_task, bulk_desync_emails_task,
+    ingest_email_task, bulk_ingest_emails_task, bulk_desync_emails_task,
     sync_selection_task, apply_updates_task
 )
 from gmail_services import list_emails, delete_email_by_id
@@ -51,8 +54,8 @@ from retrieval_v2 import (
     answer_from_focused_files,
     get_file_preview_with_highlights
 )
-from llm_services import get_ollama_response
-from ingest import publish_progress,init_qdrant
+from llm_services import get_llm_response
+from ingest import publish_progress, init_qdrant
 from typing import List, Dict, Optional
 from datetime import datetime as dt
 import threading
@@ -63,7 +66,10 @@ import json
 from share_links import ShareLinkService
 from export_service import ExportService
 
-# Import production features (commented temporarily for testing)
+# Import centralized configuration
+from config import settings
+
+# Import production features (uncomment for production)
 # from monitoring import MonitoringMiddleware, MetricsCollector, ErrorTracker
 # from health_checks import router as health_router
 # from rate_limiting import RateLimitMiddleware
@@ -71,41 +77,58 @@ from export_service import ExportService
 # from cache_manager import CacheManager
 # from circuit_breaker import CircuitBreaker
 
-load_dotenv()
-
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "default_secret") 
-ALGORITHM = "HS256"
+# JWT Configuration from centralized settings
+JWT_SECRET_KEY = settings.jwt_secret_key
+ALGORITHM = settings.jwt_algorithm
 
 
 # --- Define Constants and Models ---
-TEXT_COLLECTION_NAME = "sources_text"
-MEDIA_COLLECTION_NAME = "sources_media"
+TEXT_COLLECTION_NAME = settings.text_collection_name
+MEDIA_COLLECTION_NAME = settings.media_collection_name
+
+# Initialize ML models
 text_embedder_model = SentenceTransformer('all-MiniLM-L6-v2')
 clip_model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
 clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
-qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
-minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
-redis_client = redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
+
+# Initialize service clients using centralized config
+qdrant_client_instance = qdrant_client.QdrantClient(url=settings.qdrant_url)
+minio_client = Minio(
+    settings.minio_endpoint,
+    access_key=settings.minio_access_key,
+    secret_key=settings.minio_secret_key,
+    secure=settings.minio_secure
+)
+redis_client = redis.from_url(settings.redis_url, encoding="utf-8", decode_responses=True)
 
 if __name__ == "__main__":
     init_qdrant()
 
-app = FastAPI(title="Knowledge Hub API")
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    debug=settings.debug
+)
 
-# Initialize production features (commented temporarily for testing)
+# Initialize production features (uncomment for production)
 # metrics_collector = MetricsCollector()
 # error_tracker = ErrorTracker()
 # feature_flags = FeatureFlagManager()
 # cache_manager = CacheManager()
 # circuit_breaker = CircuitBreaker()
 
-# Get frontend URL from environment
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
-
-# Add production middleware (commented temporarily for testing)
+# Add production middleware (uncomment for production)
 # app.add_middleware(MonitoringMiddleware, metrics_collector=metrics_collector)
 # app.add_middleware(RateLimitMiddleware)
-app.add_middleware(CORSMiddleware, allow_origins=[FRONTEND_URL, "http://localhost:3000"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+# CORS middleware using centralized config
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
 
 # Include authentication routes
 from auth_routes import router as auth_router
@@ -115,8 +138,23 @@ app.include_router(auth_router)
 from onedrive_routes import router as onedrive_router
 app.include_router(onedrive_router)
 
-# Include health check routes (commented temporarily for testing)
-# app.include_router(health_router)
+# Include health check routes
+from health_checks import router as health_router
+app.include_router(health_router)
+
+
+# Simple health endpoint for Docker health checks (does not require DB)
+@app.get("/health")
+async def simple_health_check():
+    """
+    Simple health check endpoint for Docker/load balancer health checks.
+    This endpoint is fast and doesn't check external dependencies.
+    """
+    return {
+        "status": "healthy",
+        "service": settings.app_name,
+        "version": settings.app_version
+    }
 
 @app.middleware("http")
 async def refresh_session_middleware(request: Request, call_next):

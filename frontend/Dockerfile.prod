@@ -1,0 +1,83 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# RAG KNOWLEDGE HUB - PRODUCTION FRONTEND DOCKERFILE
+# ═══════════════════════════════════════════════════════════════════════════════
+# Multi-stage build for optimized production React application
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# ─────────────────────────────────────────────────────────────────────────────────
+# STAGE 1: Dependencies - Install node modules
+# ─────────────────────────────────────────────────────────────────────────────────
+FROM node:18-alpine AS deps
+
+WORKDIR /app
+
+# Copy package files
+COPY package.json package-lock.json* ./
+
+# Install dependencies (ci for reproducible builds)
+RUN npm ci --only=production
+
+
+# ─────────────────────────────────────────────────────────────────────────────────
+# STAGE 2: Builder - Build the React application
+# ─────────────────────────────────────────────────────────────────────────────────
+FROM node:18-alpine AS builder
+
+WORKDIR /app
+
+# Build arguments for environment configuration
+# These are baked into the build at compile time
+ARG REACT_APP_API_URL=http://localhost:8000
+ARG GENERATE_SOURCEMAP=false
+
+# Set environment variables for build
+ENV REACT_APP_API_URL=${REACT_APP_API_URL}
+ENV GENERATE_SOURCEMAP=${GENERATE_SOURCEMAP}
+ENV NODE_ENV=production
+ENV CI=true
+
+# Copy dependencies from deps stage
+COPY --from=deps /app/node_modules ./node_modules
+
+# Copy source code
+COPY . .
+
+# Build the application
+RUN npm run build
+
+
+# ─────────────────────────────────────────────────────────────────────────────────
+# STAGE 3: Production - Serve with Nginx
+# ─────────────────────────────────────────────────────────────────────────────────
+FROM nginx:1.25-alpine AS production
+
+# Labels for container metadata
+LABEL maintainer="RAG Knowledge Hub Team"
+LABEL version="1.0.0"
+LABEL description="Production frontend for RAG Knowledge Hub"
+
+# Remove default nginx config
+RUN rm /etc/nginx/conf.d/default.conf
+
+# Copy custom nginx configuration for SPA routing
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+
+# Copy built application from builder stage
+COPY --from=builder /app/build /usr/share/nginx/html
+
+# Create non-root user for nginx
+RUN chown -R nginx:nginx /usr/share/nginx/html \
+    && chown -R nginx:nginx /var/cache/nginx \
+    && chown -R nginx:nginx /var/log/nginx \
+    && touch /var/run/nginx.pid \
+    && chown -R nginx:nginx /var/run/nginx.pid
+
+# Expose port 80
+EXPOSE 80
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost:80/ || exit 1
+
+# Start nginx
+CMD ["nginx", "-g", "daemon off;"]

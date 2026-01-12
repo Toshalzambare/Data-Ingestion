@@ -1,3 +1,10 @@
+"""
+Ingestion Module
+
+Handles file processing, text extraction, embedding generation, and vector storage.
+Uses centralized configuration from config.py
+"""
+
 import os
 import uuid
 import hashlib
@@ -30,9 +37,9 @@ from transformers import CLIPProcessor, CLIPModel
 from sentence_transformers import SentenceTransformer
 from langchain.docstore.document import Document
 from langchain_community.document_loaders import (
-    PyPDFLoader, TextLoader, Docx2txtLoader, UnstructuredExcelLoader, 
+    PyPDFLoader, TextLoader, Docx2txtLoader, UnstructuredExcelLoader,
     UnstructuredPowerPointLoader, CSVLoader, UnstructuredFileLoader,
-    UnstructuredEPubLoader,NotebookLoader
+    UnstructuredEPubLoader, NotebookLoader
 )
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from minio import Minio
@@ -41,37 +48,46 @@ from qdrant_client.http import models as rest
 
 from database import SessionLocal
 from models import User
-import json
-from llm_services import get_ollama_response
-from gmail_services import get_email_content,get_all_message_ids
+from llm_services import get_llm_response
+from gmail_services import get_email_content, get_all_message_ids
 from progress_tracker import progress_tracker
+
+# Import centralized configuration
+from config import settings
 
 
 # --- Constants for File Extensions ---
 PLAIN_TEXT_EXTENSIONS = {
-    ".txt", ".md", ".py", ".js", ".css", ".html", ".sh", ".bat", ".json", 
+    ".txt", ".md", ".py", ".js", ".css", ".html", ".sh", ".bat", ".json",
     ".xml", ".yaml", ".yml", ".sql", ".log", ".ini", ".cfg", ".go", ".java",
     ".c", ".cpp", ".cs", ".rb", ".php", ".swift", ".kt", ".ts", ".pl", ".lua", ".r"
 }
 DOCUMENT_EXTENSIONS = {
-    ".pdf", ".docx", ".doc", ".rtf", ".odt", ".epub", ".ppt", ".pptx", 
-    ".xls", ".xlsx", ".csv",".ipynb"
+    ".pdf", ".docx", ".doc", ".rtf", ".odt", ".epub", ".ppt", ".pptx",
+    ".xls", ".xlsx", ".csv", ".ipynb"
 }
 ARCHIVE_EXTENSIONS = {
     ".zip", ".rar", ".7z", ".tar", ".gz"
 }
 
-# --- CLIENTS & MODELS ---
-TEXT_COLLECTION_NAME = "sources_text"
-MEDIA_COLLECTION_NAME = "sources_media"
+# --- CLIENTS & MODELS (using centralized config) ---
+TEXT_COLLECTION_NAME = settings.text_collection_name
+MEDIA_COLLECTION_NAME = settings.media_collection_name
 
+# ML Models
 text_embedder_model = SentenceTransformer('all-MiniLM-L6-v2')
 clip_model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
 clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
 
-minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
-qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
-sync_redis_client = sync_redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
+# Service clients using centralized config
+minio_client = Minio(
+    settings.minio_endpoint,
+    access_key=settings.minio_access_key,
+    secret_key=settings.minio_secret_key,
+    secure=settings.minio_secure
+)
+qdrant_client_instance = qdrant_client.QdrantClient(url=settings.qdrant_url)
+sync_redis_client = sync_redis.from_url(settings.redis_url, encoding="utf-8", decode_responses=True)
 
 
 def init_qdrant():
@@ -122,8 +138,8 @@ def extract_metadata_with_llm(document_text: str) -> dict:
     """
 
     try:
-        # Call our new Ollama service, specifying we expect a JSON response
-        response_str = get_ollama_response(prompt, is_json=True)
+        # Call the unified LLM service, specifying we expect a JSON response
+        response_str = get_llm_response(prompt, is_json=True)
         # Safely parse the JSON string into a Python dictionary
         return json.loads(response_str)
     except Exception as e:

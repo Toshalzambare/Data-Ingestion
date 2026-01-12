@@ -1,30 +1,27 @@
-import os
+"""
+Database Configuration Module
+
+Provides SQLAlchemy engine and session management using centralized config.
+"""
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.ext.declarative import declarative_base
-from dotenv import load_dotenv
 
-load_dotenv()
+from config import settings
 
-# --- PostgreSQL Connection Settings for Localhost ---
-POSTGRES_USER = os.getenv("POSTGRES_USER")
-POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD")
-POSTGRES_DB = os.getenv("POSTGRES_DB")
-POSTGRES_HOST = os.getenv("POSTGRES_HOST", "localhost")
-
-# DATABASE_URL = f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:5432/{POSTGRES_DB}?sslmode=disable"
-DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/data_ingestion"
 
 # The engine is the main entry point for SQLAlchemy
-# Configure connection pooling for high concurrency (100 Celery workers)
+# Configure connection pooling for high concurrency (Celery workers)
 engine = create_engine(
-    DATABASE_URL,
-    pool_size=50,  # Number of connections to maintain in pool
-    max_overflow=100,  # Maximum overflow connections above pool_size
-    pool_timeout=30,  # Timeout in seconds before giving up on getting a connection
-    pool_recycle=3600,  # Recycle connections after 1 hour
+    settings.database_url,
+    pool_size=settings.db_pool_size,
+    max_overflow=settings.db_max_overflow,
+    pool_timeout=settings.db_pool_timeout,
+    pool_recycle=settings.db_pool_recycle,
     pool_pre_ping=True,  # Test connections before using them
-    echo_pool=False  # Set to True for debugging connection pool issues
+    echo_pool=settings.debug,  # Enable pool logging in debug mode
+    echo=settings.debug,  # Enable SQL logging in debug mode
 )
 
 # A session is the main handle for database conversations

@@ -1,0 +1,98 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# RAG KNOWLEDGE HUB - PRODUCTION BACKEND DOCKERFILE
+# ═══════════════════════════════════════════════════════════════════════════════
+# Multi-stage build for optimized production image
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# ─────────────────────────────────────────────────────────────────────────────────
+# STAGE 1: Builder - Install dependencies and build wheels
+# ─────────────────────────────────────────────────────────────────────────────────
+FROM python:3.11-slim AS builder
+
+WORKDIR /build
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements and build wheels
+COPY requirements.txt .
+
+# Build wheels for all dependencies (faster installation in final stage)
+RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
+
+
+# ─────────────────────────────────────────────────────────────────────────────────
+# STAGE 2: Production - Minimal runtime image
+# ─────────────────────────────────────────────────────────────────────────────────
+FROM python:3.11-slim AS production
+
+# Labels for container metadata
+LABEL maintainer="RAG Knowledge Hub Team"
+LABEL version="1.0.0"
+LABEL description="Production backend for RAG Knowledge Hub"
+
+# Set environment variables
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/code \
+    # Reduce memory usage for transformers
+    TRANSFORMERS_CACHE=/tmp/transformers_cache \
+    HF_HOME=/tmp/huggingface
+
+WORKDIR /code
+
+# Install runtime dependencies only
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    libmagic1 \
+    curl \
+    # For health checks
+    wget \
+    # For OpenCV
+    libgl1-mesa-glx \
+    libglib2.0-0 \
+    # For patool (archive extraction)
+    p7zip-full \
+    unrar-free \
+    && rm -rf /var/lib/apt/lists/* \
+    # Create non-root user for security
+    && useradd -m -u 1000 -s /bin/bash appuser \
+    # Create necessary directories
+    && mkdir -p /tmp/transformers_cache /tmp/huggingface /code/temp_files \
+    && chown -R appuser:appuser /tmp/transformers_cache /tmp/huggingface /code
+
+# Copy wheels from builder and install
+COPY --from=builder /wheels /wheels
+RUN pip install --no-cache-dir /wheels/* \
+    && rm -rf /wheels
+
+# Copy application code
+COPY --chown=appuser:appuser . .
+
+# Switch to non-root user
+USER appuser
+
+# Expose the application port
+EXPOSE 8000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+# Default command: Gunicorn with Uvicorn workers for production
+# - workers: Number of worker processes (2-4 x CPU cores)
+# - timeout: Request timeout in seconds
+# - keepalive: Keep-alive connections timeout
+CMD ["gunicorn", "main:app", \
+    "-k", "uvicorn.workers.UvicornWorker", \
+    "--bind", "0.0.0.0:8000", \
+    "--workers", "4", \
+    "--timeout", "120", \
+    "--keepalive", "5", \
+    "--access-logfile", "-", \
+    "--error-logfile", "-", \
+    "--capture-output"]

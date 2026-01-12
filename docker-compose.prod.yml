@@ -1,0 +1,299 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# RAG KNOWLEDGE HUB - PRODUCTION DOCKER COMPOSE
+# ═══════════════════════════════════════════════════════════════════════════════
+#
+# Production deployment configuration without Ollama (uses third-party LLM APIs)
+#
+# Usage:
+#   1. Create .env.secrets file from .env.secrets.example
+#   2. Update .env.config with your production values
+#   3. Run: docker compose -f docker-compose.prod.yml up -d
+#
+# ═══════════════════════════════════════════════════════════════════════════════
+
+services:
+  # ─────────────────────────────────────────────────────────────────────────────
+  # DATABASE - PostgreSQL 15
+  # ─────────────────────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15.1-alpine
+    container_name: rag_postgres
+    restart: always
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    env_file:
+      - .env.config
+      - .env.secrets
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    networks:
+      - app_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    # Production: Internal only (no port exposure)
+    # Uncomment for debugging: ports: ["5432:5432"]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # CACHE & MESSAGE BROKER - Redis 7
+  # ─────────────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7.2-alpine
+    container_name: rag_redis
+    restart: always
+    volumes:
+      - redis_data:/data
+    env_file:
+      - .env.secrets
+    command: >
+      redis-server
+      --save 60 1
+      --loglevel warning
+      --requirepass ${REDIS_PASSWORD}
+      --appendonly yes
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+    networks:
+      - app_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    # Production: Internal only
+    # Uncomment for debugging: ports: ["6379:6379"]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # OBJECT STORAGE - MinIO (S3-compatible)
+  # ─────────────────────────────────────────────────────────────────────────────
+  minio:
+    image: minio/minio:latest
+    container_name: rag_minio
+    restart: always
+    volumes:
+      - minio_data:/data
+    env_file:
+      - .env.secrets
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
+    command: server /data --console-address ":9001"
+    networks:
+      - app_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    # Production: Internal only
+    # Uncomment for console access: ports: ["9001:9001"]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # VECTOR DATABASE - Qdrant
+  # ─────────────────────────────────────────────────────────────────────────────
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: rag_qdrant
+    restart: always
+    volumes:
+      - qdrant_data:/qdrant/storage
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: 6334
+    networks:
+      - app_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    # Production: Internal only
+    # Uncomment for debugging: ports: ["6333:6333"]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # BACKEND API - FastAPI Application
+  # ─────────────────────────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    image: rag-backend:${APP_VERSION:-latest}
+    container_name: rag_backend
+    restart: always
+    env_file:
+      - .env.config
+      - .env.secrets
+    environment:
+      # Override hosts for Docker networking
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      MINIO_ENDPOINT: minio:9000
+      QDRANT_HOST: qdrant
+    networks:
+      - app_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    # Production: Internal only (accessed via nginx)
+    # Uncomment for debugging: ports: ["8000:8000"]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # CELERY WORKER - Background Task Processing
+  # ─────────────────────────────────────────────────────────────────────────────
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    image: rag-backend:${APP_VERSION:-latest}
+    container_name: rag_celery_worker
+    restart: always
+    command: >
+      celery -A celery_worker.celery worker
+      --loglevel=info
+      --concurrency=${CELERY_WORKERS:-4}
+    env_file:
+      - .env.config
+      - .env.secrets
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      MINIO_ENDPOINT: minio:9000
+      QDRANT_HOST: qdrant
+    networks:
+      - app_network
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # CELERY BEAT - Scheduled Task Scheduler
+  # ─────────────────────────────────────────────────────────────────────────────
+  celery_beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    image: rag-backend:${APP_VERSION:-latest}
+    container_name: rag_celery_beat
+    restart: always
+    command: celery -A celery_worker.celery beat --loglevel=info
+    env_file:
+      - .env.config
+      - .env.secrets
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      MINIO_ENDPOINT: minio:9000
+      QDRANT_HOST: qdrant
+    networks:
+      - app_network
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # FRONTEND - React Application
+  # ─────────────────────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        # API URL is baked into the build
+        REACT_APP_API_URL: ${BACKEND_URL:-http://localhost:8000}
+    image: rag-frontend:${APP_VERSION:-latest}
+    container_name: rag_frontend
+    restart: always
+    networks:
+      - app_network
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    # Production: Internal only (accessed via nginx)
+    # Uncomment for debugging: ports: ["3000:80"]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # REVERSE PROXY - Nginx
+  # ─────────────────────────────────────────────────────────────────────────────
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: rag_nginx
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      # SSL certificates (create these for HTTPS)
+      # - ./nginx/ssl:/etc/nginx/ssl:ro
+      # - ./nginx/certbot:/var/www/certbot:ro
+    networks:
+      - app_network
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+
+# ─────────────────────────────────────────────────────────────────────────────────
+# VOLUMES - Persistent Data Storage
+# ─────────────────────────────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  minio_data:
+    driver: local
+  qdrant_data:
+    driver: local
+
+
+# ─────────────────────────────────────────────────────────────────────────────────
+# NETWORKS
+# ─────────────────────────────────────────────────────────────────────────────────
+networks:
+  app_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16

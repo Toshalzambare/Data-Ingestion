@@ -1,3 +1,10 @@
+"""
+Celery Worker Configuration
+
+Background task processing for file ingestion, sync operations, and more.
+Uses centralized configuration from config.py
+"""
+
 from celery import Celery, group, chord
 import os
 from ingest import ingest_file, ingest_url, ingest_email, publish_progress, bulk_ingest_emails
@@ -12,8 +19,28 @@ from google_services import _get_credentials_for_user, watch_google_drive
 import time
 from progress_tracker import progress_tracker
 
+# Import centralized configuration
+from config import settings
 
-celery_app = Celery('tasks', broker='redis://localhost:6379/0', backend='redis://localhost:6379/0')
+# Initialize Celery with configuration from settings
+celery_app = Celery(
+    'tasks',
+    broker=settings.celery_broker_url,
+    backend=settings.celery_result_backend
+)
+
+# Celery configuration
+celery_app.conf.update(
+    task_serializer='json',
+    accept_content=['json'],
+    result_serializer='json',
+    timezone='UTC',
+    enable_utc=True,
+    task_track_started=True,
+    task_time_limit=3600,  # 1 hour max per task
+    worker_prefetch_multiplier=1,  # Prevent worker from grabbing too many tasks
+    task_acks_late=True,  # Acknowledge tasks after completion (for reliability)
+)
 
 
 

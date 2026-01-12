@@ -1,6 +1,8 @@
 """
 Health Check Endpoints for Production Monitoring
-Provides various health check endpoints for different monitoring needs
+
+Provides various health check endpoints for different monitoring needs.
+Uses centralized configuration from config.py
 """
 
 from fastapi import APIRouter, Depends, status
@@ -11,13 +13,22 @@ from database import SessionLocal
 import redis.asyncio as redis
 import psutil
 import time
-import os
 from datetime import datetime
 from typing import Dict, Any, List
 import asyncio
 from minio import Minio
 import qdrant_client
-from monitoring import metrics_collector
+
+# Import centralized configuration
+from config import settings
+
+# Try to import metrics_collector (may not be initialized in all environments)
+try:
+    from monitoring import metrics_collector
+    METRICS_AVAILABLE = True
+except ImportError:
+    METRICS_AVAILABLE = False
+    metrics_collector = None
 
 router = APIRouter(prefix="/health", tags=["health"])
 
@@ -65,8 +76,7 @@ async def check_database_health(db: Session) -> Dict[str, Any]:
 async def check_redis_health() -> Dict[str, Any]:
     """Check Redis connectivity and performance"""
     try:
-        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
-        redis_client = await redis.from_url(redis_url)
+        redis_client = await redis.from_url(settings.redis_url)
         
         start_time = time.time()
         await redis_client.ping()
@@ -95,10 +105,10 @@ async def check_minio_health() -> Dict[str, Any]:
     """Check MinIO object storage health"""
     try:
         minio_client = Minio(
-            os.getenv("MINIO_ENDPOINT", "localhost:9000"),
-            access_key=os.getenv("MINIO_ACCESS_KEY", "minioadmin"),
-            secret_key=os.getenv("MINIO_SECRET_KEY", "minioadmin"),
-            secure=False
+            settings.minio_endpoint,
+            access_key=settings.minio_access_key,
+            secret_key=settings.minio_secret_key,
+            secure=settings.minio_secure
         )
         
         # List buckets to test connectivity
@@ -122,10 +132,7 @@ async def check_minio_health() -> Dict[str, Any]:
 async def check_qdrant_health() -> Dict[str, Any]:
     """Check Qdrant vector database health"""
     try:
-        qdrant = qdrant_client.QdrantClient(
-            host=os.getenv("QDRANT_HOST", "localhost"),
-            port=int(os.getenv("QDRANT_PORT", 6333))
-        )
+        qdrant = qdrant_client.QdrantClient(url=settings.qdrant_url)
         
         start_time = time.time()
         collections = qdrant.get_collections()
@@ -185,8 +192,9 @@ async def health_check():
     return {
         "status": "healthy",
         "timestamp": datetime.utcnow().isoformat(),
-        "service": "data-ingestion-api",
-        "version": os.getenv("APP_VERSION", "1.0.0")
+        "service": settings.app_name,
+        "version": settings.app_version,
+        "environment": settings.environment
     }
 
 @router.get("/live", status_code=status.HTTP_200_OK)
@@ -276,13 +284,17 @@ async def detailed_health_check(db: Session = Depends(get_db)):
         overall_status = HealthStatus.HEALTHY
         status_code = status.HTTP_200_OK
     
+    uptime = 0
+    if METRICS_AVAILABLE and metrics_collector:
+        uptime = time.time() - metrics_collector.start_time
+
     return JSONResponse(
         status_code=status_code,
         content={
             "status": overall_status,
             "timestamp": datetime.utcnow().isoformat(),
-            "version": os.getenv("APP_VERSION", "1.0.0"),
-            "environment": os.getenv("ENVIRONMENT", "development"),
+            "version": settings.app_version,
+            "environment": settings.environment,
             "services": {
                 "database": db_health,
                 "redis": redis_health,
@@ -290,13 +302,19 @@ async def detailed_health_check(db: Session = Depends(get_db)):
                 "qdrant": qdrant_health
             },
             "system": system_health,
-            "uptime_seconds": time.time() - metrics_collector.start_time
+            "uptime_seconds": uptime
         }
     )
 
 @router.get("/metrics")
 async def metrics_endpoint():
     """Prometheus-compatible metrics endpoint"""
+    if not METRICS_AVAILABLE or not metrics_collector:
+        return JSONResponse(
+            content={"error": "Metrics collector not available"},
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+
     metrics = metrics_collector.get_metrics_summary()
     
     # Format metrics in Prometheus format
