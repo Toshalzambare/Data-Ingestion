@@ -102,7 +102,7 @@ def get_ollama_response(prompt: str, is_json: bool = False) -> str:
         print(f"!!!!!! ERROR occurred with Ollama: {e} !!!!!!")
         return f"Error: Could not get a response from Ollama."
     
-# def get_ai_response(prompt: str, is_json: bool = False) -> str:
+# def get_ollama_response(prompt: str, is_json: bool = False) -> str:
 #     """
 #     Unified LLM Interface.
 #     Checks for 'AI_API' in .env. If found, uses it as a cloud API key.

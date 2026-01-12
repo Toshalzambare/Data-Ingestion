@@ -2,36 +2,75 @@ import os
 from pathlib import Path
 import pathspec  # pip install pathspec
 
-def load_gitignore(project_dir):
-    """Load .gitignore patterns if available."""
+
+# ----------------------------
+# Hardcoded ignore patterns
+# ----------------------------
+DEFAULT_IGNORE_PATTERNS = [
+    "node_modules/",
+    "build/",
+    "dist/",
+    "__pycache__/",
+    ".venv/",
+    "venv/",
+    ".git/",
+    ".DS_Store",
+    "*.pyc",
+    "*.pyo",
+    "*.log",
+    "*.lock",
+]
+
+
+def load_ignore_spec(project_dir):
+    """
+    Load .gitignore + default ignore patterns.
+    """
+    patterns = list(DEFAULT_IGNORE_PATTERNS)
+
     gitignore_path = Path(project_dir) / ".gitignore"
     if gitignore_path.exists():
         with open(gitignore_path, "r", encoding="utf-8") as f:
-            return pathspec.PathSpec.from_lines("gitwildmatch", f)
-    return pathspec.PathSpec.from_lines("gitwildmatch", [])
+            patterns.extend(f.read().splitlines())
 
-def generate_tree(root_dir, prefix="", ignore_spec=None):
-    """Generate directory structure like the `tree` command."""
+    return pathspec.PathSpec.from_lines("gitwildmatch", patterns)
+
+
+def is_ignored(path, project_dir, ignore_spec):
+    """
+    Check if a path should be ignored (relative matching).
+    """
+    rel_path = os.path.relpath(path, project_dir)
+    return ignore_spec.match_file(rel_path)
+
+
+def generate_tree(root_dir, project_dir, prefix="", ignore_spec=None):
+    """
+    Generate directory structure like `tree`, respecting ignores.
+    """
     entries = sorted(os.listdir(root_dir))
     tree_str = ""
-    for idx, entry in enumerate(entries):
-        path = os.path.join(root_dir, entry)
-        rel_path = os.path.relpath(path, root_dir)
 
-        connector = "├── " if idx < len(entries) - 1 else "└── "
+    visible_entries = [
+        e for e in entries
+        if not is_ignored(os.path.join(root_dir, e), project_dir, ignore_spec)
+    ]
+
+    for idx, entry in enumerate(visible_entries):
+        path = os.path.join(root_dir, entry)
+        connector = "├── " if idx < len(visible_entries) - 1 else "└── "
         tree_str += f"{prefix}{connector}{entry}\n"
 
         if os.path.isdir(path):
-            # Skip traversing ignored directories
-            if ignore_spec and ignore_spec.match_file(path):
-                continue
-            extension = "│   " if idx < len(entries) - 1 else "    "
-            tree_str += generate_tree(path, prefix + extension, ignore_spec)
+            extension = "│   " if idx < len(visible_entries) - 1 else "    "
+            tree_str += generate_tree(
+                path, project_dir, prefix + extension, ignore_spec
+            )
+
     return tree_str
 
 
 def get_codeblock_language(filename: str) -> str:
-    """Guess language for code fences based on file extension."""
     ext = os.path.splitext(filename)[1].lower()
     mapping = {
         ".py": "python",
@@ -54,58 +93,55 @@ def get_codeblock_language(filename: str) -> str:
 
 
 def save_project_to_md(project_dir, output_file="project_dump.md"):
-    ignore_spec = load_gitignore(project_dir)
+    project_dir = os.path.abspath(project_dir)
+    ignore_spec = load_ignore_spec(project_dir)
 
     with open(output_file, "w", encoding="utf-8") as md:
-        # Header
         md.write("# Complete Project Structure and Content\n\n")
-        md.write("This document contains the complete structure and content of all project files.\n\n")
+        md.write("Auto-generated project dump (cleaned).\n\n")
 
-        # Project Tree
+        # Tree
         md.write("## Project Tree Structure\n\n")
-        tree_str = generate_tree(project_dir, ignore_spec=ignore_spec)
+        tree_str = generate_tree(project_dir, project_dir, ignore_spec=ignore_spec)
         md.write("```\n" + tree_str + "```\n\n")
 
-        # File Contents
+        # Files
         md.write("## File Contents\n\n")
 
         for root, dirs, files in os.walk(project_dir):
-            rel_root = os.path.relpath(root, project_dir)
-
-            # If directory is ignored, don't descend into it
-            if ignore_spec.match_file(root) and rel_root != ".":
-                continue
+            # Prune ignored directories
+            dirs[:] = [
+                d for d in dirs
+                if not is_ignored(os.path.join(root, d), project_dir, ignore_spec)
+            ]
 
             for file in sorted(files):
                 file_path = os.path.join(root, file)
-                rel_path = os.path.relpath(file_path, project_dir)
 
-                if file_path == os.path.abspath(output_file):
-                    continue  # skip output file itself
-
-                # Always print heading
-                md.write(f"### {rel_path}\n\n")
-
-                if ignore_spec.match_file(file_path):
-                    md.write("*(Ignored by .gitignore — contents not included)*\n\n")
-                    print(f"Skipping (ignored): {rel_path}")
+                if os.path.abspath(file_path) == os.path.abspath(output_file):
                     continue
 
-                # Print progress
+                if is_ignored(file_path, project_dir, ignore_spec):
+                    print(f"Skipping (ignored): {os.path.relpath(file_path, project_dir)}")
+                    continue
+
+                rel_path = os.path.relpath(file_path, project_dir)
                 print(f"Processing: {rel_path}")
 
+                md.write(f"### {rel_path}\n\n")
                 lang = get_codeblock_language(file)
                 md.write(f"```{lang}\n")
+
                 try:
                     with open(file_path, "r", encoding="utf-8") as f:
                         md.write(f.read())
                 except Exception as e:
                     md.write(f"[Could not read file: {e}]")
+
                 md.write("\n```\n\n")
 
     print(f"\n✅ Project exported to {output_file}")
 
 
 if __name__ == "__main__":
-    project_dir = "./"  # change to your project root
-    save_project_to_md(project_dir, "project_dump.md")
+    save_project_to_md("./", "project_dump.md")
