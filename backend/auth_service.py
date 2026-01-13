@@ -8,7 +8,6 @@ Handles all authentication-related operations including:
 - Password reset
 """
 
-import os
 import secrets
 import string
 from datetime import datetime, timedelta, timezone
@@ -21,28 +20,26 @@ import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
+from config import settings
 from models import User, EmailVerificationToken, PasswordResetToken
 from security import get_password_hash, verify_password
 from database import SessionLocal
-from dotenv import load_dotenv
 
-load_dotenv()
-
-# Configuration
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "your-secret-key-change-this")
-JWT_ALGORITHM = "HS256"
-JWT_EXPIRATION_HOURS = 24
+# Configuration from centralized settings
+JWT_SECRET_KEY = settings.jwt_secret_key
+JWT_ALGORITHM = settings.jwt_algorithm
+JWT_EXPIRATION_HOURS = settings.jwt_access_token_expire_minutes // 60
 EMAIL_VERIFICATION_EXPIRY_HOURS = 48
 PASSWORD_RESET_EXPIRY_HOURS = 1
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
+FRONTEND_URL = settings.frontend_url
+BACKEND_URL = settings.backend_url
 
-# Email configuration
-SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
-SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
-SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
-FROM_EMAIL = os.getenv("FROM_EMAIL", SMTP_USERNAME)
+# Email configuration from centralized settings
+SMTP_HOST = settings.smtp_host
+SMTP_PORT = settings.smtp_port
+SMTP_USERNAME = settings.smtp_username
+SMTP_PASSWORD = settings.smtp_password
+FROM_EMAIL = settings.from_email or SMTP_USERNAME
 
 
 # Pydantic models for request/response

@@ -8,12 +8,11 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload
-from dotenv import load_dotenv
 from models import User, IngestionRule, PendingUpdate
 
-
+from config import settings
 from database import SessionLocal
-from models import User,IngestionRule,SyncedFile,PendingUpdate
+from models import User, IngestionRule, SyncedFile, PendingUpdate
 from security import decrypt_token
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as rest
@@ -21,18 +20,20 @@ from minio import Minio
 from langchain.docstore.document import Document
 from sqlalchemy.orm import Session
 import uuid
-from sqlalchemy.orm import Session
 
-load_dotenv()
-
-# --- Client Initializations ---
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
-GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
-minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
-qdrant_client_instance = QdrantClient(url="http://localhost:6333")
-TEXT_COLLECTION_NAME = "sources_text"
-MEDIA_COLLECTION_NAME = "sources_media"
-sync_redis_client = sync_redis.from_url("redis://localhost:6379", encoding="utf-8", decode_responses=True)
+# --- Client Initializations using centralized config ---
+GOOGLE_CLIENT_ID = settings.google_client_id
+GOOGLE_CLIENT_SECRET = settings.google_client_secret
+minio_client = Minio(
+    settings.minio_endpoint,
+    access_key=settings.minio_access_key,
+    secret_key=settings.minio_secret_key,
+    secure=settings.minio_secure
+)
+qdrant_client_instance = QdrantClient(url=settings.qdrant_url)
+TEXT_COLLECTION_NAME = settings.text_collection_name
+MEDIA_COLLECTION_NAME = settings.media_collection_name
+sync_redis_client = sync_redis.from_url(settings.redis_url, encoding="utf-8", decode_responses=True)
 
 
 def _is_path_excluded(all_folders: dict, file_item: dict, rules: dict) -> bool:
@@ -557,12 +558,14 @@ def list_drive_files(user_email: str):
 def watch_google_drive(user_email: str):
     """
     Tells Google to send notifications for Drive changes to our public webhook.
+    Requires BACKEND_URL to be publicly accessible (production with proper domain).
     """
-    # Load the public URL from the environment
-    public_url = os.getenv("NGROK_URL") + "/google/notifications"
-    if not public_url or "YOUR_RANDOM_CHARS" in public_url:
-        print("--- WARNING: NGROK_URL not configured in .env, skipping watch setup. ---")
+    if not settings.backend_url or "localhost" in settings.backend_url:
+        print("--- INFO: Skipping Google Drive watch - BACKEND_URL is not publicly accessible. ---")
+        print("--- Real-time sync requires a public domain. Manual sync still works. ---")
         return
+
+    public_url = f"{settings.backend_url}/google/notifications"
 
     creds = _get_credentials_for_user(user_email)
     if not creds: return

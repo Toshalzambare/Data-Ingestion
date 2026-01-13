@@ -11,11 +11,12 @@ from fastapi import Request, Response, HTTPException, status
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 import redis.asyncio as redis
-import os
 from datetime import datetime, timedelta
 import asyncio
 from collections import defaultdict
 import logging
+
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -204,8 +205,7 @@ class RateLimiter:
     async def initialize(self):
         """Initialize Redis connection"""
         try:
-            redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
-            self.redis_client = await redis.from_url(redis_url)
+            self.redis_client = await redis.from_url(settings.redis_url)
             await self.redis_client.ping()
             logger.info("Rate limiter initialized with Redis")
         except Exception as e:

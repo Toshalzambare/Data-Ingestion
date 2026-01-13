@@ -1,335 +1,398 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# RAG KNOWLEDGE HUB - UNIFIED DOCKER COMPOSE
+# ═══════════════════════════════════════════════════════════════════════════════
+#
+# Usage:
+#   Development: docker-compose --profile dev up -d
+#   Production:  docker-compose --profile prod up -d
+#
+# First time setup:
+#   1. cp deploy/env/development.env .env   (or production.env for prod)
+#   2. docker-compose --profile dev up -d
+#   3. docker-compose exec backend-dev alembic upgrade head
+#
+# ═══════════════════════════════════════════════════════════════════════════════
+
 services:
+  # ═══════════════════════════════════════════════════════════════════════════
+  # INFRASTRUCTURE - DEVELOPMENT (with exposed ports for debugging)
+  # ═══════════════════════════════════════════════════════════════════════════
+
   postgres:
-    image: postgres:15.1-alpine
-    container_name: data_ingestion_postgres
+    profiles: ["dev"]
+    image: postgres:15-alpine
+    container_name: rag-postgres
     restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-data_ingestion}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    env_file: ./.env
     ports:
       - "5432:5432"
-    networks:
-      - app_network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-data_ingestion}"]
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - rag-network
 
   redis:
-    image: redis:latest
-    container_name: data_ingestion_redis
+    profiles: ["dev"]
+    image: redis:7-alpine
+    container_name: rag-redis
     restart: unless-stopped
+    command: redis-server --appendonly yes
     volumes:
       - redis_data:/data
-    env_file: ./.env
     ports:
       - "6379:6379"
-    command: redis-server --save 20 1 --loglevel warning 
-    networks:
-      - app_network
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "ping"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - rag-network
 
   minio:
+    profiles: ["dev"]
     image: minio/minio:latest
-    container_name: data_ingestion_minio
+    container_name: rag-minio
     restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
     volumes:
       - minio_data:/data
     ports:
       - "9000:9000"
       - "9001:9001"
-    env_file: ./.env
-    networks:
-      - app_network
-    command: server /data --console-address ":9001"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      - rag-network
 
   qdrant:
+    profiles: ["dev"]
     image: qdrant/qdrant:latest
-    container_name: data_ingestion_qdrant
+    container_name: rag-qdrant
     restart: unless-stopped
     volumes:
       - qdrant_data:/qdrant/storage
     ports:
       - "6333:6333"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:6333/readiness"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
     networks:
-      - app_network
+      - rag-network
 
-  backend:
+  # ═══════════════════════════════════════════════════════════════════════════
+  # INFRASTRUCTURE - PRODUCTION (no exposed ports, internal network only)
+  # ═══════════════════════════════════════════════════════════════════════════
+
+  postgres-prod:
+    profiles: ["prod"]
+    image: postgres:15-alpine
+    container_name: rag-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-data_ingestion}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-data_ingestion}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      rag-network:
+        aliases:
+          - postgres
+
+  redis-prod:
+    profiles: ["prod"]
+    image: redis:7-alpine
+    container_name: rag-redis
+    restart: unless-stopped
+    command: >
+      sh -c "if [ -n \"$$REDIS_PASSWORD\" ]; then
+        redis-server --requirepass $$REDIS_PASSWORD --appendonly yes;
+      else
+        redis-server --appendonly yes;
+      fi"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      rag-network:
+        aliases:
+          - redis
+
+  minio-prod:
+    profiles: ["prod"]
+    image: minio/minio:latest
+    container_name: rag-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      rag-network:
+        aliases:
+          - minio
+
+  qdrant-prod:
+    profiles: ["prod"]
+    image: qdrant/qdrant:latest
+    container_name: rag-qdrant
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:6333/readiness"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      rag-network:
+        aliases:
+          - qdrant
+
+  # ═══════════════════════════════════════════════════════════════════════════
+  # APPLICATION - DEVELOPMENT
+  # ═══════════════════════════════════════════════════════════════════════════
+
+  backend-dev:
+    profiles: ["dev"]
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: data_ingestion_backend
+    container_name: rag-backend-dev
     restart: unless-stopped
-    env_file: ./.env
+    env_file: .env
+    volumes:
+      - ./backend:/app
     ports:
       - "8000:8000"
-    volumes:
-      - ./backend:/code
-    networks:
-      - app_network
     depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
-      minio: { condition: service_healthy }
-      qdrant: { condition: service_started }
-      ollama: { condition: service_started }
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - rag-network
 
-  celery_worker:
+  celery-worker-dev:
+    profiles: ["dev"]
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: data_ingestion_celery_worker
+    container_name: rag-celery-worker-dev
     restart: unless-stopped
-    command: celery -A celery_worker.celery worker --loglevel=info
+    command: celery -A celery_worker worker --loglevel=info --concurrency=${CELERY_WORKERS:-2}
+    env_file: .env
     volumes:
-      - ./backend:/code
-    env_file: ./.env
-    networks:
-      - app_network
+      - ./backend:/app
     depends_on:
-      - backend
-      - redis
-      - postgres
-      - ollama
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - rag-network
 
-  celery_beat:
+  celery-beat-dev:
+    profiles: ["dev"]
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: data_ingestion_celery_beat
+    container_name: rag-celery-beat-dev
     restart: unless-stopped
-    command: celery -A celery_worker.celery beat --loglevel=info
+    command: celery -A celery_worker beat --loglevel=info
+    env_file: .env
     volumes:
-      - ./backend:/code
-    env_file: ./.env
-    networks:
-      - app_network
+      - ./backend:/app
     depends_on:
-      - backend
-      - redis
-      - postgres
+      - celery-worker-dev
+    networks:
+      - rag-network
 
-  frontend:
+  frontend-dev:
+    profiles: ["dev"]
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: data_ingestion_frontend
+    container_name: rag-frontend-dev
     restart: unless-stopped
-    ports:
-      - "3000:3000"
+    environment:
+      - REACT_APP_API_URL=${BACKEND_URL:-http://localhost:8000}
     volumes:
       - ./frontend:/app
       - /app/node_modules
-    networks:
-      - app_network
+    ports:
+      - "3000:3000"
     depends_on:
-      - backend
+      - backend-dev
+    networks:
+      - rag-network
+
+  # ═══════════════════════════════════════════════════════════════════════════
+  # APPLICATION - PRODUCTION
+  # ═══════════════════════════════════════════════════════════════════════════
+
+  backend-prod:
+    profiles: ["prod"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    container_name: rag-backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - WORKERS=${WORKERS:-4}
+    depends_on:
+      postgres-prod:
+        condition: service_healthy
+      redis-prod:
+        condition: service_healthy
+      minio-prod:
+        condition: service_healthy
+      qdrant-prod:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      rag-network:
+        aliases:
+          - backend
+
+  celery-worker-prod:
+    profiles: ["prod"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    container_name: rag-celery-worker
+    restart: unless-stopped
+    command: celery -A celery_worker worker --loglevel=warning --concurrency=${CELERY_WORKERS:-4}
+    env_file: .env
+    depends_on:
+      postgres-prod:
+        condition: service_healthy
+      redis-prod:
+        condition: service_healthy
+    networks:
+      - rag-network
+
+  celery-beat-prod:
+    profiles: ["prod"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    container_name: rag-celery-beat
+    restart: unless-stopped
+    command: celery -A celery_worker beat --loglevel=warning
+    env_file: .env
+    depends_on:
+      - celery-worker-prod
+    networks:
+      - rag-network
+
+  frontend-prod:
+    profiles: ["prod"]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        - REACT_APP_API_URL=${BACKEND_URL:-https://api.yourdomain.com}
+    container_name: rag-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend-prod
+    networks:
+      rag-network:
+        aliases:
+          - frontend
 
   nginx:
-    image: nginx:1.25.3-alpine
-    container_name: data_ingestion_nginx
+    profiles: ["prod"]
+    image: nginx:alpine
+    container_name: rag-nginx
     restart: unless-stopped
     ports:
       - "80:80"
+      - "443:443"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-    networks:
-      - app_network
+      - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+      - ./logs/nginx:/var/log/nginx
     depends_on:
-      - backend
-      - frontend
-
-  ollama:
-    image: ollama/ollama:latest
-    container_name: data_ingestion_ollama
-    volumes:
-      - ollama_data:/root/.ollama
-    ports:
-      - "11434:11434"
+      - backend-prod
+      - frontend-prod
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
     networks:
-      - app_network
-    restart: unless-stopped
+      - rag-network
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# VOLUMES & NETWORKS
+# ═══════════════════════════════════════════════════════════════════════════════
 
 volumes:
   postgres_data:
+    name: rag-postgres-data
   redis_data:
+    name: rag-redis-data
   minio_data:
+    name: rag-minio-data
   qdrant_data:
-  ollama_data:
+    name: rag-qdrant-data
 
 networks:
-  app_network:
+  rag-network:
+    name: rag-network
     driver: bridge
-
-# services:
-#   postgres:
-#     image: postgres:15.1-alpine
-#     container_name: data_ingestion_postgres
-#     restart: unless-stopped
-#     volumes:
-#       - postgres_data:/var/lib/postgresql/data
-#     env_file: ./.env
-#     ports:
-#       - "5432:5432"
-#     networks:
-#       - app_network
-#     healthcheck:
-#       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-#       interval: 10s
-#       timeout: 5s
-#       retries: 5
-
-#   redis:
-#     image: redis:7.2.4-alpine
-#     container_name: data_ingestion_redis
-#     restart: unless-stopped
-#     volumes:
-#       - redis_data:/data
-#     env_file: ./.env
-#     ports:
-#       - "6379:6379"
-#     command: redis-server --save 20 1 --loglevel warning --requirepass $$REDIS_PASSWORD
-#     networks:
-#       - app_network
-#     healthcheck:
-#       test: ["CMD", "redis-cli", "-a", "$$REDIS_PASSWORD", "ping"]
-#       interval: 10s
-#       timeout: 5s
-#       retries: 5
-
-#   minio:
-#     image: minio/minio:latest
-#     container_name: data_ingestion_minio
-#     restart: unless-stopped
-#     volumes:
-#       - minio_data:/data
-#     ports:
-#       - "9000:9000"
-#       - "9001:9001"
-#     env_file: ./.env
-#     networks:
-#       - app_network
-#     command: server /data --console-address ":9001"
-#     healthcheck:
-#       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-#       interval: 10s
-#       timeout: 5s
-#       retries: 5
-
-#   qdrant:
-#     image: qdrant/qdrant:latest
-#     container_name: data_ingestion_qdrant
-#     restart: unless-stopped
-#     volumes:
-#       - qdrant_data:/qdrant/storage
-#     ports:
-#       - "6333:6333"
-#     networks:
-#       - app_network
-
-#   backend:
-#     build:
-#       context: ./backend
-#       dockerfile: Dockerfile
-#     container_name: data_ingestion_backend
-#     restart: unless-stopped
-#     env_file: ./.env
-#     ports:
-#       - "8000:8000"
-#     volumes:
-#       - ./backend:/code
-#     networks:
-#       - app_network
-#     depends_on:
-#       postgres:
-#         condition: service_healthy
-#       redis:
-#         condition: service_healthy
-#       minio:
-#         condition: service_healthy
-#       qdrant:
-#         condition: service_started
-
-#   celery_worker:
-#     build:
-#       context: ./backend
-#       dockerfile: Dockerfile
-#     container_name: data_ingestion_celery_worker
-#     restart: unless-stopped
-#     command: celery -A celery_worker.celery worker --loglevel=info
-#     volumes:
-#       - ./backend:/code
-#     env_file: ./.env
-#     networks:
-#       - app_network
-#     depends_on:
-#       - backend
-#       - redis
-#       - postgres
-
-#   celery_beat:
-#     build:
-#       context: ./backend
-#       dockerfile: Dockerfile
-#     container_name: data_ingestion_celery_beat
-#     restart: unless-stopped
-#     command: celery -A celery_worker.celery beat --loglevel=info
-#     volumes:
-#       - ./backend:/code
-#     env_file: ./.env
-#     networks:
-#       - app_network
-#     depends_on:
-#       - backend
-#       - redis
-#       - postgres
-
-#   frontend:
-#     build:
-#       context: ./frontend
-#       dockerfile: Dockerfile
-#     container_name: data_ingestion_frontend
-#     restart: unless-stopped
-#     ports:
-#       - "3000:3000"
-#     volumes:
-#       - ./frontend:/app
-#       - /app/node_modules
-#     networks:
-#       - app_network
-#     depends_on:
-#       - backend
-
-#   nginx:
-#     image: nginx:1.25.3-alpine
-#     container_name: data_ingestion_nginx
-#     restart: unless-stopped
-#     ports:
-#       - "80:80"
-#     volumes:
-#       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-#     networks:
-#       - app_network
-#     depends_on:
-#       - backend
-#       - frontend
-
-# volumes:
-#   postgres_data:
-#   redis_data:
-#   minio_data:
-#   qdrant_data:
-
-# networks:
-#   app_network:
-#     driver: bridge

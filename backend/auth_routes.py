@@ -8,8 +8,8 @@ from fastapi.responses import RedirectResponse, JSONResponse
 from sqlalchemy.orm import Session
 from typing import List, Optional
 import json
-import os
 
+from config import settings
 from database import get_db
 from auth_service import (
     AuthService, UserCreate, UserLogin, PasswordReset, 
@@ -52,7 +52,7 @@ async def login(
     token = AuthService.create_jwt_token(user.id, user.email)
     
     # Set cookie (secure flag only in production)
-    is_production = os.getenv("ENVIRONMENT", "development") == "production"
+    is_production = settings.is_production
     response.set_cookie(
         key="session_token",
         value=token,
@@ -135,8 +135,8 @@ async def google_login():
     # For authentication, we only need basic profile info, not Drive/Gmail access
     from google_auth_oauthlib.flow import Flow
     
-    GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
-    GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
+    GOOGLE_CLIENT_ID = settings.google_client_id
+    GOOGLE_CLIENT_SECRET = settings.google_client_secret
     REDIRECT_URI = "http://localhost:8000/auth/google/callback"
     
     # Authentication-only scopes
@@ -181,8 +181,8 @@ async def google_callback(
         from google_auth_oauthlib.flow import Flow
         import requests
         
-        GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
-        GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
+        GOOGLE_CLIENT_ID = settings.google_client_id
+        GOOGLE_CLIENT_SECRET = settings.google_client_secret
         REDIRECT_URI = "http://localhost:8000/auth/google/callback"
         
         AUTH_SCOPES = [
@@ -276,9 +276,9 @@ async def google_callback(
         token = AuthService.create_jwt_token(user.id, user.email)
         
         # Set cookie and redirect to frontend
-        FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+        FRONTEND_URL = settings.frontend_url
         response = RedirectResponse(url=f"{FRONTEND_URL}/")
-        is_production = os.getenv("ENVIRONMENT", "development") == "production"
+        is_production = settings.is_production
         response.set_cookie(
             key="session_token",
             value=token,
@@ -292,7 +292,7 @@ async def google_callback(
         
     except Exception as e:
         print(f"Google auth error: {e}")
-        FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+        FRONTEND_URL = settings.frontend_url
         return RedirectResponse(url=f"{FRONTEND_URL}/login?error=auth_failed")
 
 
@@ -311,7 +311,7 @@ async def verify_email(
     """Verify email address with token"""
     import os
     user = AuthService.verify_email(db, token)
-    frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+    frontend_url = settings.frontend_url
     return RedirectResponse(url=f"{frontend_url}/login?verified=true")
 
 
@@ -551,14 +551,14 @@ async def connector_callback(
         
         # Redirect back to frontend
         import os
-        frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+        frontend_url = settings.frontend_url
         return_url = state_data.get('return_url', f"{frontend_url}/profile/connectors")
         return RedirectResponse(url=f"{return_url}?connected={service_name}")
         
     except Exception as e:
         print(f"Connector callback error: {e}")
         import os
-        frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+        frontend_url = settings.frontend_url
         return RedirectResponse(
             url=f"{frontend_url}/profile/connectors?error=connection_failed"
         )
@@ -586,14 +586,14 @@ async def microsoft_callback(
         
         # Redirect back to frontend
         import os
-        frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+        frontend_url = settings.frontend_url
         return_url = state_data.get('return_url', f"{frontend_url}/profile/connectors")
         return RedirectResponse(url=f"{return_url}?connected=onedrive")
         
     except Exception as e:
         print(f"Microsoft callback error: {e}")
         import os
-        frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+        frontend_url = settings.frontend_url
         return RedirectResponse(
             url=f"{frontend_url}/profile/connectors?error=connection_failed"
         )

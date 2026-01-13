@@ -1,6 +1,5 @@
 # In backend/gmail_services.py
 
-import os
 import base64
 import email
 from email.header import decode_header
@@ -15,14 +14,20 @@ from qdrant_client.http import models as rest
 from minio import Minio
 from minio.deleteobjects import DeleteObject
 
+from config import settings
 from database import SessionLocal
 from models import User, Connector
 from security import decrypt_token
 
-# --- CLIENTS & CONSTANTS ---
-minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
-TEXT_COLLECTION_NAME = "sources_text"
-MEDIA_COLLECTION_NAME = "sources_media"
+# --- CLIENTS & CONSTANTS using centralized config ---
+minio_client = Minio(
+    settings.minio_endpoint,
+    access_key=settings.minio_access_key,
+    secret_key=settings.minio_secret_key,
+    secure=settings.minio_secure
+)
+TEXT_COLLECTION_NAME = settings.text_collection_name
+MEDIA_COLLECTION_NAME = settings.media_collection_name
 
 
 def _get_gmail_credentials(user_email: str) -> Credentials | None:
@@ -58,8 +63,8 @@ def _get_gmail_credentials(user_email: str) -> Credentials | None:
             token=None,  # Will be refreshed automatically
             refresh_token=refresh_token,
             token_uri="https://oauth2.googleapis.com/token",
-            client_id=os.getenv("GOOGLE_CLIENT_ID"),
-            client_secret=os.getenv("GOOGLE_CLIENT_SECRET"),
+            client_id=settings.google_client_id,
+            client_secret=settings.google_client_secret,
             scopes=['https://www.googleapis.com/auth/gmail.readonly']
         )
         

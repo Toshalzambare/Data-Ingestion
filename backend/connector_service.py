@@ -4,7 +4,6 @@ Manages OAuth connections to external services (Google Drive, Gmail, OneDrive, e
 Each connector stores tokens separately from user authentication
 """
 
-import os
 import json
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Optional
@@ -14,19 +13,16 @@ from google_auth_oauthlib.flow import Flow
 import requests
 from pydantic import BaseModel
 
+from config import settings
 from models import User, Connector
 from security import encrypt_token, decrypt_token
 from database import SessionLocal
-from dotenv import load_dotenv
 
-load_dotenv()
-
-# Configuration
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
-GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
-# Use a different env variable for connectors to avoid conflict with auth redirect URI
-CONNECTOR_REDIRECT_URI = os.getenv("CONNECTOR_REDIRECT_URI", "http://localhost:8000/auth/connectors/callback")
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+# Configuration from centralized settings
+GOOGLE_CLIENT_ID = settings.google_client_id
+GOOGLE_CLIENT_SECRET = settings.google_client_secret
+CONNECTOR_REDIRECT_URI = settings.google_connector_redirect_uri
+FRONTEND_URL = settings.frontend_url
 
 # Service-specific OAuth scopes
 GOOGLE_DRIVE_SCOPES = [
@@ -62,11 +58,11 @@ GOOGLE_CLIENT_CONFIG = {
     }
 }
 
-# Microsoft configuration
-MICROSOFT_CLIENT_ID = os.getenv("MICROSOFT_CLIENT_ID", "")
-MICROSOFT_CLIENT_SECRET = os.getenv("MICROSOFT_CLIENT_SECRET", "")
-MICROSOFT_TENANT_ID = os.getenv("MICROSOFT_TENANT_ID", "common")
-MICROSOFT_REDIRECT_URI = os.getenv("MICROSOFT_REDIRECT_URI", "http://localhost:8000/auth/microsoft/callback")
+# Microsoft configuration from centralized settings
+MICROSOFT_CLIENT_ID = settings.microsoft_client_id
+MICROSOFT_CLIENT_SECRET = settings.microsoft_client_secret
+MICROSOFT_TENANT_ID = settings.microsoft_tenant_id
+MICROSOFT_REDIRECT_URI = settings.microsoft_redirect_uri
 
 
 # Pydantic models

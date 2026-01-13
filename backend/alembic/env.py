@@ -1,32 +1,18 @@
-import os
 from logging.config import fileConfig
 from sqlalchemy import engine_from_config, pool
 from alembic import context
-from dotenv import load_dotenv
 
 # Import your models Base
 from models import Base
 
-# --- HIGH-LEVEL ADDITION: Load environment variables ---
-# This ensures Alembic can see the POSTGRES_PASSWORD from your .env file
-load_dotenv()
+# Import centralized configuration
+from config import settings
 
 # this is the Alembic Config object
 config = context.config
 
-# --- BUG-FIX: Construct the Database URL dynamically ---
-def get_url():
-    user = os.getenv("POSTGRES_USER", "postgres")
-    password = os.getenv("POSTGRES_PASSWORD", "postgres")
-    # Professional Tip: Use 127.0.0.1 instead of localhost to avoid IPv6 (::1) auth issues
-    host = os.getenv("POSTGRES_HOST", "127.0.0.1")
-    port = os.getenv("POSTGRES_PORT", "5432")
-    db = os.getenv("POSTGRES_DB", "data_ingestion")
-    
-    return f"postgresql://{user}:{password}@{host}:{port}/{db}"
-
-# Overwrite the 'sqlalchemy.url' in alembic.ini with our dynamic URL
-config.set_main_option("sqlalchemy.url", get_url())
+# Use database URL from centralized config
+config.set_main_option("sqlalchemy.url", settings.database_url)
 
 # Interpret the config file for Python logging.
 if config.config_file_name is not None:

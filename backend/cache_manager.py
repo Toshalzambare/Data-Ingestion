@@ -9,10 +9,11 @@ import hashlib
 from typing import Any, Optional, Union, Callable, Dict, List
 from datetime import datetime, timedelta
 import redis.asyncio as redis
-import os
 import asyncio
 from functools import wraps
 import logging
+
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +42,8 @@ class CacheManager:
     async def initialize(self):
         """Initialize Redis connection"""
         try:
-            redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
             self.redis_client = await redis.from_url(
-                redis_url,
+                settings.redis_url,
                 encoding="utf-8",
                 decode_responses=False  # We'll handle encoding/decoding
             )

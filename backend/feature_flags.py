@@ -4,7 +4,6 @@ Provides dynamic feature control without code deployment
 """
 
 import json
-import os
 import random
 import hashlib
 from typing import Dict, Any, Optional, List, Union
@@ -13,6 +12,8 @@ from enum import Enum
 import redis.asyncio as redis
 from fastapi import Request
 import logging
+
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -143,8 +144,7 @@ class FeatureFlagManager:
     async def initialize(self):
         """Initialize Redis connection and load flags"""
         try:
-            redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
-            self.redis_client = await redis.from_url(redis_url)
+            self.redis_client = await redis.from_url(settings.redis_url)
             await self.redis_client.ping()
             
             # Load default flags to Redis if not present

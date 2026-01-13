@@ -604,7 +604,7 @@ def on_startup():
     import logging
     logger = logging.getLogger(__name__)
     logger.info("Application started successfully")
-    logger.info(f"Environment: {os.getenv('ENVIRONMENT', 'development')}")
+    logger.info(f"Environment: {settings.environment}")
     logger.info(f"Database pool size: 50, max overflow: 100")
 
 # @app.on_event("shutdown")
@@ -707,8 +707,7 @@ def auth_google_callback(code: str, db: Session = Depends(get_db)):
     session_jwt = jwt.encode(jwt_payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
     
     # Create the redirect response and set the cookie
-    frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
-    redirect_response = RedirectResponse(url=frontend_url)
+    redirect_response = RedirectResponse(url=settings.frontend_url)
     redirect_response.set_cookie(
         key="session_token", 
         value=session_jwt,
@@ -2870,9 +2869,8 @@ def create_share_link(
         allowed_emails=request.allowed_emails
     )
     
-    # Build share URL - point to frontend for React app, backend will handle direct access
-    base_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
-    share_url = f"{base_url}/shared/{share_link.share_token}"
+    # Build share URL - point to frontend for React app
+    share_url = f"{settings.frontend_url}/shared/{share_link.share_token}"
     
     return {
         "id": share_link.id,
@@ -3370,13 +3368,11 @@ def list_chat_share_links(
     share_links = query.order_by(ShareLink.created_at.desc()).all()
     
     # Format response
-    base_url = os.getenv("FRONTEND_URL", "http://localhost:3002")
-    
     return {
         "share_links": [
             {
                 "id": link.id,
-                "share_url": f"http://localhost:3000/shared/{link.share_token}",
+                "share_url": f"{settings.frontend_url}/shared/{link.share_token}",
                 "title": link.title,
                 "description": link.description,
                 "is_active": link.is_active,
@@ -4206,10 +4202,10 @@ async def download_file(
     
     # Get MinIO client
     minio_client = Minio(
-        os.getenv("MINIO_ENDPOINT", "localhost:9000"),
-        access_key=os.getenv("MINIO_ACCESS_KEY", "minioadmin"),
-        secret_key=os.getenv("MINIO_SECRET_KEY", "minioadmin"),
-        secure=False
+        settings.minio_endpoint,
+        access_key=settings.minio_access_key,
+        secret_key=settings.minio_secret_key,
+        secure=settings.minio_secure
     )
     
     try:
@@ -4543,9 +4539,8 @@ def share_chat_session_v2(
     )
     
     # Build share URL
-    # Build share URL - point to frontend for React app, backend will handle direct access
-    base_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
-    share_url = f"{base_url}/shared/{share_link.share_token}"
+    # Build share URL - point to frontend for React app
+    share_url = f"{settings.frontend_url}/shared/{share_link.share_token}"
     
     return {
         "id": share_link.id,

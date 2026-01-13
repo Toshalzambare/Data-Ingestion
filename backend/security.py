@@ -1,15 +1,13 @@
-import os
 import warnings
 from cryptography.fernet import Fernet
-from dotenv import load_dotenv
 from passlib.context import CryptContext
 
-load_dotenv()
+from config import settings
 
-# Load the encryption key from the environment
-ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY")
+# Load the encryption key from centralized config
+ENCRYPTION_KEY = settings.encryption_key
 if not ENCRYPTION_KEY:
-    raise ValueError("No ENCRYPTION_KEY set for Flask application")
+    raise ValueError("No ENCRYPTION_KEY set in configuration")
 
 fernet = Fernet(ENCRYPTION_KEY.encode())
 
