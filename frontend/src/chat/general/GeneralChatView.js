@@ -5,6 +5,7 @@ import FilePreviewModal from '../shared/FilePreviewModal';
 import FilePreviewWindow from '../shared/FilePreviewWindow';
 import ChatExportMenu from '../shared/ChatExportMenu';
 import { useChatState } from '../hooks/useChatState';
+import { API_BASE_URL } from '../../config/api';
 import './GeneralChatView.css';
 
 const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
@@ -26,6 +27,7 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
 
   const [inputValue, setInputValue] = useState('');
   const [selectedCitations, setSelectedCitations] = useState([]);
+  // eslint-disable-next-line no-unused-vars
   const [allCitations, setAllCitations] = useState([]); // Store ALL citations from the session
   const [previewFile, setPreviewFile] = useState(null);
   const [windowPreviewFile, setWindowPreviewFile] = useState(null);
@@ -192,17 +194,20 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
   };
 
   // Handle citation click from inline text
+  // eslint-disable-next-line no-unused-vars
   const handleInlineCitationClick = useCallback((messageId, citationNumber) => {
     const message = messages.find(m => m.id === messageId);
     if (!message || !message.citations) return;
-    
+
     const citation = message.citations.find(c => c.id === citationNumber);
     if (citation) {
       handleCitationClick(citation);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages]);
 
   // Toggle citation expansion
+  // eslint-disable-next-line no-unused-vars
   const toggleCitationExpansion = (citationKey) => {
     const newExpanded = new Set(expandedCitations);
     if (newExpanded.has(citationKey)) {
@@ -274,7 +279,7 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
   const handleRemoveCitation = useCallback(async (citationId, fileName) => {
     // Call backend to delete citation
     try {
-      const response = await fetch(`http://localhost:8000/api/v2/chat/citations/${citationId}`, {
+      const response = await fetch(`${API_BASE_URL}/api/v2/chat/citations/${citationId}`, {
         method: 'DELETE',
         credentials: 'include'
       });
@@ -312,7 +317,7 @@ const GeneralChatView = ({ setIsLoading: setParentLoading }) => {
     if (currentSession?.id) {
       try {
         const response = await fetch(
-          `http://localhost:8000/api/v2/chat/citations/file/${currentSession.id}/${encodeURIComponent(fileName)}`,
+          `${API_BASE_URL}/api/v2/chat/citations/file/${currentSession.id}/${encodeURIComponent(fileName)}`,
           {
             method: 'DELETE',
             credentials: 'include'

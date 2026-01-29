@@ -6,6 +6,7 @@ import FocusCitationPanel from './FocusCitationPanel';
 import FilePreviewModal from '../shared/FilePreviewModal';
 import FilePreviewWindow from '../shared/FilePreviewWindow';
 import { useChatState } from '../hooks/useChatState';
+import { API_BASE_URL } from '../../config/api';
 import './ResearchChatView.css';
 
 const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
@@ -40,7 +41,8 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
   const [searchResults, setSearchResults] = useState([]);
   const [searchResultsHistory, setSearchResultsHistory] = useState({}); // Store search results per session
   const [focusCitationsMap, setFocusCitationsMap] = useState({});
-  const [allCitationsMap, setAllCitationsMap] = useState({}); // Store ALL citations per focus session
+  // eslint-disable-next-line no-unused-vars
+  const [_allCitationsMap, setAllCitationsMap] = useState({}); // Store ALL citations per focus session
   const [previewFile, setPreviewFile] = useState(null);
   const [windowPreviewFile, setWindowPreviewFile] = useState(null);
   const [previewWindows, setPreviewWindows] = useState(new Map()); // Track open preview windows
@@ -88,7 +90,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
   // Save search results to backend
   const saveSearchResults = async (sessionId, results) => {
     try {
-      const API_BASE_URL = 'http://localhost:8000';
+      const API_BASE_URL = process.env.REACT_APP_API_URL || '';
       const response = await fetch(
         `${API_BASE_URL}/api/v2/chat/sessions/${sessionId}/search-results`,
         {
@@ -525,7 +527,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
     if (activeFocusSession) {
       // Call backend to delete citation
       try {
-        const response = await fetch(`http://localhost:8000/api/v2/chat/citations/${citationId}`, {
+        const response = await fetch(`${API_BASE_URL}/api/v2/chat/citations/${citationId}`, {
           method: 'DELETE',
           credentials: 'include'
         });
@@ -570,7 +572,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
       // Call backend to delete all citations from this file
       try {
         const response = await fetch(
-          `http://localhost:8000/api/v2/chat/citations/file/${currentSession.id}/${encodeURIComponent(fileName)}`,
+          `${API_BASE_URL}/api/v2/chat/citations/file/${currentSession.id}/${encodeURIComponent(fileName)}`,
           {
             method: 'DELETE',
             credentials: 'include'
@@ -650,7 +652,7 @@ const ResearchChatView = ({ setIsLoading: setParentLoading }) => {
   // Handle file open/download - Use backend endpoint for proper content types
   const handleOpenFile = async (file) => {
     try {
-      const API_BASE_URL = 'http://localhost:8000';
+      const API_BASE_URL = process.env.REACT_APP_API_URL || '';
       
       // Construct file URL using backend download endpoint
       const fileName = file.file_name || file.name || file.file_id || '';

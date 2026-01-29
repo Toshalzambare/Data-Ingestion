@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
+import { API_BASE_URL } from './config/api';
 import './ShareViewer.css';
 
 const ShareViewer = () => {
@@ -21,6 +22,7 @@ const ShareViewer = () => {
     if (shareToken) {
       fetchSharedChat();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shareToken]);
 
   const fetchSharedChat = async (passwordAttempt = null) => {
@@ -28,7 +30,7 @@ const ShareViewer = () => {
     setError(null);
     
     try {
-      const url = new URL(`http://localhost:8000/shared/${shareToken}`);
+      const url = new URL(`${API_BASE_URL}/shared/${shareToken}`);
       if (passwordAttempt) {
         url.searchParams.append('password', passwordAttempt);
       }
@@ -84,7 +86,7 @@ const ShareViewer = () => {
     setSubmittingComment(true);
     
     try {
-      const response = await fetch(`http://localhost:8000/shared/${shareToken}/comments`, {
+      const response = await fetch(`${API_BASE_URL}/shared/${shareToken}/comments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newComment)

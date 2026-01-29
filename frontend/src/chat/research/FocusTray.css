@@ -1,9 +1,9 @@
-/* Focus Tray - Dark Theme */
+/* Focus Tray - Clean Professional Light Theme */
 .focus-tray {
-  background: linear-gradient(135deg, rgba(255, 152, 0, 0.1) 0%, rgba(255, 152, 0, 0.05) 100%);
-  border-bottom: 2px solid #ff9800;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, rgba(245, 158, 11, 0.04) 100%);
+  border-bottom: 2px solid #f59e0b;
   padding: 12px 16px;
-  box-shadow: 0 2px 8px rgba(255, 152, 0, 0.1);
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.08);
   backdrop-filter: blur(10px);
 }
 
@@ -20,18 +20,18 @@
   gap: 8px;
   font-size: 14px;
   font-weight: 600;
-  color: #ff9800;
+  color: #d97706;
 }
 
 .tray-title svg {
   width: 18px;
   height: 18px;
-  stroke: #ff9800;
+  stroke: #d97706;
 }
 
 .start-focus-btn {
   padding: 6px 16px;
-  background: linear-gradient(135deg, #ff9800, #ff6f00);
+  background: linear-gradient(135deg, #f59e0b, #d97706);
   border: none;
   border-radius: 6px;
   color: white;
@@ -39,18 +39,18 @@
   font-weight: 500;
   cursor: pointer;
   transition: all 0.2s ease;
-  box-shadow: 0 2px 4px rgba(255, 152, 0, 0.2);
+  box-shadow: 0 2px 4px rgba(245, 158, 11, 0.2);
 }
 
 .start-focus-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #ff6f00, #ff9800);
+  background: linear-gradient(135deg, #d97706, #f59e0b);
   transform: translateY(-1px);
-  box-shadow: 0 4px 8px rgba(255, 152, 0, 0.3);
+  box-shadow: 0 4px 8px rgba(245, 158, 11, 0.3);
 }
 
 .start-focus-btn:disabled {
-  background: #30363d;
-  color: #8b949e;
+  background: #e2e8f0;
+  color: #94a3b8;
   cursor: not-allowed;
   opacity: 0.7;
   box-shadow: none;
@@ -71,43 +71,44 @@
 }
 
 .pinned-files-list::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.1);
+  background: rgba(0, 0, 0, 0.05);
   border-radius: 3px;
 }
 
 .pinned-files-list::-webkit-scrollbar-thumb {
-  background: rgba(255, 152, 0, 0.3);
+  background: rgba(245, 158, 11, 0.3);
   border-radius: 3px;
 }
 
 .pinned-files-list::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 152, 0, 0.5);
+  background: rgba(245, 158, 11, 0.5);
 }
 
 .no-pins {
-  color: #8b949e;
+  color: #64748b;
   font-size: 13px;
   font-style: italic;
   padding: 8px;
   text-align: center;
   width: 100%;
-  background: rgba(0, 0, 0, 0.2);
+  background: rgba(0, 0, 0, 0.03);
   border-radius: 6px;
-  border: 1px dashed #30363d;
+  border: 1px dashed #e2e8f0;
 }
 
 .pinned-file {
   display: flex;
   align-items: center;
   gap: 6px;
-  background: #161b22;
+  background: #ffffff;
   padding: 4px 8px;
   border-radius: 20px;
-  border: 1px solid #ff9800;
+  border: 1px solid #f59e0b;
   font-size: 12px;
   max-width: 200px;
   transition: all 0.2s ease;
   animation: pillSlideIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 @keyframes pillSlideIn {
@@ -125,14 +126,14 @@
 }
 
 .pinned-file:hover {
-  background: #1c2128;
-  border-color: #ffa726;
+  background: #fffbeb;
+  border-color: #d97706;
   transform: translateY(-1px);
-  box-shadow: 0 2px 4px rgba(255, 152, 0, 0.2);
+  box-shadow: 0 2px 4px rgba(245, 158, 11, 0.2);
 }
 
 .file-number {
-  background: #ff9800;
+  background: #f59e0b;
   color: white;
   width: 18px;
   height: 18px;
@@ -150,7 +151,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #c9d1d9;
+  color: #334155;
   font-weight: 500;
 }
 
@@ -159,7 +160,7 @@
   height: 18px;
   background: none;
   border: none;
-  color: #8b949e;
+  color: #94a3b8;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -170,7 +171,7 @@
 }
 
 .unpin-btn:hover {
-  color: #ff7b72;
+  color: #ef4444;
   transform: scale(1.2) rotate(90deg);
 }
 
@@ -184,17 +185,17 @@
   .focus-tray {
     padding: 10px 12px;
   }
-  
+
   .focus-tray-header {
     flex-direction: column;
     gap: 8px;
     align-items: stretch;
   }
-  
+
   .start-focus-btn {
     width: 100%;
   }
-  
+
   .pinned-files-list {
     max-height: 60px;
   }

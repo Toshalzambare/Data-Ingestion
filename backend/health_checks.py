@@ -133,22 +133,61 @@ async def check_qdrant_health() -> Dict[str, Any]:
     """Check Qdrant vector database health"""
     try:
         qdrant = qdrant_client.QdrantClient(url=settings.qdrant_url)
-        
+
         start_time = time.time()
         collections = qdrant.get_collections()
         response_time = time.time() - start_time
-        
+
+        collection_names = [c.name for c in collections.collections]
+
         return {
             "status": HealthStatus.HEALTHY,
             "response_time_ms": response_time * 1000,
             "collection_count": len(collections.collections),
+            "collections": collection_names,
             "details": "Qdrant is accessible"
         }
     except Exception as e:
         return {
-            "status": HealthStatus.DEGRADED,
+            "status": HealthStatus.UNHEALTHY,
             "error": str(e),
-            "details": "Qdrant connection issues - search may be affected"
+            "details": "Qdrant connection failed - search will not work"
+        }
+
+async def check_llm_health() -> Dict[str, Any]:
+    """Check LLM provider health by making a test query"""
+    try:
+        from llm_services import get_llm_response, get_provider
+
+        provider = get_provider()
+        provider_name = settings.llm_provider
+
+        start_time = time.time()
+        # Make a minimal test query
+        response = get_llm_response("Reply with 'OK' only.", is_json=False)
+        response_time = time.time() - start_time
+
+        if "Error" in response or not response:
+            return {
+                "status": HealthStatus.UNHEALTHY,
+                "provider": provider_name,
+                "error": response,
+                "details": "LLM responded with error"
+            }
+
+        return {
+            "status": HealthStatus.HEALTHY,
+            "provider": provider_name,
+            "model": settings.get_llm_model(),
+            "response_time_ms": response_time * 1000,
+            "details": "LLM is responding correctly"
+        }
+    except Exception as e:
+        return {
+            "status": HealthStatus.UNHEALTHY,
+            "provider": settings.llm_provider,
+            "error": str(e),
+            "details": "LLM health check failed - chat will not work"
         }
 
 def get_system_health() -> Dict[str, Any]:
@@ -244,9 +283,10 @@ async def detailed_health_check(db: Session = Depends(get_db)):
         check_redis_health(),
         check_minio_health(),
         check_qdrant_health(),
+        check_llm_health(),
         return_exceptions=True
     )
-    
+
     # Process results
     db_health = results[0] if not isinstance(results[0], Exception) else {
         "status": HealthStatus.UNHEALTHY,
@@ -264,16 +304,22 @@ async def detailed_health_check(db: Session = Depends(get_db)):
         "status": HealthStatus.UNHEALTHY,
         "error": str(results[3])
     }
-    
+    llm_health = results[4] if not isinstance(results[4], Exception) else {
+        "status": HealthStatus.UNHEALTHY,
+        "error": str(results[4])
+    }
+
     system_health = get_system_health()
-    
-    # Determine overall health status
+
+    # Determine overall health status - include qdrant and llm as critical
     all_statuses = [
         db_health["status"],
         redis_health["status"],
+        qdrant_health["status"],
+        llm_health["status"],
         system_health["status"]
     ]
-    
+
     if HealthStatus.UNHEALTHY in all_statuses:
         overall_status = HealthStatus.UNHEALTHY
         status_code = status.HTTP_503_SERVICE_UNAVAILABLE
@@ -283,7 +329,7 @@ async def detailed_health_check(db: Session = Depends(get_db)):
     else:
         overall_status = HealthStatus.HEALTHY
         status_code = status.HTTP_200_OK
-    
+
     uptime = 0
     if METRICS_AVAILABLE and metrics_collector:
         uptime = time.time() - metrics_collector.start_time
@@ -299,7 +345,8 @@ async def detailed_health_check(db: Session = Depends(get_db)):
                 "database": db_health,
                 "redis": redis_health,
                 "minio": minio_health,
-                "qdrant": qdrant_health
+                "qdrant": qdrant_health,
+                "llm": llm_health
             },
             "system": system_health,
             "uptime_seconds": uptime

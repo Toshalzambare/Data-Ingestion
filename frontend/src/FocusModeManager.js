@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from './config/api';
 import './FocusModeManager.css';
 
 const FocusModeManager = ({ 
@@ -12,6 +13,7 @@ const FocusModeManager = ({
   chatSessions = []
 }) => {
   const [templates, setTemplates] = useState([]);
+  // eslint-disable-next-line no-unused-vars
   const [editingTemplate, setEditingTemplate] = useState(null);
   const [newTemplateName, setNewTemplateName] = useState('');
   const [focusHistory, setFocusHistory] = useState([]);
@@ -26,11 +28,12 @@ const FocusModeManager = ({
       loadFocusHistory();
       loadFocusStatistics();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, currentUser, chatSessions]);
 
   const loadFocusTemplates = async () => {
     try {
-      const response = await fetch('http://localhost:8000/focus-templates', {
+      const response = await fetch(`${API_BASE_URL}/focus-templates`, {
         credentials: 'include'
       });
       if (response.ok) {
@@ -46,13 +49,13 @@ const FocusModeManager = ({
     try {
       // First try to use local chat sessions if available
       if (chatSessions && chatSessions.length > 0) {
-        const focusSessions = chatSessions.filter(session => 
+        const focusSessions = chatSessions.filter(session =>
           session.is_focus_mode || (session.focus_files && session.focus_files.length > 0)
         );
         setFocusHistory(focusSessions);
       } else {
         // Fallback to API call
-        const response = await fetch('http://localhost:8000/focus-history', {
+        const response = await fetch(`${API_BASE_URL}/focus-history`, {
           credentials: 'include'
         });
         if (response.ok) {
@@ -74,7 +77,7 @@ const FocusModeManager = ({
 
   const loadFocusStatistics = async () => {
     try {
-      const response = await fetch('http://localhost:8000/focus-statistics', {
+      const response = await fetch(`${API_BASE_URL}/focus-statistics`, {
         credentials: 'include'
       });
       if (response.ok) {
@@ -94,7 +97,7 @@ const FocusModeManager = ({
 
     setIsLoading(true);
     try {
-      const response = await fetch('http://localhost:8000/focus-templates', {
+      const response = await fetch(`${API_BASE_URL}/focus-templates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -128,7 +131,7 @@ const FocusModeManager = ({
     if (!window.confirm('Are you sure you want to delete this template?')) return;
 
     try {
-      const response = await fetch(`http://localhost:8000/focus-templates/${templateId}`, {
+      const response = await fetch(`${API_BASE_URL}/focus-templates/${templateId}`, {
         method: 'DELETE',
         credentials: 'include'
       });

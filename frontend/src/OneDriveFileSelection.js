@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { API_BASE_URL } from './config/api';
 import OneDriveSelectionFileNode from './OneDriveSelectionFileNode';
 import './App.css';
 import './FileSelection.css';
@@ -24,7 +25,7 @@ export default function OneDriveFileSelection({ currentUser, setIsSyncing, setAc
   const fetchData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const treeResponse = await fetch(`http://localhost:8000/onedrive/full-tree`, { credentials: 'include' });
+      const treeResponse = await fetch(`${API_BASE_URL}/onedrive/full-tree`, { credentials: 'include' });
       if (!treeResponse.ok) {
         console.error('Failed to fetch OneDrive tree:', treeResponse.status, treeResponse.statusText);
         const errorData = await treeResponse.json().catch(() => null);
@@ -70,7 +71,7 @@ export default function OneDriveFileSelection({ currentUser, setIsSyncing, setAc
         }
       }
 
-      const selectionResponse = await fetch(`http://localhost:8000/onedrive/synced-selection`, { credentials: 'include' });
+      const selectionResponse = await fetch(`${API_BASE_URL}/onedrive/synced-selection`, { credentials: 'include' });
       if (!selectionResponse.ok) {
         console.error('Failed to fetch synced selection:', selectionResponse.status, selectionResponse.statusText);
         const errorData = await selectionResponse.json().catch(() => null);
@@ -188,7 +189,7 @@ export default function OneDriveFileSelection({ currentUser, setIsSyncing, setAc
         }
       });
       
-      const response = await fetch(`http://localhost:8000/onedrive/update-selection`, {
+      const response = await fetch(`${API_BASE_URL}/onedrive/update-selection`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

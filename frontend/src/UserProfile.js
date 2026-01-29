@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from './config/api';
 import './UserProfile.css';
 
 function UserProfile({ currentUser, onClose }) {
@@ -71,10 +72,10 @@ function UserProfile({ currentUser, onClose }) {
 
   const fetchUserProfile = async () => {
     try {
-      const response = await fetch('http://localhost:8000/auth/me', {
+      const response = await fetch(`${API_BASE_URL}/auth/me`, {
         credentials: 'include'
       });
-      
+
       if (response.ok) {
         const data = await response.json();
         setProfileData(data);
@@ -87,7 +88,7 @@ function UserProfile({ currentUser, onClose }) {
   const fetchConnectors = async () => {
     setConnectorsLoading(true);
     try {
-      const response = await fetch('http://localhost:8000/auth/connectors', {
+      const response = await fetch(`${API_BASE_URL}/auth/connectors`, {
         credentials: 'include'
       });
       
@@ -105,7 +106,7 @@ function UserProfile({ currentUser, onClose }) {
   const fetchModels = async () => {
     setModelLoading(true);
     try {
-      const response = await fetch('http://localhost:8000/api/models', {
+      const response = await fetch(`${API_BASE_URL}/api/models`, {
         credentials: 'include'
       });
       
@@ -130,7 +131,7 @@ function UserProfile({ currentUser, onClose }) {
     setMessage('');
     
     try {
-      const response = await fetch('http://localhost:8000/api/models/select', {
+      const response = await fetch(`${API_BASE_URL}/api/models/select`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -140,7 +141,7 @@ function UserProfile({ currentUser, onClose }) {
       });
       
       if (response.ok) {
-        const data = await response.json();
+        await response.json();
         setCurrentModel(selectedModel);
         setMessage(`Successfully switched to ${selectedModel}`);
         setTimeout(() => setMessage(''), 3000);
@@ -162,7 +163,7 @@ function UserProfile({ currentUser, onClose }) {
     setMessage('');
 
     try {
-      const response = await fetch('http://localhost:8000/auth/me', {
+      const response = await fetch(`${API_BASE_URL}/auth/me`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json'
@@ -201,7 +202,7 @@ function UserProfile({ currentUser, onClose }) {
     setMessage('');
 
     try {
-      const response = await fetch('http://localhost:8000/auth/me/change-password', {
+      const response = await fetch(`${API_BASE_URL}/auth/me/change-password`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -233,7 +234,7 @@ function UserProfile({ currentUser, onClose }) {
 
   const handleConnect = async (serviceName) => {
     try {
-      const response = await fetch('http://localhost:8000/auth/connectors/connect', {
+      const response = await fetch(`${API_BASE_URL}/auth/connectors/connect`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -263,7 +264,7 @@ function UserProfile({ currentUser, onClose }) {
     }
 
     try {
-      const response = await fetch('http://localhost:8000/auth/connectors/disconnect', {
+      const response = await fetch(`${API_BASE_URL}/auth/connectors/disconnect`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'

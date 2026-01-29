@@ -1,6 +1,7 @@
 // In frontend/src/DriveManagement.js
 
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from './config/api';
 import FileSelection from './FileSelection';
 import FileUpdates from './FileUpdates';
  // eslint-disable-next-line no-unused-vars
@@ -22,7 +23,7 @@ export default function DriveManagement({ currentUser, setIsSyncing, setActiveTa
   useEffect(() => {
     if (currentUser) {
       // Check for Google Drive updates
-      fetch('http://localhost:8000/drive/check-updates', { 
+      fetch(`${API_BASE_URL}/drive/check-updates`, { 
         method: 'POST',
         credentials: 'include' 
       }).then(res => res.json())

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { API_BASE_URL } from './config/api';
 import './App.css';
 import './FileUpdates.css';
 
@@ -154,7 +155,7 @@ export default function OneDriveFileUpdates({
 
     setIsLoading(true);
     try {
-      const response = await fetch('http://localhost:8000/onedrive/pending-updates', { 
+      const response = await fetch(`${API_BASE_URL}/onedrive/pending-updates`, { 
         credentials: 'include' 
       });
       
@@ -286,7 +287,7 @@ export default function OneDriveFileUpdates({
     }
     
     try {
-      const response = await fetch('http://localhost:8000/onedrive/apply-updates', {
+      const response = await fetch(`${API_BASE_URL}/onedrive/apply-updates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ update_ids: Array.from(selectedIds) }),
@@ -348,7 +349,7 @@ export default function OneDriveFileUpdates({
     }
     
     try {
-      const response = await fetch('http://localhost:8000/onedrive/ignore-updates', {
+      const response = await fetch(`${API_BASE_URL}/onedrive/ignore-updates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ update_ids: Array.from(selectedIds) }),

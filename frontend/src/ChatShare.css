@@ -1,27 +1,29 @@
+/* Chat Share - Clean Professional Light Theme */
 .chat-share-overlay {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.8);
+  background: rgba(15, 23, 42, 0.5);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 10000;
   animation: fadeIn 0.2s ease-out;
+  backdrop-filter: blur(4px);
 }
 
 .chat-share-modal {
-  background: var(--card-background, #2a2a2a);
+  background: #ffffff;
   border-radius: 16px;
   width: 90%;
   max-width: 600px;
   max-height: 90vh;
   overflow-y: auto;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.15);
   animation: slideUp 0.3s ease-out;
-  border: 1px solid var(--border-color, #404040);
+  border: 1px solid #e2e8f0;
 }
 
 .chat-share-header {
@@ -29,12 +31,14 @@
   justify-content: space-between;
   align-items: center;
   padding: 24px 24px 16px 24px;
-  border-bottom: 1px solid var(--border-color, #404040);
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  border-radius: 16px 16px 0 0;
 }
 
 .chat-share-header h3 {
   margin: 0;
-  color: var(--text-primary, #ffffff);
+  color: #1e293b;
   font-size: 1.3em;
   font-weight: 600;
 }
@@ -44,15 +48,15 @@
   border: none;
   font-size: 24px;
   cursor: pointer;
-  color: var(--text-secondary, #999999);
+  color: #64748b;
   padding: 4px;
   border-radius: 4px;
   transition: all 0.2s ease;
 }
 
 .chat-share-close:hover {
-  background: var(--hover-background, #404040);
-  color: var(--text-primary, #ffffff);
+  background: #e2e8f0;
+  color: #1e293b;
 }
 
 .chat-share-content {
@@ -75,7 +79,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  color: var(--text-primary, #ffffff);
+  color: #1e293b;
   font-weight: 500;
 }
 
@@ -85,11 +89,11 @@
 
 .option-select,
 .option-input {
-  background: var(--input-background, #1a1a1a);
-  border: 1px solid var(--border-color, #404040);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   padding: 10px 12px;
-  color: var(--text-primary, #ffffff);
+  color: #334155;
   font-size: 14px;
   transition: border-color 0.2s ease;
   min-width: 150px;
@@ -98,15 +102,16 @@
 .option-select:focus,
 .option-input:focus {
   outline: none;
-  border-color: var(--accent-color, #4a9eff);
-  box-shadow: 0 0 0 2px rgba(74, 158, 255, 0.2);
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+  background: #ffffff;
 }
 
 .option-checkbox {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--text-primary, #ffffff);
+  color: #334155;
   cursor: pointer;
   font-size: 14px;
   padding: 4px 0;
@@ -116,12 +121,12 @@
   width: 18px;
   height: 18px;
   cursor: pointer;
-  accent-color: var(--accent-color, #4a9eff);
+  accent-color: #3b82f6;
 }
 
 .share-summary {
-  background: var(--code-background, #1e1e1e);
-  border: 1px solid var(--border-color, #404040);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 20px;
   margin-top: 8px;
@@ -129,7 +134,7 @@
 
 .share-summary h4 {
   margin: 0 0 12px 0;
-  color: var(--text-primary, #ffffff);
+  color: #1e293b;
   font-size: 1.1em;
 }
 
@@ -141,8 +146,8 @@
 
 .share-summary li {
   padding: 6px 0;
-  color: var(--text-secondary, #cccccc);
-  border-bottom: 1px solid var(--border-color, #404040);
+  color: #64748b;
+  border-bottom: 1px solid #e2e8f0;
   display: flex;
   justify-content: space-between;
 }
@@ -164,7 +169,7 @@
 }
 
 .share-link-container label {
-  color: var(--text-primary, #ffffff);
+  color: #1e293b;
   font-weight: 600;
   font-size: 14px;
 }
@@ -177,17 +182,17 @@
 
 .share-link-input {
   flex: 1;
-  background: var(--input-background, #1a1a1a);
-  border: 1px solid var(--border-color, #404040);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   padding: 12px 16px;
-  color: var(--text-primary, #ffffff);
+  color: #334155;
   font-size: 14px;
   font-family: monospace;
 }
 
 .copy-button {
-  background: var(--accent-color, #4a9eff);
+  background: #3b82f6;
   color: white;
   border: none;
   border-radius: 8px;
@@ -200,7 +205,7 @@
 }
 
 .copy-button:hover {
-  background: var(--accent-hover, #357abd);
+  background: #2563eb;
   transform: translateY(-1px);
 }
 
@@ -218,9 +223,9 @@
 
 .qr-toggle-button,
 .preview-button {
-  background: var(--secondary-button, #404040);
-  color: var(--text-primary, #ffffff);
-  border: none;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   padding: 10px 16px;
   cursor: pointer;
@@ -233,7 +238,7 @@
 
 .qr-toggle-button:hover,
 .preview-button:hover {
-  background: var(--hover-background, #505050);
+  background: #e2e8f0;
   transform: translateY(-1px);
 }
 
@@ -242,15 +247,15 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  background: var(--card-background, #2a2a2a);
-  border: 1px solid var(--border-color, #404040);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 20px;
 }
 
 .qr-code-container h4 {
   margin: 0;
-  color: var(--text-primary, #ffffff);
+  color: #1e293b;
   font-size: 1em;
 }
 
@@ -260,18 +265,19 @@
   border-radius: 8px;
   background: white;
   padding: 10px;
+  border: 1px solid #e2e8f0;
 }
 
 .share-info {
-  background: var(--code-background, #1e1e1e);
-  border: 1px solid var(--border-color, #404040);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 16px;
 }
 
 .share-info p {
   margin: 0 0 8px 0;
-  color: var(--text-primary, #ffffff);
+  color: #1e293b;
   font-weight: 600;
 }
 
@@ -283,13 +289,15 @@
 
 .share-info li {
   padding: 4px 0;
-  color: var(--text-secondary, #cccccc);
+  color: #64748b;
   font-size: 13px;
 }
 
 .chat-share-footer {
   padding: 16px 24px 24px 24px;
-  border-top: 1px solid var(--border-color, #404040);
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  border-radius: 0 0 16px 16px;
 }
 
 .footer-actions {
@@ -311,30 +319,32 @@
 
 .cancel-button,
 .back-button {
-  background: var(--secondary-button, #404040);
-  color: var(--text-primary, #ffffff);
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
 }
 
 .cancel-button:hover,
 .back-button:hover {
-  background: var(--hover-background, #505050);
+  background: #e2e8f0;
   transform: translateY(-1px);
 }
 
 .generate-button,
 .done-button {
-  background: var(--accent-color, #4a9eff);
+  background: #3b82f6;
   color: white;
 }
 
 .generate-button:hover,
 .done-button:hover {
-  background: var(--accent-hover, #357abd);
+  background: #2563eb;
   transform: translateY(-1px);
 }
 
 .generate-button:disabled {
-  background: var(--disabled-color, #666666);
+  background: #e2e8f0;
+  color: #94a3b8;
   cursor: not-allowed;
   transform: none;
 }

@@ -1,6 +1,7 @@
 // In frontend/src/EmailNode.js
 
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from './config/api';
 
 export default function EmailNode({ email, isSynced, setIsSyncing, onActionComplete }) {
   
@@ -17,7 +18,7 @@ export default function EmailNode({ email, isSynced, setIsSyncing, onActionCompl
     setIsSubmitting(true);
     setIsSyncing(true); // Activate global progress bar
     try {
-      const response = await fetch(`http://localhost:8000/emails/${email.id}/ingest`, {
+      const response = await fetch(`${API_BASE_URL}/emails/${email.id}/ingest`, {
         method: 'POST',
         credentials: 'include'
       });
@@ -47,7 +48,7 @@ export default function EmailNode({ email, isSynced, setIsSyncing, onActionCompl
     if (!window.confirm(`Are you sure you want to de-sync this email? This will also remove its attachments.`)) return;
     setIsSubmitting(true);
     try {
-      const response = await fetch(`http://localhost:8000/emails/${email.id}`, {
+      const response = await fetch(`${API_BASE_URL}/emails/${email.id}`, {
         method: 'DELETE',
         credentials: 'include'
       });

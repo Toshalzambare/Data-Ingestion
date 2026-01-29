@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { API_BASE_URL } from '../../config/api';
 import './ChatExportMenu.css';
 
 const ChatExportMenu = ({ sessionId, sessionTitle, messages, citations, onShare }) => {
@@ -9,7 +10,7 @@ const ChatExportMenu = ({ sessionId, sessionTitle, messages, citations, onShare 
   const handleExportMarkdown = async () => {
     try {
       setExporting(true);
-      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${sessionId}/export`, {
+      const response = await fetch(`${API_BASE_URL}/api/v2/chat/sessions/${sessionId}/export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -41,7 +42,7 @@ const ChatExportMenu = ({ sessionId, sessionTitle, messages, citations, onShare 
   const handleExportPDF = async () => {
     try {
       setExporting(true);
-      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${sessionId}/export`, {
+      const response = await fetch(`${API_BASE_URL}/api/v2/chat/sessions/${sessionId}/export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -73,11 +74,11 @@ const ChatExportMenu = ({ sessionId, sessionTitle, messages, citations, onShare 
   const handleExportJSON = async () => {
     try {
       setExporting(true);
-      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${sessionId}/export`, {
+      const response = await fetch(`${API_BASE_URL}/api/v2/chat/sessions/${sessionId}/export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ 
+        body: JSON.stringify({
           format: 'json',
           include_metadata: true,
           include_citations: true
@@ -109,7 +110,7 @@ const ChatExportMenu = ({ sessionId, sessionTitle, messages, citations, onShare 
   const handleShare = async () => {
     try {
       setExporting(true);
-      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${sessionId}/share`, {
+      const response = await fetch(`${API_BASE_URL}/api/v2/chat/sessions/${sessionId}/share`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

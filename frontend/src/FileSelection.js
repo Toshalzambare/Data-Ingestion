@@ -2,6 +2,7 @@
 // REPLACE the entire content of this file with the code below.
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { API_BASE_URL } from './config/api';
 import SelectionFileNode from './SelectionFileNode';
 import './FileSelection.css';
 
@@ -26,7 +27,7 @@ export default function FileSelection({ currentUser, setIsSyncing, setActiveTask
   const fetchData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const treeResponse = await fetch(`http://localhost:8000/drive/full-tree`, { credentials: 'include' });
+      const treeResponse = await fetch(`${API_BASE_URL}/drive/full-tree`, { credentials: 'include' });
       if (!treeResponse.ok) {
         console.error('Failed to fetch drive tree:', treeResponse.status, treeResponse.statusText);
         const errorData = await treeResponse.json().catch(() => null);
@@ -38,7 +39,7 @@ export default function FileSelection({ currentUser, setIsSyncing, setActiveTask
         setDriveTree(treeData.tree || []);
       }
 
-      const selectionResponse = await fetch(`http://localhost:8000/drive/synced-selection`, { credentials: 'include' });
+      const selectionResponse = await fetch(`${API_BASE_URL}/drive/synced-selection`, { credentials: 'include' });
       if (!selectionResponse.ok) {
         console.error('Failed to fetch synced selection:', selectionResponse.status, selectionResponse.statusText);
         setSelectedFileIds(new Set());
@@ -114,7 +115,7 @@ export default function FileSelection({ currentUser, setIsSyncing, setActiveTask
            }
          });
          
-         const response = await fetch(`http://localhost:8000/drive/update-selection`, {
+         const response = await fetch(`${API_BASE_URL}/drive/update-selection`, {
            method: 'POST',
            headers: { 'Content-Type': 'application/json' },
            body: JSON.stringify({

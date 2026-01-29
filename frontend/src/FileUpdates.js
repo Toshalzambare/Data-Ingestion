@@ -1,6 +1,7 @@
 // FileUpdates.js - Comprehensive update management with categorization
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { API_BASE_URL } from './config/api';
 import './FileUpdates.css';
 
 // Update type icons and colors
@@ -149,7 +150,7 @@ export default function FileUpdates({
     if (!currentUser) return;
     setIsLoading(true);
     try {
-      const response = await fetch('http://localhost:8000/drive/pending-updates', { 
+      const response = await fetch(`${API_BASE_URL}/drive/pending-updates`, { 
         credentials: 'include' 
       });
       const data = await response.json();
@@ -233,7 +234,7 @@ export default function FileUpdates({
     }
     
     try {
-      const response = await fetch('http://localhost:8000/drive/apply-updates', {
+      const response = await fetch(`${API_BASE_URL}/drive/apply-updates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ update_ids: Array.from(selectedIds) }),
@@ -268,7 +269,7 @@ export default function FileUpdates({
     }
     
     try {
-      await fetch('http://localhost:8000/drive/ignore-updates', {
+      await fetch(`${API_BASE_URL}/drive/ignore-updates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ update_ids: Array.from(selectedIds) }),

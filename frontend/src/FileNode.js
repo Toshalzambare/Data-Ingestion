@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { API_BASE_URL } from './config/api';
 
 // This component receives setIsSyncing from the dashboard to trigger the global progress bar
 export default function FileNode({ file, onActionComplete, setIsSyncing, setActiveTaskId }) {
@@ -13,7 +14,7 @@ export default function FileNode({ file, onActionComplete, setIsSyncing, setActi
     if (!isOpen && children.length === 0) {
       setIsLoading(true);
       try {
-        const response = await fetch(`http://localhost:8000/drive/synced-tree/${file.id}`, { credentials: 'include' });
+        const response = await fetch(`${API_BASE_URL}/drive/synced-tree/${file.id}`, { credentials: 'include' });
         if (response.ok) {
           const data = await response.json();
           const sortedChildren = (data.files || []).sort((a, b) => {
@@ -37,7 +38,7 @@ export default function FileNode({ file, onActionComplete, setIsSyncing, setActi
     e.stopPropagation();
     setIsSyncing(true); // Activate the global progress bar and SSE listener
     try {
-      const response = await fetch(`http://localhost:8000/drive/files/${fileId}/ingest`, {
+      const response = await fetch(`${API_BASE_URL}/drive/files/${fileId}/ingest`, {
         method: 'POST', credentials: 'include' 
       });
       if (!response.ok) {
@@ -56,7 +57,7 @@ export default function FileNode({ file, onActionComplete, setIsSyncing, setActi
     if (!window.confirm(`Are you sure you want to de-sync '${file.name}'?`)) return;
     setIsSyncing(true); // Activate the global progress bar and SSE listener
     try {
-      await fetch(`http://localhost:8000/drive/files/${fileId}`, { 
+      await fetch(`${API_BASE_URL}/drive/files/${fileId}`, { 
         method: 'DELETE', credentials: 'include' 
       });
       // We do NOT refresh here. We wait for the SSE signal in App.js.

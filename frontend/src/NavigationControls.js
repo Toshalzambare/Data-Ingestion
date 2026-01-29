@@ -6,6 +6,7 @@ const NavigationControls = ({ currentUser }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const [canGoBack, setCanGoBack] = useState(false);
+  // eslint-disable-next-line no-unused-vars
   const [canGoForward, setCanGoForward] = useState(false);
   const [currentPath, setCurrentPath] = useState('');
 
@@ -31,6 +32,7 @@ const NavigationControls = ({ currentUser }) => {
     setCanGoBack(window.history.length > 1);
     // Note: There's no reliable way to check if we can go forward in browser history
     // This is a limitation of the browser API for security reasons
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location]);
 
   // Keyboard shortcuts for navigation
@@ -52,6 +54,7 @@ const NavigationControls = ({ currentUser }) => {
 
     window.addEventListener('keydown', handleKeyPress);
     return () => window.removeEventListener('keydown', handleKeyPress);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canGoBack, navigate]);
 
   const handleGoBack = () => {

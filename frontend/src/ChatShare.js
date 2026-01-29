@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { API_BASE_URL } from './config/api';
 import './ChatShare.css';
 
 const ChatShare = ({ isOpen, onClose, chatData, onShareSuccess }) => {
@@ -20,21 +21,11 @@ const ChatShare = ({ isOpen, onClose, chatData, onShareSuccess }) => {
   const [copyStatus, setCopyStatus] = useState('');
   const [activeTab, setActiveTab] = useState('new'); // 'new' or 'existing'
 
-  useEffect(() => {
-    if (isOpen && chatData?.id) {
-      setShareOptions(prev => ({
-        ...prev,
-        title: chatData.title || 'Shared Chat'
-      }));
-      fetchExistingShares();
-    }
-  }, [isOpen, chatData, fetchExistingShares]);
-
   const fetchExistingShares = useCallback(async () => {
     if (!chatData?.id) return;
     
     try {
-      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${chatData.id}/shares`, {
+      const response = await fetch(`${API_BASE_URL}/api/v2/chat/sessions/${chatData.id}/shares`, {
         credentials: 'include'
       });
       
@@ -46,6 +37,16 @@ const ChatShare = ({ isOpen, onClose, chatData, onShareSuccess }) => {
       console.error('Error fetching existing shares:', error);
     }
   }, [chatData?.id]);
+
+  useEffect(() => {
+    if (isOpen && chatData?.id) {
+      setShareOptions(prev => ({
+        ...prev,
+        title: chatData.title || 'Shared Chat'
+      }));
+      fetchExistingShares();
+    }
+  }, [isOpen, chatData, fetchExistingShares]);
 
   const generateShareLink = async () => {
     if (!chatData?.id) {
@@ -70,7 +71,7 @@ const ChatShare = ({ isOpen, onClose, chatData, onShareSuccess }) => {
       
       console.log('Share request body:', requestBody);
       
-      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${chatData.id}/share`, {
+      const response = await fetch(`${API_BASE_URL}/api/v2/chat/sessions/${chatData.id}/share`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -128,7 +129,7 @@ const ChatShare = ({ isOpen, onClose, chatData, onShareSuccess }) => {
 
   const revokeShareLink = async (shareId) => {
     try {
-      const response = await fetch(`http://localhost:8000/shares/${shareId}`, {
+      const response = await fetch(`${API_BASE_URL}/shares/${shareId}`, {
         method: 'DELETE',
         credentials: 'include'
       });

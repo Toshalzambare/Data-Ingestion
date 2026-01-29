@@ -46,8 +46,9 @@ from minio import Minio
 import qdrant_client
 from qdrant_client.http import models as rest
 
+from sqlalchemy.orm import Session
 from database import SessionLocal
-from models import User
+from models import User, IndexedFile
 from llm_services import get_llm_response
 from gmail_services import get_email_content, get_all_message_ids
 from progress_tracker import progress_tracker
@@ -74,10 +75,34 @@ ARCHIVE_EXTENSIONS = {
 TEXT_COLLECTION_NAME = settings.text_collection_name
 MEDIA_COLLECTION_NAME = settings.media_collection_name
 
-# ML Models
-text_embedder_model = SentenceTransformer('all-MiniLM-L6-v2')
-clip_model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
-clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+# ML Models - Lazy loading to prevent SIGSEGV in forked Celery workers
+_text_embedder_model = None
+_clip_model = None
+_clip_processor = None
+
+def get_text_embedder():
+    """Lazy load the text embedder model to prevent SIGSEGV in forked processes."""
+    global _text_embedder_model
+    if _text_embedder_model is None:
+        print("--- Loading SentenceTransformer model (lazy load) ---")
+        _text_embedder_model = SentenceTransformer('all-MiniLM-L6-v2')
+    return _text_embedder_model
+
+def get_clip_model():
+    """Lazy load the CLIP model to prevent SIGSEGV in forked processes."""
+    global _clip_model
+    if _clip_model is None:
+        print("--- Loading CLIP model (lazy load) ---")
+        _clip_model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32")
+    return _clip_model
+
+def get_clip_processor():
+    """Lazy load the CLIP processor to prevent SIGSEGV in forked processes."""
+    global _clip_processor
+    if _clip_processor is None:
+        print("--- Loading CLIP processor (lazy load) ---")
+        _clip_processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+    return _clip_processor
 
 # Service clients using centralized config
 minio_client = Minio(
@@ -113,12 +138,99 @@ def init_qdrant():
             )
             print(f"Successfully created '{name}'.")
 
+
+def create_or_update_indexed_file(
+    db: Session,
+    user_email: str,
+    file_name: str,
+    file_id: str,
+    source_type: str,
+    source_url: str = None,
+    file_size: int = None,
+    content_type: str = None,
+    minio_path: str = None,
+    status: str = 'indexing',
+    chunk_count: int = 0,
+    error_message: str = None
+) -> IndexedFile:
+    """Create or update an IndexedFile record in PostgreSQL."""
+    try:
+        # Check if file already exists
+        existing = db.query(IndexedFile).filter(
+            IndexedFile.user_email == user_email,
+            IndexedFile.file_id == file_id
+        ).first()
+
+        if existing:
+            # Update existing record
+            existing.file_name = file_name
+            existing.source_type = source_type
+            existing.source_url = source_url
+            existing.file_size = file_size
+            existing.content_type = content_type
+            existing.minio_path = minio_path
+            existing.status = status
+            existing.chunk_count = chunk_count
+            existing.error_message = error_message
+            db.commit()
+            db.refresh(existing)
+            print(f"Updated IndexedFile record for {file_name}")
+            return existing
+        else:
+            # Create new record
+            indexed_file = IndexedFile(
+                user_email=user_email,
+                file_name=file_name,
+                file_id=file_id,
+                source_type=source_type,
+                source_url=source_url,
+                file_size=file_size,
+                content_type=content_type,
+                minio_path=minio_path,
+                status=status,
+                chunk_count=chunk_count,
+                error_message=error_message
+            )
+            db.add(indexed_file)
+            db.commit()
+            db.refresh(indexed_file)
+            print(f"Created IndexedFile record for {file_name}")
+            return indexed_file
+    except Exception as e:
+        db.rollback()
+        print(f"Error creating/updating IndexedFile record: {e}")
+        return None
+
+
+def delete_indexed_file_record(db: Session, user_email: str, file_id: str) -> bool:
+    """Delete an IndexedFile record from PostgreSQL."""
+    try:
+        deleted = db.query(IndexedFile).filter(
+            IndexedFile.user_email == user_email,
+            IndexedFile.file_id == file_id
+        ).delete()
+        db.commit()
+        return deleted > 0
+    except Exception as e:
+        db.rollback()
+        print(f"Error deleting IndexedFile record: {e}")
+        return False
+
+
 def extract_metadata_with_llm(document_text: str) -> dict:
     """
     Uses a local LLM to extract structured metadata from a document's text.
+    Returns empty metadata structure if LLM is unavailable or returns an error.
+    This function is designed to fail gracefully - file indexing will continue even without metadata.
     """
+    default_metadata = {"Authors": [], "ProjectNames": [], "KeyTopics": []}
+
     # We use a slice of the text to keep the prompt efficient
     text_slice = document_text[:4000]
+
+    if not text_slice.strip():
+        print("--- Skipping metadata extraction: empty document text ---")
+        return default_metadata
 
     # This prompt is engineered to force the LLM to return only JSON
     prompt = f"""
@@ -140,12 +252,34 @@ def extract_metadata_with_llm(document_text: str) -> dict:
     try:
         # Call the unified LLM service, specifying we expect a JSON response
         response_str = get_llm_response(prompt, is_json=True)
+
+        # Check if the LLM returned an error string instead of JSON
+        if not response_str or response_str.startswith("Error:"):
+            print(f"--- LLM returned error, skipping metadata extraction: {response_str[:100] if response_str else 'empty response'} ---")
+            return default_metadata
+
         # Safely parse the JSON string into a Python dictionary
-        return json.loads(response_str)
+        parsed = json.loads(response_str)
+
+        # Validate the response structure
+        if not isinstance(parsed, dict):
+            print(f"--- LLM returned non-dict response, using default metadata ---")
+            return default_metadata
+
+        # Ensure all expected keys exist with proper types
+        result = {
+            "Authors": parsed.get("Authors", []) if isinstance(parsed.get("Authors"), list) else [],
+            "ProjectNames": parsed.get("ProjectNames", []) if isinstance(parsed.get("ProjectNames"), list) else [],
+            "KeyTopics": parsed.get("KeyTopics", []) if isinstance(parsed.get("KeyTopics"), list) else []
+        }
+        return result
+
+    except json.JSONDecodeError as e:
+        print(f"--- LLM metadata extraction failed (JSON parse error): {e} - continuing without metadata ---")
+        return default_metadata
     except Exception as e:
-        print(f"!!!!!! ERROR parsing LLM metadata response: {e} !!!!!!")
-        # Return a default empty structure on failure
-        return {"Authors": [], "ProjectNames": [], "KeyTopics": []}
+        print(f"--- LLM metadata extraction failed: {e} - continuing without metadata ---")
+        return default_metadata
 
 
 def delete_file_from_all_systems(user_email: str, file_name: str, google_file_id: str = None, onedrive_file_id: str = None, parent_email_id: str = None):
@@ -269,13 +403,33 @@ def check_for_cancellation(user_email: str, db: SessionLocal) -> bool:
     return False
 
 def publish_progress(user_email: str, progress: int, message: str, is_done: bool = False, event: str | None = None, task_index: int = None, total_tasks: int = None):
+    """
+    Publish progress events to Redis for SSE consumption.
+    Ensures all values are valid to prevent empty/malformed events.
+    """
     channel = f"progress:{user_email}"
-    
+
     if task_index is not None and total_tasks is not None and total_tasks > 1:
         message = f"[{task_index + 1}/{total_tasks}] {message}"
 
-    data = json.dumps({"progress": progress, "message": message, "is_done": is_done, "event": event})
-    
+    # Ensure event is set to 'progress' if not specified (prevents empty event)
+    if event is None:
+        event = "progress"
+
+    # Ensure progress is always a valid number between 0 and 100
+    progress = max(0, min(100, int(progress or 0)))
+
+    # Ensure message is always a string
+    message = str(message) if message is not None else "Processing..."
+
+    # Create complete progress data with all required fields
+    data = json.dumps({
+        "progress": progress,
+        "message": message,
+        "is_done": bool(is_done),
+        "event": event
+    })
+
     try:
         result = sync_redis_client.publish(channel, data)
         print(f"Progress published to {channel}: {message} (listeners: {result})")
@@ -302,9 +456,9 @@ def process_archive(file_path: str, user_email: str):
 
 
 def get_image_embedding(pil_image):
-    inputs = clip_processor(images=pil_image, return_tensors="pt")
+    inputs = get_clip_processor()(images=pil_image, return_tensors="pt")
     with torch.no_grad():
-        outputs = clip_model.get_image_features(**inputs)
+        outputs = get_clip_model().get_image_features(**inputs)
     return outputs[0].numpy().tolist()
 
 def extract_key_frames(video_path, frame_interval=30):
@@ -322,26 +476,38 @@ def extract_key_frames(video_path, frame_interval=30):
     return frames
 
 def process_text_based_file(file_path):
+    """
+    Load and process text-based files. Returns a list of Document objects.
+    Includes error handling for corrupt or problematic files.
+    """
     file_ext = os.path.splitext(os.path.basename(file_path).lower())[1]
-    if file_ext in PLAIN_TEXT_EXTENSIONS:
-        loader = TextLoader(file_path, encoding='utf-8')
-    elif file_ext == ".pdf":
-        loader = PyPDFLoader(file_path)
-    elif file_ext in [".doc", ".docx"]:
-        loader = Docx2txtLoader(file_path)
-    elif file_ext in [".ppt", ".pptx"]:
-        loader = UnstructuredPowerPointLoader(file_path)
-    elif file_ext in [".xls", ".xlsx"]:
-        loader = UnstructuredExcelLoader(file_path)
-    elif file_ext == ".csv":
-        loader = CSVLoader(file_path)
-    elif file_ext == ".epub":
-        loader = UnstructuredEPubLoader(file_path)
-    elif file_ext == ".ipynb":
-        loader = NotebookLoader(file_path, include_outputs=True, remove_newline=True)
-    else:
-        loader = UnstructuredFileLoader(file_path)
-    return loader.load()
+
+    try:
+        if file_ext in PLAIN_TEXT_EXTENSIONS:
+            loader = TextLoader(file_path, encoding='utf-8')
+        elif file_ext == ".pdf":
+            loader = PyPDFLoader(file_path)
+        elif file_ext in [".doc", ".docx"]:
+            loader = Docx2txtLoader(file_path)
+        elif file_ext in [".ppt", ".pptx"]:
+            loader = UnstructuredPowerPointLoader(file_path)
+        elif file_ext in [".xls", ".xlsx"]:
+            loader = UnstructuredExcelLoader(file_path)
+        elif file_ext == ".csv":
+            loader = CSVLoader(file_path)
+        elif file_ext == ".epub":
+            loader = UnstructuredEPubLoader(file_path)
+        elif file_ext == ".ipynb":
+            loader = NotebookLoader(file_path, include_outputs=True, remove_newline=True)
+        else:
+            loader = UnstructuredFileLoader(file_path)
+
+        return loader.load()
+
+    except Exception as e:
+        print(f"!!!!!! Error loading file {file_path}: {e} !!!!!!")
+        # Return empty list to allow the ingestion to fail gracefully
+        return []
 
 def process_audio(file_path):
     try:
@@ -359,8 +525,8 @@ def process_audio(file_path):
 def store_text_vectors(docs, source_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, extracted_metadata: dict | None = None, parent_email_id: str | None = None, onedrive_file_id: str | None = None):
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
     chunked_docs = text_splitter.split_documents(docs)
-    if not chunked_docs: return
-    vectors = text_embedder_model.encode([doc.page_content for doc in chunked_docs]).tolist()
+    if not chunked_docs: return 0
+    vectors = get_text_embedder().encode([doc.page_content for doc in chunked_docs]).tolist()
     base_metadata = extracted_metadata or {}
     
     # Generate a unique file_id and determine source_type
@@ -398,6 +564,7 @@ def store_text_vectors(docs, source_name, source_url, last_modified, user_email:
     } for i, doc in enumerate(chunked_docs)]
     qdrant_client_instance.upsert(collection_name=TEXT_COLLECTION_NAME, points=rest.Batch(ids=[str(uuid.uuid4()) for _ in payloads], vectors=vectors, payloads=payloads), wait=True)
     print(f"Stored {len(chunked_docs)} text vectors for {source_name} with file_id: {file_id}")
+    return len(chunked_docs)
 
 def store_media_vectors(file_path, file_name, source_url, last_modified, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None, onedrive_file_id: str | None = None):
     file_ext = os.path.splitext(file_name.lower())[1]
@@ -507,12 +674,29 @@ def get_storage_path(user_email: str, file_name: str, source_type: str = None, g
     
     return f"{user_email}/{source_folder}/{file_name}"
 
-def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None, 
-                file_name: str = None, start_weight: int = 0, task_weight: int = 100, total_weight: int = 100, task_index: int = 0, total_tasks: int = 1, onedrive_file_id: str = None):
+def ingest_file(file_path: str, user_email: str, google_file_id: str | None = None, parent_email_id: str | None = None,
+                file_name: str = None, start_weight: int = 0, task_weight: int = 100, total_weight: int = 100, task_index: int = 0, total_tasks: int = 1, onedrive_file_id: str = None, source_url_param: str = None):
     db = SessionLocal()
+    chunk_count = 0  # Track number of chunks created
     try:
         if not file_name:
             file_name = os.path.basename(file_path)
+
+        # Generate a unique file_id for tracking
+        if google_file_id:
+            file_id = google_file_id
+            source_type = 'google_drive'
+        elif onedrive_file_id:
+            file_id = onedrive_file_id
+            source_type = 'onedrive'
+        elif parent_email_id:
+            file_id = hashlib.sha256(f"{user_email}:{parent_email_id}:{file_name}".encode()).hexdigest()[:16]
+            source_type = 'email'
+        else:
+            # Manual upload or URL - generate a unique ID
+            file_id = hashlib.sha256(f"{user_email}:{file_name}:{os.path.getmtime(file_path) if os.path.exists(file_path) else ''}".encode()).hexdigest()[:16]
+            source_type = 'url' if source_url_param else 'manual_upload'
+
         if check_for_cancellation(user_email, db):
             # Clean up on cancellation
             delete_file_from_all_systems(user_email, file_name, google_file_id)
@@ -523,9 +707,9 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 except:
                     pass
             return
-        
-        print(f"--- Starting ingestion for: {file_name} by user: {user_email} ---")
-        is_manual_upload = not google_file_id
+
+        print(f"--- Starting ingestion for: {file_name} by user: {user_email} (file_id: {file_id}) ---")
+        is_manual_upload = not google_file_id and not onedrive_file_id and not parent_email_id
         is_batch_mode = total_weight > task_weight
 
         if is_manual_upload and not file_name.startswith('downloaded_file'):
@@ -544,7 +728,7 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                                             onedrive_file_id=onedrive_file_id)
         bucket_name = "documents"
         minio_client.fput_object(bucket_name, minio_object_name, file_path)
-        source_url = f"http://localhost:9000/{bucket_name}/{minio_object_name}"
+        source_url = f"http://{settings.minio_endpoint}/{bucket_name}/{minio_object_name}"
         last_modified = os.path.getmtime(file_path)
         
         if check_for_cancellation(user_email, db):
@@ -604,7 +788,9 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 extracted_metadata = extract_metadata_with_llm(full_transcript)
                 if is_batch_mode:
                     publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving transcript: {file_name}")
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata, onedrive_file_id=onedrive_file_id)
+                stored_chunks = store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata, onedrive_file_id=onedrive_file_id)
+                if stored_chunks:
+                    chunk_count = stored_chunks
         elif file_ext in {".mp3", ".wav", ".m4a"}:
             if check_for_cancellation(user_email, db):
                 delete_file_from_all_systems(user_email, file_name)
@@ -618,7 +804,9 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                 extracted_metadata = extract_metadata_with_llm(full_transcript)
                 if is_batch_mode:
                     publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving transcript: {file_name}")
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata, onedrive_file_id=onedrive_file_id)
+                stored_chunks = store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata, onedrive_file_id=onedrive_file_id)
+                if stored_chunks:
+                    chunk_count = stored_chunks
         elif file_ext in PLAIN_TEXT_EXTENSIONS or file_ext in DOCUMENT_EXTENSIONS:
             if check_for_cancellation(user_email, db):
                 delete_file_from_all_systems(user_email, file_name)
@@ -657,7 +845,9 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
             if documents:
                 if is_batch_mode:
                     publish_progress(user_email, _calculate_weighted_progress(85, start_weight, task_weight, total_weight), f"Saving insights for {file_name}")
-                store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata, parent_email_id=parent_email_id, onedrive_file_id=onedrive_file_id)
+                stored_chunks = store_text_vectors(documents, file_name, source_url, last_modified, user_email, google_file_id=google_file_id, extracted_metadata=extracted_metadata, parent_email_id=parent_email_id, onedrive_file_id=onedrive_file_id)
+                if stored_chunks:
+                    chunk_count = stored_chunks
                 # Send completion for batch mode text files
                 if is_batch_mode:
                     final_progress = _calculate_weighted_progress(100, start_weight, task_weight, total_weight)
@@ -670,13 +860,46 @@ def ingest_file(file_path: str, user_email: str, google_file_id: str | None = No
                             publish_progress(user_email, final_progress, f"Completed: {file_name}", is_done=False)
         else:
             print(f"--- WARNING: Unsupported file type, skipping: {file_ext} ---")
+
+        # Create/update IndexedFile record in PostgreSQL for successful ingestion
+        if is_manual_upload or source_url_param:
+            file_size = os.path.getsize(file_path) if os.path.exists(file_path) else None
+            minio_path = get_storage_path(user_email, file_name, google_file_id=google_file_id,
+                                         onedrive_file_id=onedrive_file_id, parent_email_id=parent_email_id)
+            create_or_update_indexed_file(
+                db=db,
+                user_email=user_email,
+                file_name=file_name,
+                file_id=file_id,
+                source_type=source_type,
+                source_url=source_url_param,
+                file_size=file_size,
+                content_type=file_ext.lstrip('.') if file_ext else None,
+                minio_path=minio_path,
+                status='indexed',
+                chunk_count=chunk_count
+            )
+
         if is_manual_upload:
             publish_progress(user_email, 100, f"'{file_name}' is ready.", is_done=True, event="refresh_ui")
 
     except Exception as e:
         print(f"!!!!!! A CRITICAL ERROR occurred in ingest_file for {file_path}: {e} !!!!!!")
+        # Record the failure in the database
+        if 'file_id' in locals() and 'source_type' in locals():
+            create_or_update_indexed_file(
+                db=db,
+                user_email=user_email,
+                file_name=file_name if 'file_name' in locals() else os.path.basename(file_path),
+                file_id=file_id,
+                source_type=source_type,
+                status='failed',
+                error_message=str(e)
+            )
         if 'is_manual_upload' in locals() and is_manual_upload:
             publish_progress(user_email, 100, f"Failed to process '{file_name}'.", is_done=True, event="refresh_ui")
+    finally:
+        db.close()
 
 def ingest_url(url: str, user_email: str):
     try:
@@ -705,7 +928,7 @@ def ingest_url(url: str, user_email: str):
                         for chunk in response.iter_content(chunk_size=8192):
                             f.write(chunk)
                 publish_progress(user_email, 50, f"Processing downloaded file...", is_done=False, event="refresh_ui")
-                ingest_file(temp_file_path, user_email)
+                ingest_file(temp_file_path, user_email, source_url_param=url)
                 publish_progress(user_email, 100, "URL content processed successfully.", is_done=True, event="refresh_ui")
     except requests.RequestException as e:
         print(f"Could not process URL {url}: {e}")
@@ -730,7 +953,7 @@ def ingest_email(user_email: str, message_id: str):
         # 1. Ingest the email body
         if body:
             publish_progress(user_email, 30, f"Processing email body...", is_done=False)
-            vector = text_embedder_model.encode(body).tolist()
+            vector = get_text_embedder().encode(body).tolist()
             
             # Use the Gmail message ID as a unique ID for the email body's vector
             point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, message_id))
@@ -802,7 +1025,7 @@ def bulk_ingest_emails(user_email: str, category: str):
         return
 
     # Check which emails are already synced
-    qdrant_client_instance = qdrant_client.QdrantClient(url="http://localhost:6333")
+    qdrant_client_instance = qdrant_client.QdrantClient(url=settings.qdrant_url)
     points, _ = qdrant_client_instance.scroll(
         collection_name=TEXT_COLLECTION_NAME,
         scroll_filter=rest.Filter(must=[

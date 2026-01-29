@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from './config/api';
 import OneDriveFileSelection from './OneDriveFileSelection';
 import OneDriveFileUpdates from './OneDriveFileUpdates';
 import './App.css';
@@ -19,7 +20,7 @@ export default function OneDriveManagement({ currentUser, setIsSyncing, setActiv
   useEffect(() => {
     if (currentUser) {
       // Check for OneDrive updates
-      fetch('http://localhost:8000/onedrive/check-updates', { 
+      fetch(`${API_BASE_URL}/onedrive/check-updates`, { 
         method: 'POST',
         credentials: 'include' 
       }).then(res => res.json())

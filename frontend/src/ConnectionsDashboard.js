@@ -3,6 +3,7 @@ import FileNode from './FileNode';
 import OneDriveFileNode from './OneDriveFileNode';
 // import Settings from './Settings'; // Currently not used
 import './ConnectionsDashboard.css';
+import { API_BASE_URL } from './config/api';
 
 // This component receives props from App.js to interact with the global state
 export default function ConnectionsDashboard({ currentUser, setIsSyncing, refreshTrigger, setActiveTaskId, setActiveTaskCount }) {
@@ -23,7 +24,7 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
   const fetchSources = useCallback(async () => {
     if (!currentUser) return;
     try {
-      const response = await fetch('http://localhost:8000/sources', { credentials: 'include' });
+      const response = await fetch(`${API_BASE_URL}/sources`, { credentials: 'include' });
       const data = await response.json();
       setSourceFiles(data.sources || []);
     } catch (error) {
@@ -33,10 +34,14 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
 
   const fetchDriveTree = useCallback(async () => {
     if (!currentUser) return;
-    setDriveFiles([]); 
+    // Only fetch if Google Drive is connected
+    if (!currentUser.connected_services?.includes('google_drive')) {
+      setDriveFiles([]);
+      return;
+    }
 
     try {
-      const response = await fetch('http://localhost:8000/drive/synced-tree/root', { credentials: 'include' });
+      const response = await fetch(`${API_BASE_URL}/drive/synced-tree/root`, { credentials: 'include' });
       if (response.ok) {
         const data = await response.json();
         const sortedFiles = (data.files || []).sort((a, b) => {
@@ -55,10 +60,14 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
 
   const fetchOneDriveTree = useCallback(async () => {
     if (!currentUser) return;
-    setOneDriveFiles([]);
+    // Only fetch if OneDrive is connected
+    if (!currentUser.connected_services?.includes('onedrive')) {
+      setOneDriveFiles([]);
+      return;
+    }
 
     try {
-      const response = await fetch('http://localhost:8000/api/onedrive/synced-tree', { credentials: 'include' });
+      const response = await fetch(`${API_BASE_URL}/api/onedrive/synced-tree`, { credentials: 'include' });
       if (response.ok) {
         const data = await response.json();
         const sortedFiles = (data.tree || []).sort((a, b) => {
@@ -95,7 +104,7 @@ export default function ConnectionsDashboard({ currentUser, setIsSyncing, refres
     const uploadPromises = files.map(file => {
         const formData = new FormData();
         formData.append('file', file);
-        return fetch('http://localhost:8000/upload', {
+        return fetch(`${API_BASE_URL}/upload`, {
             method: 'POST',
             body: formData,
             credentials: 'include'
@@ -127,7 +136,7 @@ const handleOneDriveRefresh = async () => {
     if (!urlInput.trim()) return;
     try {
       setIsSyncing(true);
-      const response = await fetch('http://localhost:8000/ingest_url', {
+      const response = await fetch(`${API_BASE_URL}/ingest_url`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: urlInput }), credentials: 'include'
       });
@@ -143,7 +152,7 @@ const handleOneDriveRefresh = async () => {
   const handleDelete = async (fileName) => {
     if (!window.confirm(`Are you sure you want to delete ${fileName}?`)) return;
     try {
-      await fetch('http://localhost:8000/delete', {
+      await fetch(`${API_BASE_URL}/delete`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ filename: fileName }), credentials: 'include'
       });

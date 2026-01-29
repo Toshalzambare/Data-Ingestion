@@ -415,6 +415,11 @@ async def get_current_user(
 ):
     """Get current authenticated user"""
     user = AuthService.get_current_user(request, db)
+
+    # Get connected services for this user
+    connectors = db.query(Connector.service_name).filter(Connector.user_id == user.id).all()
+    connected_services = [c.service_name for c in connectors]
+
     return {
         "id": user.id,
         "email": user.email,
@@ -424,7 +429,8 @@ async def get_current_user(
         "mobile_number": user.mobile_number,
         "email_verified": user.email_verified,
         "created_at": user.created_at,
-        "has_password": bool(user.hashed_password)
+        "has_password": bool(user.hashed_password),
+        "connected_services": connected_services
     }
 
 

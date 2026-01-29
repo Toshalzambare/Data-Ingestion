@@ -1,9 +1,9 @@
-/* General Citation Panel Styles - Grouped by File */
+/* General Citation Panel - Clean Professional Light Theme */
 .general-citation-panel {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: #0d1117;
+  background: #f8fafc;
   overflow: hidden;
   width: 100%;
 }
@@ -11,8 +11,8 @@
 /* Panel Header */
 .general-citation-panel .panel-header {
   padding: 16px;
-  border-bottom: 1px solid #30363d;
-  background: #161b22;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
 }
 
 .general-citation-panel .panel-header h3 {
@@ -22,24 +22,25 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #c9d1d9;
+  color: #1e293b;
 }
 
 .general-citation-panel .panel-header svg {
-  color: #58a6ff;
+  color: #3b82f6;
 }
 
 .general-citation-panel .citation-count {
   display: block;
   font-size: 12px;
-  color: #8b949e;
+  color: #64748b;
   margin-top: 4px;
 }
 
 /* Panel Tools */
 .general-citation-panel .panel-tools {
   padding: 12px 16px;
-  border-bottom: 1px solid #30363d;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
 }
 
 .general-citation-panel .citation-search {
@@ -51,25 +52,26 @@
 .general-citation-panel .citation-search svg {
   position: absolute;
   left: 12px;
-  color: #8b949e;
+  color: #94a3b8;
   pointer-events: none;
 }
 
 .general-citation-panel .citation-search input {
   width: 100%;
   padding: 8px 12px 8px 36px;
-  border: 1px solid #30363d;
+  border: 1px solid #e2e8f0;
   border-radius: 6px;
   font-size: 14px;
   outline: none;
   transition: all 0.2s ease;
-  background: #0d1117;
-  color: #c9d1d9;
+  background: #f8fafc;
+  color: #334155;
 }
 
 .general-citation-panel .citation-search input:focus {
-  border-color: #58a6ff;
-  box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.1);
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  background: #ffffff;
 }
 
 /* Panel Content */
@@ -77,6 +79,7 @@
   flex: 1;
   overflow-y: auto;
   padding: 16px;
+  background: #f8fafc;
 }
 
 .general-citation-panel .citations-list {
@@ -87,20 +90,21 @@
 
 /* File Citation Group */
 .file-citation-group {
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  background: #0d1117;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
   overflow: hidden;
   transition: all 0.2s ease;
 }
 
 .file-citation-group:hover {
-  border-color: #484f58;
+  border-color: #cbd5e1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
 .file-citation-group .file-header {
   padding: 12px;
-  background: #161b22;
+  background: #f8fafc;
   cursor: pointer;
   display: flex;
   justify-content: space-between;
@@ -109,7 +113,7 @@
 }
 
 .file-citation-group .file-header:hover {
-  background: #1c2128;
+  background: #f1f5f9;
 }
 
 .file-citation-group .file-info {
@@ -121,13 +125,13 @@
 }
 
 .file-citation-group .file-icon {
-  color: #58a6ff;
+  color: #3b82f6;
   flex-shrink: 0;
 }
 
 .file-citation-group .file-name {
   font-weight: 500;
-  color: #c9d1d9;
+  color: #334155;
   font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -136,11 +140,11 @@
 }
 
 .file-citation-group .excerpt-count {
-  color: #8b949e;
+  color: #64748b;
   font-size: 12px;
   margin-left: auto;
   padding: 2px 8px;
-  background: #21262d;
+  background: #e2e8f0;
   border-radius: 12px;
   flex-shrink: 0;
 }
@@ -156,8 +160,8 @@
 .file-citation-group .view-file-btn,
 .file-citation-group .open-file-btn {
   background: transparent;
-  border: 1px solid #30363d;
-  color: #8b949e;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
   padding: 4px 8px;
   border-radius: 4px;
   cursor: pointer;
@@ -170,33 +174,34 @@
 .file-citation-group .expand-toggle:hover,
 .file-citation-group .view-file-btn:hover,
 .file-citation-group .open-file-btn:hover {
-  background: #30363d;
-  color: #58a6ff;
-  border-color: #58a6ff;
+  background: #f1f5f9;
+  color: #3b82f6;
+  border-color: #3b82f6;
 }
 
 /* Excerpts List */
 .excerpts-list {
   padding: 8px;
-  background: #0d1117;
+  background: #f8fafc;
   max-height: 400px;
   overflow-y: auto;
-  border-top: 1px solid #30363d;
+  border-top: 1px solid #e2e8f0;
 }
 
 .excerpt-item {
   padding: 10px 12px;
   margin-bottom: 8px;
-  background: #161b22;
-  border: 1px solid #30363d;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
   border-radius: 6px;
   cursor: pointer;
   transition: all 0.2s ease;
+  position: relative;
 }
 
 .excerpt-item:hover {
-  background: #1c2128;
-  border-color: #58a6ff;
+  background: #f8fafc;
+  border-color: #3b82f6;
   transform: translateX(2px);
 }
 
@@ -212,26 +217,26 @@
 }
 
 .excerpt-number {
-  color: #58a6ff;
+  color: #3b82f6;
   font-weight: 600;
   font-size: 13px;
   padding: 2px 6px;
-  background: rgba(88, 166, 255, 0.1);
+  background: #eff6ff;
   border-radius: 4px;
 }
 
 .excerpt-score {
-  color: #39d353;
+  color: #16a34a;
   font-size: 11px;
   font-weight: 500;
   padding: 2px 8px;
-  background: rgba(57, 211, 83, 0.1);
-  border: 1px solid rgba(57, 211, 83, 0.3);
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
   border-radius: 12px;
 }
 
 .excerpt-text {
-  color: #8b949e;
+  color: #64748b;
   font-size: 13px;
   line-height: 1.5;
   overflow: hidden;
@@ -243,8 +248,8 @@
 .excerpt-question {
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px solid #21262d;
-  color: #7d8590;
+  border-top: 1px solid #e2e8f0;
+  color: #94a3b8;
   font-size: 11px;
   font-style: italic;
   overflow: hidden;
@@ -260,11 +265,11 @@
   justify-content: center;
   padding: 48px 24px;
   text-align: center;
-  color: #8b949e;
+  color: #64748b;
 }
 
 .general-citation-panel .empty-state svg {
-  color: #484f58;
+  color: #cbd5e1;
   margin-bottom: 16px;
 }
 
@@ -272,27 +277,27 @@
   margin: 0 0 4px 0;
   font-size: 16px;
   font-weight: 500;
-  color: #c9d1d9;
+  color: #334155;
 }
 
 .general-citation-panel .empty-state span {
   font-size: 14px;
-  color: #8b949e;
+  color: #64748b;
 }
 
 /* Panel Footer */
 .general-citation-panel .panel-footer {
   padding: 12px 16px;
-  border-top: 1px solid #30363d;
-  background: #161b22;
+  border-top: 1px solid #e2e8f0;
+  background: #ffffff;
   display: flex;
   gap: 8px;
 }
 
 .general-citation-panel .citation-action-btn {
   flex: 1;
-  background: #21262d;
-  border: 1px solid #30363d;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   padding: 8px 16px;
   border-radius: 6px;
   font-size: 13px;
@@ -302,14 +307,14 @@
   justify-content: center;
   gap: 6px;
   transition: all 0.2s ease;
-  color: #c9d1d9;
+  color: #334155;
   font-weight: 500;
 }
 
 .general-citation-panel .citation-action-btn:hover {
-  background: #30363d;
-  border-color: #58a6ff;
-  color: #58a6ff;
+  background: #f1f5f9;
+  border-color: #3b82f6;
+  color: #3b82f6;
   transform: translateY(-1px);
 }
 
@@ -321,19 +326,19 @@
 
 .general-citation-panel .panel-content::-webkit-scrollbar-track,
 .excerpts-list::-webkit-scrollbar-track {
-  background: #161b22;
+  background: #f8fafc;
   border-radius: 3px;
 }
 
 .general-citation-panel .panel-content::-webkit-scrollbar-thumb,
 .excerpts-list::-webkit-scrollbar-thumb {
-  background: #30363d;
+  background: #cbd5e1;
   border-radius: 3px;
 }
 
 .general-citation-panel .panel-content::-webkit-scrollbar-thumb:hover,
 .excerpts-list::-webkit-scrollbar-thumb:hover {
-  background: #484f58;
+  background: #94a3b8;
 }
 
 /* Animation for smooth transitions */
@@ -358,13 +363,14 @@
   min-width: 320px;
   max-width: 450px;
   height: 100%;
-  background: #0d1117;
-  border-left: 1px solid #30363d;
+  background: #ffffff;
+  border-left: 1px solid #e2e8f0;
   display: flex;
   flex-direction: column;
-  color: #c9d1d9;
+  color: #334155;
   flex-shrink: 0;
 }
+
 /* Remove Button Styles */
 .remove-file-btn,
 .remove-excerpt-btn {
@@ -383,7 +389,7 @@
 .remove-file-btn:hover,
 .remove-excerpt-btn:hover {
   opacity: 1;
-  background: rgba(239, 68, 68, 0.1);
+  background: #fef2f2;
 }
 
 .remove-file-btn svg,
@@ -405,21 +411,17 @@
   pointer-events: all;
 }
 
-.excerpt-item {
-  position: relative;
-}
-
 .excerpt-item:hover .remove-excerpt-btn {
   opacity: 1;
 }
 
 .excerpt-item .remove-excerpt-btn:hover {
   opacity: 1;
-  background: rgba(239, 68, 68, 0.1);
+  background: #fef2f2;
 }
 
 .excerpt-content {
-  padding-right: 40px; /* Make room for X button */
+  padding-right: 40px;
   position: relative;
   z-index: 1;
 }

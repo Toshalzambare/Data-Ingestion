@@ -11,18 +11,24 @@ FROM python:3.11-slim AS builder
 
 WORKDIR /build
 
-# Install build dependencies
+# Install build dependencies (git removed - not needed, saves ~50MB)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
-    git \
     && rm -rf /var/lib/apt/lists/*
+
+# Upgrade pip and install build tools
+RUN pip install --upgrade pip setuptools wheel
 
 # Copy requirements and build wheels
 COPY requirements.txt .
 
 # Build wheels for all dependencies (faster installation in final stage)
-RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
+# Added retries and increased timeout for large packages like torch
+RUN pip wheel --no-cache-dir --wheel-dir /wheels \
+    --timeout 300 \
+    --retries 5 \
+    -r requirements.txt
 
 
 # ─────────────────────────────────────────────────────────────────────────────────
@@ -41,7 +47,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/code \
     # Reduce memory usage for transformers
     TRANSFORMERS_CACHE=/tmp/transformers_cache \
-    HF_HOME=/tmp/huggingface
+    HF_HOME=/tmp/huggingface \
+    # Prevent SIGSEGV in forked processes (Celery workers)
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    TOKENIZERS_PARALLELISM=false
 
 WORKDIR /code
 
@@ -52,8 +63,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     # For health checks
     wget \
-    # For OpenCV
-    libgl1-mesa-glx \
+    # For OpenCV (libgl1 replaces deprecated libgl1-mesa-glx)
+    libgl1 \
     libglib2.0-0 \
     # For patool (archive extraction)
     p7zip-full \
@@ -86,13 +97,13 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 # Default command: Gunicorn with Uvicorn workers for production
 # - workers: Number of worker processes (2-4 x CPU cores)
 # - timeout: Request timeout in seconds
-# - keepalive: Keep-alive connections timeout
+# - keep-alive: Keep-alive connections timeout
 CMD ["gunicorn", "main:app", \
     "-k", "uvicorn.workers.UvicornWorker", \
     "--bind", "0.0.0.0:8000", \
     "--workers", "4", \
     "--timeout", "120", \
-    "--keepalive", "5", \
+    "--keep-alive", "5", \
     "--access-logfile", "-", \
     "--error-logfile", "-", \
     "--capture-output"]

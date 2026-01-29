@@ -1,7 +1,10 @@
+/* Drive Management - Clean Professional Light Theme */
 .drive-management {
   padding: 20px;
   max-width: 1200px;
   margin: 0 auto;
+  background: #f8fafc;
+  min-height: 100vh;
 }
 
 .drive-header {
@@ -10,13 +13,14 @@
   align-items: center;
   margin-bottom: 20px;
   padding-bottom: 20px;
-  border-bottom: 2px solid #e5e7eb;
+  border-bottom: 2px solid #e2e8f0;
 }
 
 .drive-header h2 {
   font-size: 24px;
-  color: #1f2937;
+  color: #1e293b;
   margin: 0;
+  font-weight: 600;
 }
 
 .storage-info {
@@ -28,7 +32,7 @@
 .storage-bar {
   width: 200px;
   height: 8px;
-  background-color: #e5e7eb;
+  background-color: #e2e8f0;
   border-radius: 4px;
   overflow: hidden;
 }
@@ -41,7 +45,7 @@
 
 .storage-text {
   font-size: 12px;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .drive-toolbar {
@@ -50,8 +54,9 @@
   align-items: center;
   margin-bottom: 20px;
   padding: 15px;
-  background-color: #f9fafb;
+  background-color: #ffffff;
   border-radius: 8px;
+  border: 1px solid #e2e8f0;
 }
 
 .search-bar {
@@ -64,14 +69,26 @@
 .search-bar input {
   flex: 1;
   padding: 8px 12px;
-  border: 1px solid #d1d5db;
+  border: 1px solid #e2e8f0;
   border-radius: 6px;
   font-size: 14px;
+  color: #334155;
+  background: #f8fafc;
+}
+
+.search-bar input:focus {
+  outline: none;
+  border-color: #3b82f6;
+  background: #ffffff;
+}
+
+.search-bar input::placeholder {
+  color: #94a3b8;
 }
 
 .search-bar button {
   padding: 8px 16px;
-  background-color: #6366f1;
+  background-color: #3b82f6;
   color: white;
   border: none;
   border-radius: 6px;
@@ -81,7 +98,7 @@
 }
 
 .search-bar button:hover {
-  background-color: #4f46e5;
+  background-color: #2563eb;
 }
 
 .view-modes {
@@ -91,18 +108,24 @@
 
 .view-modes button {
   padding: 8px 16px;
-  background-color: white;
-  border: 1px solid #d1d5db;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
   border-radius: 6px;
   cursor: pointer;
   font-size: 14px;
+  color: #64748b;
   transition: all 0.2s;
 }
 
+.view-modes button:hover {
+  background-color: #f8fafc;
+  color: #334155;
+}
+
 .view-modes button.active {
-  background-color: #6366f1;
+  background-color: #3b82f6;
   color: white;
-  border-color: #6366f1;
+  border-color: #3b82f6;
 }
 
 .error-message {
@@ -114,6 +137,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  border: 1px solid #fecaca;
 }
 
 .connect-link {
@@ -128,16 +152,20 @@
   text-decoration: none;
 }
 
+.connect-link:hover {
+  background-color: #b91c1c;
+}
+
 .loading {
   text-align: center;
   padding: 40px;
-  color: #6b7280;
+  color: #64748b;
   font-size: 16px;
 }
 
 .file-tree {
-  background-color: white;
-  border: 1px solid #e5e7eb;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   padding: 20px;
   min-height: 400px;
@@ -153,7 +181,7 @@
 }
 
 .file-item:hover {
-  background-color: #f9fafb;
+  background-color: #f8fafc;
 }
 
 .folder-toggle {
@@ -163,6 +191,7 @@
   font-size: 18px;
   padding: 0;
   margin-right: 8px;
+  color: #64748b;
 }
 
 .file-item input[type="checkbox"] {
@@ -173,7 +202,7 @@
 .file-name {
   flex: 1;
   font-size: 14px;
-  color: #374151;
+  color: #334155;
 }
 
 .folder-name {
@@ -182,7 +211,7 @@
 
 .file-size {
   font-size: 12px;
-  color: #9ca3af;
+  color: #94a3b8;
   margin-left: auto;
 }
 
@@ -200,14 +229,14 @@
   display: flex;
   align-items: center;
   padding: 12px;
-  background-color: white;
-  border: 1px solid #e5e7eb;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   transition: all 0.2s;
 }
 
 .file-list .file-item:hover {
-  border-color: #6366f1;
+  border-color: #3b82f6;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
 }
 
@@ -225,21 +254,21 @@
 
 .file-path {
   font-size: 11px;
-  color: #9ca3af;
+  color: #94a3b8;
   margin-top: 2px;
 }
 
 .file-modified {
   font-size: 12px;
-  color: #6b7280;
+  color: #64748b;
   margin-left: 10px;
 }
 
 .sync-toolbar {
   position: sticky;
   bottom: 0;
-  background-color: white;
-  border-top: 2px solid #e5e7eb;
+  background-color: #ffffff;
+  border-top: 2px solid #e2e8f0;
   padding: 15px 20px;
   display: flex;
   align-items: center;
@@ -249,7 +278,7 @@
 }
 
 .sync-toolbar span {
-  color: #374151;
+  color: #334155;
   font-size: 14px;
 }
 
@@ -263,12 +292,12 @@
 }
 
 .sync-toolbar button:first-of-type {
-  background-color: #f3f4f6;
-  color: #374151;
+  background-color: #f1f5f9;
+  color: #334155;
 }
 
 .sync-toolbar button:first-of-type:hover {
-  background-color: #e5e7eb;
+  background-color: #e2e8f0;
 }
 
 .sync-button {

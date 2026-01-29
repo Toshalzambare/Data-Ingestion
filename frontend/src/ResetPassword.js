@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
+import { API_BASE_URL } from './config/api';
 import './ResetPassword.css';
 
 function ResetPassword() {
@@ -38,7 +39,7 @@ function ResetPassword() {
 
   const fetchUserInfo = async (email) => {
     try {
-      const response = await fetch(`http://localhost:8000/auth/user-info?email=${email}`, {
+      const response = await fetch(`${API_BASE_URL}/auth/user-info?email=${email}`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -127,7 +128,7 @@ function ResetPassword() {
     setMessage('');
 
     try {
-      const response = await fetch('http://localhost:8000/auth/reset-password', {
+      const response = await fetch(`${API_BASE_URL}/auth/reset-password`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

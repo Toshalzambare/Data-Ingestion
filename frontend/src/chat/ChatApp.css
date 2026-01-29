@@ -1,61 +1,64 @@
+/* ChatApp - Clean Professional Light Theme */
+
 .chat-app {
-  height: calc(100vh - 48px); /* Subtract navigation bar height */
+  height: calc(100vh - 48px);
   width: 100vw;
   display: flex;
   flex-direction: column;
-  background: #0d1117;
+  background: #f8fafc;
   overflow: hidden;
   position: fixed;
-  top: 48px; /* Start below navigation bar */
+  top: 48px;
   left: 0;
   right: 0;
   bottom: 0;
 }
 
 .chat-app-header {
-  background: #161b22;
-  border-bottom: 1px solid #30363d;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
   padding: 0;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.2);
 }
 
 .chat-tabs {
   display: flex;
   gap: 0;
-  border-bottom: 2px solid #30363d;
-  padding-left: 120px; /* Space for hamburger menu button to avoid overlap */
-  padding-right: 120px; /* Balance the padding for visual symmetry */
-  justify-content: center; /* Center the tabs in available space */
+  border-bottom: 1px solid #e2e8f0;
+  padding-left: 120px;
+  padding-right: 120px;
+  justify-content: center;
+  background: #ffffff;
 }
 
 .chat-tab {
-  flex: 0 1 200px; /* Don't grow to fill space, maintain fixed width */
+  flex: 0 1 200px;
   min-width: 150px;
-  padding: 16px 24px;
+  padding: 14px 24px;
   background: transparent;
   border: none;
-  border-bottom: 3px solid transparent;
-  color: #8b949e;
-  font-size: 15px;
+  border-bottom: 2px solid transparent;
+  color: #64748b;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: all 0.15s ease;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   position: relative;
-  top: 2px;
+  top: 1px;
 }
 
 .chat-tab:hover:not(:disabled) {
-  background: rgba(139, 148, 158, 0.1);
-  color: #c9d1d9;
+  background: #f8fafc;
+  color: #334155;
 }
 
 .chat-tab.active {
-  color: #58a6ff;
-  border-bottom-color: #58a6ff;
-  background: #0d1117;
+  color: #3b82f6;
+  border-bottom-color: #3b82f6;
+  background: #ffffff;
 }
 
 .chat-tab:disabled {
@@ -64,19 +67,19 @@
 }
 
 .tab-icon {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
 
 .chat-app-info {
   padding: 12px 24px;
-  background: #161b22;
-  border-top: 1px solid #30363d;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
 }
 
 .info-text {
   font-size: 13px;
-  color: #8b949e;
+  color: #64748b;
   font-style: italic;
 }
 
@@ -86,6 +89,7 @@
   position: relative;
   width: 100vw;
   display: flex;
+  background: #f8fafc;
 }
 
 /* Loading overlay */
@@ -95,7 +99,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(13, 17, 23, 0.9);
+  background: rgba(248, 250, 252, 0.9);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -103,44 +107,44 @@
 }
 
 .chat-loading-spinner {
-  width: 48px;
-  height: 48px;
-  border: 4px solid #30363d;
-  border-top-color: #58a6ff;
+  width: 40px;
+  height: 40px;
+  border: 3px solid #e2e8f0;
+  border-top-color: #3b82f6;
   border-radius: 50%;
-  animation: spin 1s linear infinite;
+  animation: spin 0.8s linear infinite;
 }
 
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
 
-/* Responsive styles for chat tabs */
+/* Responsive */
 @media (max-width: 768px) {
   .chat-tabs {
-    padding-left: 80px; /* Less padding on mobile */
-    justify-content: flex-start; /* Align to start on small screens */
-    overflow-x: auto; /* Allow horizontal scroll if needed */
+    padding-left: 80px;
+    justify-content: flex-start;
+    overflow-x: auto;
   }
-  
+
   .chat-tab {
-    min-width: 120px; /* Smaller minimum width on mobile */
-    padding: 12px 16px; /* Smaller padding */
-    font-size: 14px;
+    min-width: 120px;
+    padding: 12px 16px;
+    font-size: 13px;
   }
 }
 
 @media (max-width: 480px) {
   .chat-tabs {
-    padding-left: 70px; /* Even less padding on very small screens */
+    padding-left: 70px;
   }
-  
+
   .chat-tab {
     min-width: 100px;
     padding: 10px 12px;
-    font-size: 13px;
+    font-size: 12px;
   }
-  
+
   .tab-icon {
     width: 16px;
     height: 16px;

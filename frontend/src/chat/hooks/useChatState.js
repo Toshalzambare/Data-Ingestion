@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 
-const API_BASE_URL = 'http://localhost:8000';
+// Use environment variable for API URL, fallback to empty string for same-origin requests through nginx
+const API_BASE_URL = process.env.REACT_APP_API_URL || '';
 
 export const useChatState = (mode = 'general') => {
   const [sessions, setSessions] = useState([]);
@@ -230,7 +231,7 @@ export const useChatState = (mode = 'general') => {
       setIsLoading(false);
       abortControllerRef.current = null;
     }
-  }, [currentSession, activeFocusSession]);
+  }, [currentSession, activeFocusSession, focusSessions]);
 
   // Search files (research mode)
   const searchFiles = useCallback(async (query, chatHistory = []) => {

@@ -82,6 +82,31 @@ class PendingUpdate(Base):
     timestamp = Column(DateTime, server_default=func.now(), nullable=False)
 
 
+class IndexedFile(Base):
+    """Tracks all files indexed in the knowledge base (manual uploads, URLs, etc.)."""
+    __tablename__ = "indexed_files"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_email = Column(String, index=True, nullable=False)
+    file_name = Column(String, nullable=False)
+    file_id = Column(String, index=True, nullable=False)  # Unique identifier for the file
+    source_type = Column(String, nullable=False)  # 'manual_upload', 'url', 'google_drive', 'onedrive', 'email'
+    source_url = Column(String, nullable=True)  # Original URL for URL ingestions
+    file_size = Column(Integer, nullable=True)  # File size in bytes
+    content_type = Column(String, nullable=True)  # MIME type
+    minio_path = Column(String, nullable=True)  # Path in MinIO storage
+    status = Column(String, default='indexed', nullable=False)  # 'pending', 'indexing', 'indexed', 'failed'
+    error_message = Column(Text, nullable=True)  # Error message if indexing failed
+    chunk_count = Column(Integer, default=0)  # Number of chunks created
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    # Unique constraint to prevent duplicate entries
+    __table_args__ = (
+        Index('ix_indexed_files_user_file', 'user_email', 'file_id', unique=True),
+    )
+
+
 class ChatSession(Base):
     """Chat sessions to organize conversation history."""
     __tablename__ = "chat_sessions"

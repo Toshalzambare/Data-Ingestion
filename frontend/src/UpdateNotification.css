@@ -1,12 +1,12 @@
+/* Update Notification - Clean Professional Light Theme */
 .update-notification {
   position: fixed;
   bottom: 20px;
   left: 20px;
-  background: linear-gradient(135deg, rgba(30, 41, 59, 0.95) 0%, rgba(15, 23, 42, 0.95) 100%);
-  backdrop-filter: blur(20px);
+  background: #ffffff;
   border-radius: 12px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 0 40px rgba(99, 102, 241, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+  border: 1px solid #e2e8f0;
   min-width: 350px;
   max-width: 450px;
   z-index: 1000;
@@ -33,9 +33,9 @@
   display: flex;
   align-items: center;
   padding: 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid #e2e8f0;
   cursor: pointer;
-  background: rgba(0, 0, 0, 0.2);
+  background: #f8fafc;
   border-radius: 12px 12px 0 0;
 }
 
@@ -49,7 +49,7 @@
   position: absolute;
   top: -8px;
   right: -8px;
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  background: #ef4444;
   color: white;
   border-radius: 50%;
   width: 20px;
@@ -70,17 +70,13 @@
 .notification-title {
   font-weight: 600;
   font-size: 15px;
-  color: #ffffff;
+  color: #1e293b;
   margin-bottom: 4px;
-  background: linear-gradient(135deg, #818cf8 0%, #c084fc 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
 }
 
 .notification-summary {
   font-size: 13px;
-  color: #b8c5d6;
+  color: #64748b;
 }
 
 .notification-actions {
@@ -91,9 +87,9 @@
 
 .notification-expand-btn,
 .notification-close-btn {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #b8c5d6;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
   cursor: pointer;
   padding: 4px 8px;
   font-size: 16px;
@@ -103,9 +99,9 @@
 
 .notification-expand-btn:hover,
 .notification-close-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
-  border-color: rgba(99, 102, 241, 0.3);
+  background: #e2e8f0;
+  color: #1e293b;
+  border-color: #cbd5e1;
   transform: scale(1.05);
 }
 
@@ -141,17 +137,17 @@
 }
 
 .notification-updates-list::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
+  background: #f8fafc;
   border-radius: 3px;
 }
 
 .notification-updates-list::-webkit-scrollbar-thumb {
-  background: rgba(99, 102, 241, 0.3);
+  background: #cbd5e1;
   border-radius: 3px;
 }
 
 .notification-updates-list::-webkit-scrollbar-thumb:hover {
-  background: rgba(99, 102, 241, 0.5);
+  background: #94a3b8;
 }
 
 .notification-update-item {
@@ -159,15 +155,15 @@
   align-items: center;
   padding: 10px;
   margin-bottom: 8px;
-  background: rgba(255, 255, 255, 0.05);
+  background: #f8fafc;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  border: 1px solid #e2e8f0;
   transition: all 0.2s ease;
 }
 
 .notification-update-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(99, 102, 241, 0.2);
+  background: #f1f5f9;
+  border-color: #3b82f6;
   transform: translateX(4px);
 }
 
@@ -189,27 +185,27 @@
 }
 
 .update-type-indicator.added {
-  background: rgba(16, 185, 129, 0.2);
-  color: #10b981;
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: #f0fdf4;
+  color: #16a34a;
+  border: 1px solid #bbf7d0;
 }
 
 .update-type-indicator.modified {
-  background: rgba(245, 158, 11, 0.2);
-  color: #f59e0b;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: #fffbeb;
+  color: #d97706;
+  border: 1px solid #fcd34d;
 }
 
 .update-type-indicator.deleted {
-  background: rgba(239, 68, 68, 0.2);
-  color: #ef4444;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
 }
 
 .update-file-name {
   flex: 1;
   font-size: 13px;
-  color: #ffffff;
+  color: #334155;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -218,7 +214,7 @@
 .notification-more {
   padding: 8px 0;
   font-size: 13px;
-  color: #b8c5d6;
+  color: #64748b;
   font-style: italic;
   text-align: center;
 }
@@ -226,7 +222,7 @@
 .notification-view-btn {
   width: 100%;
   padding: 12px;
-  background: linear-gradient(135deg, #6366f1 0%, #818cf8 100%);
+  background: #3b82f6;
   color: white;
   border: none;
   border-radius: 8px;
@@ -234,15 +230,13 @@
   font-weight: 600;
   cursor: pointer;
   transition: all 0.3s ease;
-  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.25);
 }
 
 .notification-view-btn:hover {
-  background: linear-gradient(135deg, #818cf8 0%, #a78bfa 100%);
+  background: #2563eb;
   transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.4);
+  box-shadow: 0 6px 20px rgba(59, 130, 246, 0.35);
 }
 
 .notification-view-btn:active {
@@ -258,7 +252,7 @@
     min-width: auto;
     max-width: none;
   }
-  
+
   .update-notification.expanded {
     max-width: none;
   }

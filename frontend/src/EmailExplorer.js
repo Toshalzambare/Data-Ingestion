@@ -1,6 +1,7 @@
 // In frontend/src/EmailExplorer.js
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react'; // <-- ADD useMemo
+import { API_BASE_URL } from './config/api';
 import EmailThreadNode from './EmailThreadNode';
 
 export default function EmailExplorer({ currentUser, setIsSyncing, refreshTrigger }) {
@@ -29,7 +30,7 @@ export default function EmailExplorer({ currentUser, setIsSyncing, refreshTrigge
   const handleSyncAll = async () => {
     setIsSyncing(true);
     try {
-        await fetch(`http://localhost:8000/emails/sync-all`, {
+        await fetch(`${API_BASE_URL}/emails/sync-all`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ category: category }),
@@ -49,7 +50,7 @@ const handleDeSyncAll = async () => {
     }
     setIsSyncing(true);
     try {
-        await fetch(`http://localhost:8000/emails/desync-all`, {
+        await fetch(`${API_BASE_URL}/emails/desync-all`, {
             method: 'POST',
             credentials: 'include'
         });
@@ -68,7 +69,7 @@ const fetchEmails = useCallback(async (token = null) => { // FIX #1: Accepts a t
   setSyncedIds(new Set());
   setCurrentPageToken(token);
   
-  const url = `http://localhost:8000/emails/list/${category}${token ? `?page_token=${token}` : ''}`; // FIX #2: URL is now dynamic
+  const url = `${API_BASE_URL}/emails/list/${category}${token ? `?page_token=${token}` : ''}`; // FIX #2: URL is now dynamic
 
   try {
     const response = await fetch(url, { credentials: 'include' });
@@ -80,7 +81,7 @@ const fetchEmails = useCallback(async (token = null) => { // FIX #1: Accepts a t
     // This part will now work correctly without a ReferenceError
     if (fetchedEmails.length > 0) {
       const emailIds = fetchedEmails.map(e => e.id);
-      const statusResponse = await fetch(`http://localhost:8000/emails/status`, {
+      const statusResponse = await fetch(`${API_BASE_URL}/emails/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email_ids: emailIds }),

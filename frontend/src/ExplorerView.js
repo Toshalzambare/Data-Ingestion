@@ -1,6 +1,7 @@
 // In src/ExplorerView.js
 
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from './config/api';
 
 // This component receives a function from App.js to handle tag clicks
 export default function ExplorerView({ onTagClick }) {
@@ -11,7 +12,7 @@ export default function ExplorerView({ onTagClick }) {
     const fetchTags = async () => {
       try {
         setIsLoading(true);
-        const response = await fetch('http://localhost:8000/tags', { credentials: 'include' });
+        const response = await fetch(`${API_BASE_URL}/tags`, { credentials: 'include' });
         if (response.ok) {
           const data = await response.json();
           setTags(data);

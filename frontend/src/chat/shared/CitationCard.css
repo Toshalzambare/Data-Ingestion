@@ -1,6 +1,7 @@
+/* Citation Card - Clean Professional Light Theme */
 .citation-card {
-  background: #161b22;
-  border: 1px solid #30363d;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   padding: 12px;
   cursor: pointer;
@@ -12,8 +13,8 @@
   position: absolute;
   top: 8px;
   right: 12px;
-  background: rgba(88, 166, 255, 0.2);
-  color: #58a6ff;
+  background: #eff6ff;
+  color: #3b82f6;
   padding: 2px 8px;
   border-radius: 12px;
   font-size: 12px;
@@ -21,8 +22,8 @@
 }
 
 .citation-question {
-  background: rgba(88, 166, 255, 0.1);
-  border-left: 3px solid #58a6ff;
+  background: #eff6ff;
+  border-left: 3px solid #3b82f6;
   padding: 8px;
   margin-bottom: 12px;
   border-radius: 0 4px 4px 0;
@@ -32,21 +33,21 @@
   display: block;
   font-size: 11px;
   text-transform: uppercase;
-  color: #58a6ff;
+  color: #3b82f6;
   font-weight: 600;
   margin-bottom: 4px;
 }
 
 .question-text {
   font-size: 13px;
-  color: #c9d1d9;
+  color: #334155;
   line-height: 1.4;
 }
 
 .citation-card:hover {
-  border-color: #58a6ff;
-  box-shadow: 0 2px 8px rgba(88, 166, 255, 0.15);
-  background: #1c2128;
+  border-color: #3b82f6;
+  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.12);
+  background: #f8fafc;
 }
 
 .citation-header {
@@ -60,7 +61,7 @@
   font-size: 20px;
   line-height: 1;
   flex-shrink: 0;
-  color: #58a6ff;
+  color: #3b82f6;
 }
 
 .citation-title {
@@ -71,7 +72,7 @@
 .file-name {
   font-size: 13px;
   font-weight: 500;
-  color: #c9d1d9;
+  color: #334155;
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -81,37 +82,37 @@
 
 .relevance-score {
   font-size: 11px;
-  color: #39d353;
+  color: #16a34a;
   font-weight: 500;
 }
 
 .citation-description {
   font-size: 12px;
-  color: #8b949e;
+  color: #64748b;
   margin-bottom: 8px;
   line-height: 1.4;
   font-style: italic;
 }
 
 .citation-content {
-  background: #0d1117;
+  background: #f8fafc;
   padding: 8px;
   border-radius: 4px;
   margin-bottom: 8px;
   font-size: 12px;
   line-height: 1.5;
-  color: #8b949e;
+  color: #64748b;
   max-height: 100px;
   overflow: hidden;
   position: relative;
   transition: max-height 0.3s ease;
-  border: 1px solid #30363d;
+  border: 1px solid #e2e8f0;
 }
 
 .content-label {
   font-size: 11px;
   text-transform: uppercase;
-  color: #58a6ff;
+  color: #3b82f6;
   font-weight: 600;
   margin-bottom: 6px;
   display: block;
@@ -129,7 +130,7 @@
 .expand-button {
   background: none;
   border: none;
-  color: #58a6ff;
+  color: #3b82f6;
   font-size: 12px;
   cursor: pointer;
   padding: 4px 0;
@@ -139,7 +140,7 @@
 }
 
 .expand-button:hover {
-  color: #79c0ff;
+  color: #2563eb;
   text-decoration: underline;
 }
 
@@ -152,10 +153,10 @@
 .action-btn {
   flex: 1;
   padding: 6px;
-  background: #161b22;
-  border: 1px solid #30363d;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 4px;
-  color: #8b949e;
+  color: #64748b;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -164,25 +165,25 @@
 }
 
 .action-btn:hover {
-  background: #1c2128;
-  border-color: #484f58;
-  color: #c9d1d9;
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #334155;
 }
 
 .action-btn.pin {
-  background: rgba(255, 152, 0, 0.1);
-  border-color: #ff9800;
-  color: #ff9800;
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #d97706;
 }
 
 .action-btn.pin:hover {
-  background: rgba(255, 152, 0, 0.2);
+  background: #fef3c7;
 }
 
 .action-btn.delete:hover {
-  background: rgba(244, 67, 54, 0.1);
-  border-color: #f85149;
-  color: #f85149;
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #ef4444;
 }
 
 .action-btn svg {
@@ -192,8 +193,8 @@
 
 /* Highlighted text in citations */
 .citation-highlight {
-  background: rgba(88, 166, 255, 0.2);
-  color: #79c0ff;
+  background: #eff6ff;
+  color: #1d4ed8;
   padding: 1px 4px;
   border-radius: 3px;
   font-weight: 500;
@@ -202,13 +203,13 @@
 /* Pulse animation for new citations */
 @keyframes citationPulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.4);
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4);
   }
   70% {
-    box-shadow: 0 0 0 10px rgba(88, 166, 255, 0);
+    box-shadow: 0 0 0 10px rgba(59, 130, 246, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(88, 166, 255, 0);
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0);
   }
 }
 
@@ -219,7 +220,7 @@
 /* Relevant Snippets Section */
 .relevant-snippets {
   margin-top: 12px;
-  border-top: 1px solid #30363d;
+  border-top: 1px solid #e2e8f0;
   padding-top: 12px;
 }
 
@@ -233,13 +234,13 @@
 .snippets-label {
   font-size: 12px;
   text-transform: uppercase;
-  color: #58a6ff;
+  color: #3b82f6;
   font-weight: 600;
 }
 
 .snippets-count {
-  background: rgba(88, 166, 255, 0.2);
-  color: #58a6ff;
+  background: #eff6ff;
+  color: #3b82f6;
   padding: 2px 6px;
   border-radius: 10px;
   font-size: 11px;
@@ -256,8 +257,8 @@
   display: flex;
   gap: 8px;
   padding: 8px;
-  background: #0d1117;
-  border: 1px solid #30363d;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 4px;
   margin-bottom: 6px;
   cursor: pointer;
@@ -265,24 +266,24 @@
 }
 
 .snippet-item:hover {
-  background: #1c2128;
-  border-color: #58a6ff;
+  background: #f1f5f9;
+  border-color: #3b82f6;
 }
 
 .snippet-number {
-  color: #58a6ff;
+  color: #3b82f6;
   font-weight: 600;
   font-size: 12px;
   flex-shrink: 0;
 }
 
 .snippet-text {
-  color: #8b949e;
+  color: #64748b;
   font-size: 12px;
   line-height: 1.4;
   flex: 1;
 }
 
 .snippet-item:hover .snippet-text {
-  color: #c9d1d9;
+  color: #334155;
 }

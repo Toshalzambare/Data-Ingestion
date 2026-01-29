@@ -108,12 +108,8 @@ services:
       QDRANT__SERVICE__GRPC_PORT: 6334
     networks:
       - app_network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
+    # Qdrant minimal image has no curl/wget/ps - disable healthcheck
+    # The backend will fail gracefully if Qdrant is unavailable
     # Production: Internal only
     # Uncomment for debugging: ports: ["6333:6333"]
 
@@ -127,6 +123,8 @@ services:
     image: rag-backend:${APP_VERSION:-latest}
     container_name: rag_backend
     restart: always
+    volumes:
+      - temp_files:/code/temp_files
     env_file:
       - .env.config
       - .env.secrets
@@ -146,15 +144,16 @@ services:
       minio:
         condition: service_healthy
       qdrant:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 60s
-    # Production: Internal only (accessed via nginx)
-    # Uncomment for debugging: ports: ["8000:8000"]
+    # Expose backend port for frontend API calls (frontend has hardcoded localhost:8000)
+    ports:
+      - "8000:8000"
 
   # ─────────────────────────────────────────────────────────────────────────────
   # CELERY WORKER - Background Task Processing
@@ -166,8 +165,10 @@ services:
     image: rag-backend:${APP_VERSION:-latest}
     container_name: rag_celery_worker
     restart: always
+    volumes:
+      - temp_files:/code/temp_files
     command: >
-      celery -A celery_worker.celery worker
+      celery -A celery_worker.celery_app worker
       --loglevel=info
       --concurrency=${CELERY_WORKERS:-4}
     env_file:
@@ -180,6 +181,9 @@ services:
       QDRANT_HOST: qdrant
     networks:
       - app_network
+    # Disable healthcheck - celery workers don't have a web server
+    healthcheck:
+      disable: true
     depends_on:
       backend:
         condition: service_healthy
@@ -198,7 +202,7 @@ services:
     image: rag-backend:${APP_VERSION:-latest}
     container_name: rag_celery_beat
     restart: always
-    command: celery -A celery_worker.celery beat --loglevel=info
+    command: celery -A celery_worker.celery_app beat --loglevel=info
     env_file:
       - .env.config
       - .env.secrets
@@ -209,6 +213,9 @@ services:
       QDRANT_HOST: qdrant
     networks:
       - app_network
+    # Disable healthcheck - celery beat doesn't have a web server
+    healthcheck:
+      disable: true
     depends_on:
       backend:
         condition: service_healthy
@@ -236,7 +243,8 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:80/health"]
+      # Use 127.0.0.1 instead of localhost to avoid IPv6 issues in Alpine
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:80/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -267,7 +275,8 @@ services:
       frontend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:80/health"]
+      # Use 127.0.0.1 instead of localhost to avoid IPv6 issues in Alpine
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:80/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -285,6 +294,8 @@ volumes:
   minio_data:
     driver: local
   qdrant_data:
+    driver: local
+  temp_files:
     driver: local
 
 

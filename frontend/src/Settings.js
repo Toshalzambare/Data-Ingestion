@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { API_BASE_URL } from './config/api';
 
 export default function Settings({ currentUser }) {
   const [rules, setRules] = useState([]);
@@ -9,7 +10,7 @@ export default function Settings({ currentUser }) {
   const fetchRules = useCallback(async () => {
     if (!currentUser) return;
     try {
-      const response = await fetch('http://localhost:8000/settings/rules', { credentials: 'include' });
+      const response = await fetch(`${API_BASE_URL}/settings/rules`, { credentials: 'include' });
       if (response.ok) {
         const data = await response.json();
         setRules(data.rules || []);
@@ -27,7 +28,7 @@ export default function Settings({ currentUser }) {
     e.preventDefault();
     if (!newRuleValue.trim()) return;
     try {
-      const response = await fetch('http://localhost:8000/settings/rules', {
+      const response = await fetch(`${API_BASE_URL}/settings/rules`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rule_type: newRuleType, value: newRuleValue }),
@@ -47,7 +48,7 @@ export default function Settings({ currentUser }) {
   const handleDeleteRule = async (ruleId) => {
     if (!window.confirm("Are you sure you want to delete this rule?")) return;
     try {
-      await fetch(`http://localhost:8000/settings/rules/${ruleId}`, {
+      await fetch(`${API_BASE_URL}/settings/rules/${ruleId}`, {
         method: 'DELETE',
         credentials: 'include'
       });

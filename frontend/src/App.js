@@ -23,6 +23,8 @@ import OneDriveManagement from './OneDriveManagement';
 import PermissionGate from './PermissionGate';
 import ForgotPassword from './ForgotPassword';
 import ResetPassword from './ResetPassword';
+import { API_BASE_URL } from './config/api';
+
 function App() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -199,7 +201,7 @@ function App() {
     
     setIsLoadingChats(true);
     try {
-      const data = await apiCall('http://localhost:8000/chats');
+      const data = await apiCall(`${API_BASE_URL}/chats`);
       setChatSessions(data.sessions || []);
       setChatError(null);
     } catch (error) {
@@ -237,8 +239,8 @@ function App() {
       }
       
       const endpoint = isUpdate 
-        ? `http://localhost:8000/chats/${chatData.id}`
-        : 'http://localhost:8000/chats';
+        ? `${API_BASE_URL}/chats/${chatData.id}`
+        : `${API_BASE_URL}/chats`;
       
       const method = isUpdate ? 'PUT' : 'POST';
       
@@ -272,7 +274,7 @@ function App() {
     if (!currentUser || !sessionId) return null;
     
     try {
-      const response = await apiCall(`http://localhost:8000/chats/${sessionId}/messages`, {
+      const response = await apiCall(`${API_BASE_URL}/chats/${sessionId}/messages`, {
         method: 'POST',
         body: JSON.stringify({
           content: messageContent,
@@ -297,7 +299,7 @@ function App() {
     if (!currentUser || !chatId) return false;
     
     try {
-      await apiCall(`http://localhost:8000/chats/${chatId}`, { method: 'DELETE' });
+      await apiCall(`${API_BASE_URL}/chats/${chatId}`, { method: 'DELETE' });
       
       // Immediately update local state
       setChatSessions(prev => prev.filter(chat => chat.id !== chatId));
@@ -325,7 +327,7 @@ function App() {
     if (!currentUser || !chatId) return null;
     
     try {
-      const data = await apiCall(`http://localhost:8000/chats/${chatId}`);
+      const data = await apiCall(`${API_BASE_URL}/chats/${chatId}`);
       // Ensure we have properly formatted data
       return {
         ...data,
@@ -528,7 +530,7 @@ function App() {
     
     try {
       // Create new chat in backend with focus mode
-      const response = await apiCall('http://localhost:8000/chats', {
+      const response = await apiCall(`${API_BASE_URL}/chats`, {
         method: 'POST',
         body: JSON.stringify({ 
           title: `Focus Mode: ${activeFiles.length} file${activeFiles.length > 1 ? 's' : ''}`,
@@ -594,7 +596,7 @@ function App() {
     try {
       // This function can only be called when isSyncing is already true,
       // so we don't need to set it again.
-      await fetch('http://localhost:8000/sync/stop', {
+      await fetch(`${API_BASE_URL}/sync/stop`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task_id: activeTaskId }),
@@ -673,7 +675,7 @@ function App() {
   // eslint-disable-next-line no-unused-vars
   const handlePinChat = useCallback(async (chatId) => {
     try {
-      await apiCall(`http://localhost:8000/chats/${chatId}/pin`, { method: 'POST' });
+      await apiCall(`${API_BASE_URL}/chats/${chatId}/pin`, { method: 'POST' });
       setChatSessions(prev => prev.map(chat => 
         chat.id === chatId ? { ...chat, is_pinned: !chat.is_pinned, updated_at: new Date().toISOString() } : chat
       ));
@@ -686,7 +688,7 @@ function App() {
   // eslint-disable-next-line no-unused-vars
   const handleUnpinChat = useCallback(async (chatId) => {
     try {
-      await apiCall(`http://localhost:8000/chats/${chatId}/pin`, { method: 'DELETE' });
+      await apiCall(`${API_BASE_URL}/chats/${chatId}/pin`, { method: 'DELETE' });
       setChatSessions(prev => prev.map(chat => 
         chat.id === chatId ? { ...chat, is_pinned: false, updated_at: new Date().toISOString() } : chat
       ));
@@ -699,7 +701,7 @@ function App() {
   // eslint-disable-next-line no-unused-vars
   const handleAddTag = useCallback(async (chatId, tag) => {
     try {
-      await apiCall(`http://localhost:8000/chats/${chatId}/tags`, {
+      await apiCall(`${API_BASE_URL}/chats/${chatId}/tags`, {
         method: 'POST',
         body: JSON.stringify({ tag })
       });
@@ -719,7 +721,7 @@ function App() {
   // eslint-disable-next-line no-unused-vars
   const handleRemoveTag = useCallback(async (chatId, tag) => {
     try {
-      await apiCall(`http://localhost:8000/chats/${chatId}/tags/${tag}`, { method: 'DELETE' });
+      await apiCall(`${API_BASE_URL}/chats/${chatId}/tags/${tag}`, { method: 'DELETE' });
       setChatSessions(prev => prev.map(chat => 
         chat.id === chatId ? { 
           ...chat, 
@@ -864,7 +866,7 @@ function App() {
         if (userMessagesCount === 0) {
           // This is the first user message, update the title
           const newTitle = generateChatTitle([...messages, userMessage]);
-          await apiCall(`http://localhost:8000/chats/${activeSessionId}`, {
+          await apiCall(`${API_BASE_URL}/chats/${activeSessionId}`, {
             method: 'PUT',
             body: JSON.stringify({ title: newTitle })
           });
@@ -886,7 +888,7 @@ function App() {
     }
 
     try {
-      const response = await fetch('http://localhost:8000/ask', {
+      const response = await fetch(`${API_BASE_URL}/ask`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
@@ -970,7 +972,7 @@ function App() {
         // Save citations if they exist and we got a message ID
         if (messageResponse && messageResponse.id && botMessage.citations.length > 0) {
           try {
-            await apiCall(`http://localhost:8000/chats/${sessionId}/messages/${messageResponse.id}/citations`, {
+            await apiCall(`${API_BASE_URL}/chats/${sessionId}/messages/${messageResponse.id}/citations`, {
               method: 'POST',
               body: JSON.stringify({ citations: botMessage.citations })
             });
@@ -1038,12 +1040,12 @@ function App() {
       let response;
       // If it has a google_file_id, it's a Drive file
       if (citation.google_file_id) {
-        response = await fetch(`http://localhost:8000/drive/files/${citation.google_file_id}`, { 
+        response = await fetch(`${API_BASE_URL}/drive/files/${citation.google_file_id}`, { 
           method: 'DELETE', 
           credentials: 'include' 
         });
       } else { // Otherwise, it's a manual upload
-        response = await fetch('http://localhost:8000/delete', {
+        response = await fetch(`${API_BASE_URL}/delete`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ filename: citation.fileName }),
@@ -1114,7 +1116,7 @@ function App() {
     
     try {
       // Create chat in backend FIRST to get a real ID
-      const response = await apiCall('http://localhost:8000/chats', {
+      const response = await apiCall(`${API_BASE_URL}/chats`, {
         method: 'POST',
         body: JSON.stringify({ 
           title: 'New Chat',
@@ -1304,7 +1306,7 @@ function App() {
   const handleRenameChat = async (chatId, newTitle) => {
     try {
       // Call backend API to update the chat title
-      await apiCall(`http://localhost:8000/chats/${chatId}`, {
+      await apiCall(`${API_BASE_URL}/chats/${chatId}`, {
         method: 'PUT',
         body: JSON.stringify({ title: newTitle })
       });
@@ -1323,7 +1325,7 @@ function App() {
 
   const handleSignOut = async () => {
     try {
-      const response = await fetch('http://localhost:8000/logout', { 
+      const response = await fetch(`${API_BASE_URL}/logout`, { 
         method: 'POST', 
         credentials: 'include' 
       });
@@ -1356,7 +1358,7 @@ function App() {
   const checkCurrentUser = useCallback(async () => {
     setIsAuthLoading(true); // Start loading
     try {
-      const response = await fetch('http://localhost:8000/auth/me', { credentials: 'include' });
+      const response = await fetch(`${API_BASE_URL}/auth/me`, { credentials: 'include' });
       if (response.ok) {
         const userData = await response.json();
         if (!userData.error) {
@@ -1365,7 +1367,7 @@ function App() {
           // Add a small delay to ensure backend is ready after login
           setTimeout(() => {
             // Trigger delta sync check for Google Drive
-            fetch('http://localhost:8000/drive/check-updates', { 
+            fetch(`${API_BASE_URL}/drive/check-updates`, { 
               method: 'POST',
               credentials: 'include' 
             }).then(res => {
@@ -1380,7 +1382,7 @@ function App() {
                   console.log('✅ Google Drive delta sync triggered successfully');
                 }
                 // Check for pending updates immediately after sync check
-                return fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' });
+                return fetch(`${API_BASE_URL}/drive/pending-updates`, { credentials: 'include' });
               })
               .then(res => res ? res.json() : null)
               .then(updatesData => {
@@ -1395,7 +1397,7 @@ function App() {
               .catch(err => console.error('Failed to check Google Drive updates:', err));
             
             // Trigger delta sync check for OneDrive
-            fetch('http://localhost:8000/onedrive/check-updates', { 
+            fetch(`${API_BASE_URL}/onedrive/check-updates`, { 
               method: 'POST',
               credentials: 'include' 
             }).then(res => {
@@ -1410,7 +1412,7 @@ function App() {
                   console.log('✅ OneDrive delta sync triggered successfully');
                 }
                 // Check for pending updates immediately after sync check
-                return fetch('http://localhost:8000/onedrive/pending-updates', { credentials: 'include' });
+                return fetch(`${API_BASE_URL}/onedrive/pending-updates`, { credentials: 'include' });
               })
               .then(res => res ? res.json() : null)
               .then(updatesData => {
@@ -1426,7 +1428,7 @@ function App() {
           }, 1000); // 1 second delay
           
           // Check if user needs to connect services
-          const connectorsResponse = await fetch('http://localhost:8000/auth/connectors/status', { 
+          const connectorsResponse = await fetch(`${API_BASE_URL}/auth/connectors/status`, { 
             credentials: 'include' 
           });
           if (connectorsResponse.ok) {
@@ -1461,7 +1463,7 @@ function App() {
     
     try {
       // Pass days_old as query parameter correctly
-      await apiCall('http://localhost:8000/chats/cleanup?days_old=15', { method: 'DELETE' });
+      await apiCall(`${API_BASE_URL}/chats/cleanup?days_old=15`, { method: 'DELETE' });
       console.log('Performed automatic chat cleanup');
       // Refresh chat sessions after cleanup
       await fetchChatSessions();
@@ -1571,8 +1573,8 @@ function App() {
       try {
         // Check both Google Drive and OneDrive updates
         const [driveCountRes, onedriveCountRes] = await Promise.all([
-          fetch('http://localhost:8000/drive/pending-updates-count', { credentials: 'include' }),
-          fetch('http://localhost:8000/onedrive/pending-updates-count', { credentials: 'include' })
+          fetch(`${API_BASE_URL}/drive/pending-updates-count`, { credentials: 'include' }),
+          fetch(`${API_BASE_URL}/onedrive/pending-updates-count`, { credentials: 'include' })
         ]);
         
         let totalCount = 0;
@@ -1582,7 +1584,7 @@ function App() {
         if (driveCountRes.ok) {
           const driveCount = await driveCountRes.json();
           if (driveCount.count > 0) {
-            const driveUpdatesRes = await fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' });
+            const driveUpdatesRes = await fetch(`${API_BASE_URL}/drive/pending-updates`, { credentials: 'include' });
             if (driveUpdatesRes.ok) {
               const driveData = await driveUpdatesRes.json();
               allUpdates = [...allUpdates, ...driveData.updates];
@@ -1595,7 +1597,7 @@ function App() {
         if (onedriveCountRes.ok) {
           const onedriveCount = await onedriveCountRes.json();
           if (onedriveCount.count > 0) {
-            const onedriveUpdatesRes = await fetch('http://localhost:8000/onedrive/pending-updates', { credentials: 'include' });
+            const onedriveUpdatesRes = await fetch(`${API_BASE_URL}/onedrive/pending-updates`, { credentials: 'include' });
             if (onedriveUpdatesRes.ok) {
               const onedriveData = await onedriveUpdatesRes.json();
               allUpdates = [...allUpdates, ...onedriveData.updates];
@@ -1633,7 +1635,7 @@ function App() {
       const maxRetries = 5;
       
       const connectSSE = () => {
-        fetchEventSource('http://localhost:8000/progress/stream', {
+        fetchEventSource(`${API_BASE_URL}/progress/stream`, {
           credentials: 'include',
           signal: abortController.signal,
           onopen(response) {
@@ -1677,8 +1679,8 @@ function App() {
               setRefreshTrigger(prev => !prev);
               // Fetch both Google Drive and OneDrive updates
               Promise.all([
-                fetch('http://localhost:8000/drive/pending-updates', { credentials: 'include' }),
-                fetch('http://localhost:8000/onedrive/pending-updates', { credentials: 'include' })
+                fetch(`${API_BASE_URL}/drive/pending-updates`, { credentials: 'include' }),
+                fetch(`${API_BASE_URL}/onedrive/pending-updates`, { credentials: 'include' })
               ])
                 .then(async ([driveRes, onedriveRes]) => {
                   if (!mounted) return;

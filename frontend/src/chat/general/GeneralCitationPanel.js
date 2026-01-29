@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from '../../config/api';
 import './GeneralCitationPanel.css';
 
 const GeneralCitationPanel = ({ 
@@ -193,7 +194,7 @@ const GeneralCitationPanel = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           // Open file directly in original format
-                          const fileUrl = `http://localhost:8000/api/v2/files/download/${encodeURIComponent(fileName)}`;
+                          const fileUrl = `${API_BASE_URL}/api/v2/files/download/${encodeURIComponent(fileName)}`;
                           window.open(fileUrl, '_blank');
                         }}
                         title="Open file"

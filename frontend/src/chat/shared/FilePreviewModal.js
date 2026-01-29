@@ -2,8 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import './FilePreviewModal.css';
 
 const FilePreviewModal = ({ file, onClose }) => {
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [isLoading] = useState(false);
+  const [error] = useState(null);
   const contentRef = useRef(null);
   const highlightRef = useRef(null);
 

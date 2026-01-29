@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { API_BASE_URL } from './config/api';
 import './ForgotPassword.css';
 
 function ForgotPassword() {
@@ -12,6 +13,7 @@ function ForgotPassword() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  // eslint-disable-next-line no-unused-vars
   const [resetToken, setResetToken] = useState('');
 
   const handleEmailSubmit = async (e) => {
@@ -32,7 +34,7 @@ function ForgotPassword() {
     setMessage('');
 
     try {
-      const response = await fetch('http://localhost:8000/auth/forgot-password', {
+      const response = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -74,7 +76,7 @@ function ForgotPassword() {
     setMessage('');
 
     try {
-      const response = await fetch('http://localhost:8000/auth/verify-otp', {
+      const response = await fetch(`${API_BASE_URL}/auth/verify-otp`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -113,7 +115,7 @@ function ForgotPassword() {
     setMessage('');
 
     try {
-      const response = await fetch('http://localhost:8000/auth/resend-otp', {
+      const response = await fetch(`${API_BASE_URL}/auth/resend-otp`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

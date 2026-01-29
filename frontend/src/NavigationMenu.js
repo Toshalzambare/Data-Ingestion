@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from './config/api';
 import './NavigationMenu.css';
 
 const NavigationMenu = ({ 
@@ -187,7 +188,7 @@ const NavigationMenu = ({
         ) : (
           <div className="nav-login-prompt">
             <p>Please sign in to access all features</p>
-            <a href="http://localhost:8000/login/google" className="nav-login-link">
+            <a href={`${API_BASE_URL}/login/google`} className="nav-login-link">
               <button className="nav-login-btn">
                 <span className="google-icon">🔷</span>
                 Sign In with Google

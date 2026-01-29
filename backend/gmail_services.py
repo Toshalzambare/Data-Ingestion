@@ -201,7 +201,7 @@ def get_all_message_ids(user_email: str, category: str = 'INBOX'):
 
 
 def delete_email_by_id(user_email: str, message_id: str):
-    qdrant_client_instance = QdrantClient(url="http://localhost:6333")
+    qdrant_client_instance = QdrantClient(url=settings.qdrant_url)
     attachment_files_to_delete = []
     for coll_name in [TEXT_COLLECTION_NAME, MEDIA_COLLECTION_NAME]:
         points, _ = qdrant_client_instance.scroll(
@@ -236,7 +236,7 @@ def delete_email_by_id(user_email: str, message_id: str):
     return {"status": "success"}
 
 def delete_all_emails(user_email: str):
-    qdrant_client_instance = QdrantClient(url="http://localhost:6333")
+    qdrant_client_instance = QdrantClient(url=settings.qdrant_url)
     all_attachment_files = []
     attachment_filter = rest.Filter(must=[
         rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email)),

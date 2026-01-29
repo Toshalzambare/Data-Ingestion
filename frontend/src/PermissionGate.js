@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { API_BASE_URL } from './config/api';
 import './PermissionGate.css';
 
 const serviceDetails = {
@@ -39,16 +40,18 @@ function PermissionGate({
   const navigate = useNavigate();
   const [hasPermission, setHasPermission] = useState(false);
   const [loading, setLoading] = useState(true);
+  // eslint-disable-next-line no-unused-vars
   const [connectedServices, setConnectedServices] = useState([]);
 
   useEffect(() => {
     checkPermissions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requiredService]);
 
   const checkPermissions = async () => {
     setLoading(true);
     try {
-      const response = await fetch('http://localhost:8000/auth/connectors/status', {
+      const response = await fetch(`${API_BASE_URL}/auth/connectors/status`, {
         credentials: 'include'
       });
       
@@ -79,7 +82,7 @@ function PermissionGate({
   const handleDirectConnect = async () => {
     // Initiate OAuth connection directly
     try {
-      const response = await fetch(`http://localhost:8000/auth/connectors/connect`, {
+      const response = await fetch(`${API_BASE_URL}/auth/connectors/connect`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'

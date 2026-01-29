@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_BASE_URL } from './config/api';
 import './ChatExport.css';
 
 const ChatExport = ({ isOpen, onClose, chatData, chatSessions }) => {
@@ -23,7 +24,7 @@ const ChatExport = ({ isOpen, onClose, chatData, chatSessions }) => {
 
   const fetchExportFormats = async () => {
     try {
-      const response = await fetch('http://localhost:8000/export-formats', {
+      const response = await fetch(`${API_BASE_URL}/export-formats`, {
         credentials: 'include'
       });
       if (response.ok) {
@@ -85,7 +86,7 @@ const ChatExport = ({ isOpen, onClose, chatData, chatSessions }) => {
 
   const exportSingleChat = async (chatId, format) => {
     try {
-      const response = await fetch(`http://localhost:8000/api/v2/chat/sessions/${chatId}/export`, {
+      const response = await fetch(`${API_BASE_URL}/api/v2/chat/sessions/${chatId}/export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -125,7 +126,7 @@ const ChatExport = ({ isOpen, onClose, chatData, chatSessions }) => {
 
   const exportBulkChats = async (chatIds, formats) => {
     try {
-      const response = await fetch('http://localhost:8000/chats/export-bulk', {
+      const response = await fetch(`${API_BASE_URL}/chats/export-bulk`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

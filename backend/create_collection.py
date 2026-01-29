@@ -1,11 +1,12 @@
 import qdrant_client
+from config import settings
 
 TEXT_VECTOR_SIZE = 384   # For all-MiniLM-L6-v2
 MEDIA_VECTOR_SIZE = 512  # For CLIP model
-TEXT_COLLECTION_NAME = "sources_text"
-MEDIA_COLLECTION_NAME = "sources_media"
+TEXT_COLLECTION_NAME = settings.text_collection_name
+MEDIA_COLLECTION_NAME = settings.media_collection_name
 
-client = qdrant_client.QdrantClient(url="http://localhost:6333")
+client = qdrant_client.QdrantClient(url=settings.qdrant_url)
 
 def setup_collections():
     """Creates two separate collections for text and media."""

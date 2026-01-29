@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { API_BASE_URL } from './config/api';
 
 // This component receives setIsSyncing from the dashboard to trigger the global progress bar
 export default function OneDriveFileNode({ file, onActionComplete, setIsSyncing, setActiveTaskId }) {
@@ -38,7 +39,7 @@ export default function OneDriveFileNode({ file, onActionComplete, setIsSyncing,
     setIsSyncing(true); // Activate the global progress bar and SSE listener
     try {
       // For OneDrive, we need a different endpoint
-      await fetch(`http://localhost:8000/api/onedrive/sync`, {
+      await fetch(`${API_BASE_URL}/api/onedrive/sync`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ file_ids: [fileId] }),
@@ -57,7 +58,7 @@ export default function OneDriveFileNode({ file, onActionComplete, setIsSyncing,
     if (!window.confirm("Are you sure you want to remove this file from your synced files?")) return;
     try {
       // Call the desync endpoint to remove file from all systems
-      const response = await fetch(`http://localhost:8000/api/onedrive/desync/${fileId}`, {
+      const response = await fetch(`${API_BASE_URL}/api/onedrive/desync/${fileId}`, {
         method: 'DELETE', 
         credentials: 'include'
       });

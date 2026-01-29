@@ -7,12 +7,18 @@ from sentence_transformers import CrossEncoder
 from minio import Minio
 import io
 
+from config import settings
 
 reranker = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')
-qdrant_client = QdrantClient(url="http://localhost:6333")
-TEXT_COLLECTION_NAME = "sources_text"
-MEDIA_COLLECTION_NAME = "sources_media"
-minio_client = Minio("localhost:9000", access_key="minioadmin", secret_key="minioadmin", secure=False)
+qdrant_client = QdrantClient(url=settings.qdrant_url)
+TEXT_COLLECTION_NAME = settings.text_collection_name
+MEDIA_COLLECTION_NAME = settings.media_collection_name
+minio_client = Minio(
+    settings.minio_endpoint,
+    access_key=settings.minio_access_key,
+    secret_key=settings.minio_secret_key,
+    secure=settings.minio_secure
+)
 
 
 def answer_from_focused_files(question: str, chat_history: list, active_files: list, user_email: str) -> dict:

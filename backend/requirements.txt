@@ -24,7 +24,9 @@ langchain-community==0.2.1
 sentence-transformers==3.0.0
 transformers==4.41.2
 huggingface_hub>=0.23.2
-torch==2.1.1 --index-url https://download.pytorch.org/whl/cpu
+# PyTorch CPU-only (250MB instead of 670MB GPU version)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.1.1+cpu
 openai==1.30.5
 google-generativeai==0.5.4
 openai-whisper==20231117

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 import qdrant_client
 import shutil
 import torch
+import os
 from minio import Minio
 from qdrant_client.http import models as rest
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,7 +31,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from fastapi import Depends
 from database import SessionLocal
-from models import User, IngestionRule, SyncedFile, PendingUpdate, ChatSession, ChatMessage, ChatCitation, SharedChat, FocusTemplate, ShareLink, ShareAccessLog, ShareComment, FocusSession, Connector
+from models import User, IngestionRule, SyncedFile, PendingUpdate, IndexedFile, ChatSession, ChatMessage, ChatCitation, SharedChat, FocusTemplate, ShareLink, ShareAccessLog, ShareComment, FocusSession, Connector
 from security import encrypt_token
 from googleapiclient.discovery import build
 from celery_worker import (
@@ -1374,13 +1375,13 @@ def desync_drive_file(google_file_id: str, current_user: dict = Depends(get_goog
 def get_current_user(request: Request, db: Session = Depends(get_db)):
     """
     Checks the session cookie and returns the current user's data,
-    including their initial sync status.
+    including their initial sync status and connected services.
     Also triggers delta sync if user has been away.
     """
     token = request.cookies.get("session_token")
     if not token:
         return {"error": "Not authenticated"}
-    
+
     try:
         payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[ALGORITHM])
         user_email = payload.get("sub")
@@ -1390,98 +1391,61 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
         user = db.query(User).filter(User.email == user_email).first()
         if not user:
             return {"error": "Not authenticated"}
-            
+
+        # Get connected services for this user
+        connectors = db.query(Connector.service_name).filter(Connector.user_id == user.id).all()
+        connected_services = [c.service_name for c in connectors]
+
         return {
-            "email": user.email, 
-            "name": user.name, 
+            "email": user.email,
+            "name": user.name,
             "picture": payload.get('picture'),
-            "is_initial_sync_complete": user.is_initial_sync_complete
+            "is_initial_sync_complete": user.is_initial_sync_complete,
+            "connected_services": connected_services
         }
-        
+
     except JOSEError:
         return {"error": "Invalid token"}
     
 
 
 @app.get("/sources")
-def get_sources(current_user = Depends(get_current_user_optional)):
+def get_sources(current_user = Depends(get_current_user_optional), db: Session = Depends(get_db)):
+    """Get all indexed files for the current user (manual uploads and URL ingestions)."""
     if not current_user:
-        return {"sources": []}
+        return {"sources": [], "files": []}
 
     user_email = current_user.email
-    
-    # Get all files for the user, then filter in Python
-    user_files_filter = rest.Filter(
-        must=[
-            rest.FieldCondition(key="metadata.user_email", match=rest.MatchValue(value=user_email))
-        ],
-        must_not=[
-            rest.FieldCondition(key="metadata.source_type", match=rest.MatchValue(value="email"))
-        ]
-    )
 
     try:
-        # Get all user files
-        text_points, _ = qdrant_client_instance.scroll(
-            collection_name=TEXT_COLLECTION_NAME, 
-            scroll_filter=user_files_filter,
-            limit=10000, 
-            with_payload=True
-        )
-        media_points, _ = qdrant_client_instance.scroll(
-            collection_name=MEDIA_COLLECTION_NAME, 
-            scroll_filter=user_files_filter,
-            limit=10000, 
-            with_payload=True
-        )
+        # Query IndexedFile table for manual uploads and URL ingestions
+        indexed_files = db.query(IndexedFile).filter(
+            IndexedFile.user_email == user_email,
+            IndexedFile.source_type.in_(['manual_upload', 'url']),
+            IndexedFile.status == 'indexed'
+        ).order_by(IndexedFile.created_at.desc()).all()
 
-        # Filter to only manual uploads using source_type or checking all IDs
-        text_files = set()
-        for p in text_points:
-            metadata = p.payload['metadata']
-            file_name = metadata['file_name']
-            source_type = metadata.get('source_type')
-            
-            # Use source_type if available
-            if source_type:
-                if source_type == 'manual_uploads':
-                    text_files.add(file_name)
-            else:
-                # Fallback: check all possible source IDs
-                google_file_id = metadata.get('google_file_id')
-                onedrive_file_id = metadata.get('onedrive_file_id')
-                parent_email_id = metadata.get('parent_email_id')
-                
-                # Only include if ALL source IDs are None or empty
-                if not google_file_id and not onedrive_file_id and not parent_email_id:
-                    text_files.add(file_name)
-        
-        media_files = set()
-        for p in media_points:
-            metadata = p.payload['metadata']
-            file_name = metadata['file_name']
-            source_type = metadata.get('source_type')
-            
-            # Use source_type if available
-            if source_type:
-                if source_type == 'manual_uploads':
-                    media_files.add(file_name)
-            else:
-                # Fallback: check all possible source IDs
-                google_file_id = metadata.get('google_file_id')
-                onedrive_file_id = metadata.get('onedrive_file_id')
-                parent_email_id = metadata.get('parent_email_id')
-                
-                # Only include if ALL source IDs are None or empty
-                if not google_file_id and not onedrive_file_id and not parent_email_id:
-                    media_files.add(file_name)
-        
-        unique_filenames = text_files.union(media_files)
-        return {"sources": sorted(list(unique_filenames))}
-        
+        # Return both simple list (for backward compatibility) and detailed list
+        sources = [f.file_name for f in indexed_files]
+        files = [{
+            "id": f.id,
+            "file_name": f.file_name,
+            "file_id": f.file_id,
+            "source_type": f.source_type,
+            "source_url": f.source_url,
+            "file_size": f.file_size,
+            "content_type": f.content_type,
+            "status": f.status,
+            "chunk_count": f.chunk_count,
+            "created_at": f.created_at.isoformat() if f.created_at else None,
+            "updated_at": f.updated_at.isoformat() if f.updated_at else None
+        } for f in indexed_files]
+
+        return {"sources": sources, "files": files}
+
     except Exception as e:
         print(f"ERROR in /sources endpoint for user {user_email}: {e}")
-        return {"sources": []}
+        return {"sources": [], "files": []}
 
 @app.post("/ingest_url", summary="Ingest content from a URL")
 def ingest_from_url(
