@@ -14,6 +14,7 @@
 *.key
 *.crt
 secrets/
+old_envs/
 
 # Keep example/template files
 !.env.example

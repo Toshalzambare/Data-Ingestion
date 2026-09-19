@@ -327,7 +327,7 @@ def generate_final_answer(question: str, chat_history: list, context_chunks: lis
     ANSWER (Yes or No):
     """
     
-    relevance_response = get_ollama_response(relevance_check_prompt)
+    relevance_response = get_llm_response(relevance_check_prompt)
 
     if "no" in relevance_response.lower():
         # If the LLM deems the context irrelevant, provide a smarter fallback message.
@@ -347,7 +347,7 @@ def generate_final_answer(question: str, chat_history: list, context_chunks: lis
 
     ANSWER:
     """
-    return get_ollama_response(answer_prompt)
+    return get_llm_response(answer_prompt)
 
 # DEPRECATED: This should be replaced with optional authentication from auth_service
 def get_current_user_optional(request: Request, db: Session = Depends(get_db)):
@@ -594,6 +594,9 @@ async def progress_stream(current_user: User = Depends(get_current_user_dependen
 @app.on_event("startup")
 def on_startup():
     """Initialize application on startup."""
+    # Initialize Qdrant collections
+    init_qdrant()
+    
     # Create database tables
     create_db_and_tables()
     
@@ -619,13 +622,7 @@ def on_startup():
 #     logger = logging.getLogger(__name__)
 #     logger.info("Application shutting down gracefully")
 
-@app.get("/login/google", tags=["Authentication"])
-def google_login():
-    """
-    Redirects the user to Google's OAuth 2.0 consent screen.
-    """
-    auth_url = get_google_auth_url()
-    return RedirectResponse(auth_url)
+
 
 @app.post("/logout", tags=["Authentication"])
 def logout(response: Response):
@@ -646,79 +643,7 @@ def logout(response: Response):
     return {"status": "success", "message": "Logged out"}
 
 
-@app.get("/auth/google/callback", tags=["Authentication"])
-def auth_google_callback(code: str, db: Session = Depends(get_db)):
-    """
-    Callback for Google OAuth. Gets user info, saves/updates the user in the DB,
-    creates a session JWT, and redirects to the frontend.
-    """
-    # Get user info and tokens from Google
-    user_info = get_google_tokens(code=code)
-    user_email = user_info.get("email")
-    
-    if not user_email:
-        raise HTTPException(status_code=400, detail="Email not found in Google response")
 
-    # --- DATABASE LOGIC STARTS HERE ---
-    
-    # Check if the user already exists in our database
-    db_user = db.query(User).filter(User.email == user_email).first()
-    
-    if db_user:
-        print(f"--- User {user_email} found in DB. Updating tokens and triggering delta sync. ---")
-        if user_info.get("refresh_token"):
-            db_user.encrypted_refresh_token = encrypt_token(user_info["refresh_token"])
-        db.commit() # Save the new token first
-        
-        # Trigger the delta sync for the returning user
-        delta_drive_sync_task.delay(user_email)
-
-        # renew the webhook subscription ---
-        watch_google_drive(user_email)
-    else:
-       # --- THIS IS THE NEW PART FOR NEW USERS ---
-        print(f"--- New user {user_email}. Creating DB record and triggering initial sync. ---")
-        encrypted_token = None
-        if user_info.get("refresh_token"):
-            encrypted_token = encrypt_token(user_info["refresh_token"])
-
-        db_user = User(
-            email=user_email,
-            name=user_info.get("name"),
-            encrypted_refresh_token=encrypted_token,
-            is_initial_sync_complete=False # Start with sync as incomplete
-        )
-        db.add(db_user)
-        db.commit() # Commit first to ensure user exists
-        
-        ## Trigger the initial sync task in the background
-       # initial_drive_sync_task.delay(user_email)  
-
-    db.refresh(db_user)
-    
-    # --- DATABASE LOGIC ENDS HERE ---
-
-    # Create the session token (JWT)
-    jwt_payload = {
-        "sub": db_user.email,
-        "name": db_user.name,
-        "picture": user_info.get("picture"),
-        "exp": datetime.now(timezone.utc) + timedelta(hours=2)
-    }
-    session_jwt = jwt.encode(jwt_payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
-    
-    # Create the redirect response and set the cookie
-    redirect_response = RedirectResponse(url=settings.frontend_url)
-    redirect_response.set_cookie(
-        key="session_token", 
-        value=session_jwt,
-        httponly=True,
-        secure=False,
-        samesite='lax',
-        max_age=60*60*2
-    )
-    
-    return redirect_response
 
 @app.post("/drive/check-updates", tags=["Google Drive"])
 def check_drive_updates(current_user: User = Depends(get_current_user_dependency), db: Session = Depends(get_db)):

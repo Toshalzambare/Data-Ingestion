@@ -121,7 +121,7 @@ def init_qdrant():
     for name in collections:
         try:
             # Check if exists
-            client.get_collection(collection_name=name)
+            qdrant_client_instance.get_collection(collection_name=name)
             print(f"Collection '{name}' already exists.")
         except Exception:
             print(f"Creating collection '{name}'...")
@@ -129,7 +129,7 @@ def init_qdrant():
             # and 512 for OpenAI/CLIP models if you use them in sources_media
             vector_size = 384 if name == "sources_text" else 512
             
-            client.create_collection(
+            qdrant_client_instance.create_collection(
                 collection_name=name,
                 vectors_config=rest.VectorParams(
                     size=vector_size, 
